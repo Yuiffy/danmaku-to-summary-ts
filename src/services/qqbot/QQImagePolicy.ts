@@ -3,6 +3,8 @@ import { qqImagePacking, qqImagePackingPrompt } from './QQImagePacking';
 import type { QQDiagnostic } from '../../core/admin/qqDiagnostics';
 import type { QQImageFormat } from '../../core/qqImageFormat';
 import { QQ_MEDIA_OPERATOR_LIMITS } from './QQMediaAccess';
+import { qqVideoFrameSelection } from './QQVideoFramePolicy';
+import { qqImageIntentMode, type QQMediaIntent } from './QQMediaIntent';
 
 export interface QQImageConfig {
   enabled: boolean; model: string; quality: 'low' | 'medium' | 'high';
@@ -27,14 +29,17 @@ export function qqResolveImageCharacter(name: string, characters: readonly QQIma
   if (candidates.length !== 1) throw new Error('角色素材名称有歧义，请查询后选择完整素材名。');
   return candidates[0];
 }
-export interface QQImageResult { file: string; model: string; sha256: string; prompt: string; format?: QQImageFormat; collageNotice?: string; reference?: true }
+export interface QQImageResult { file: string; model: string; sha256: string; prompt: string; sourceHashes?: string[]; format?: QQImageFormat; collageNotice?: string; reference?: true }
 export interface QQImageCommand { mode: 'create' | 'edit'; instruction: string; characters: string[] }
-export interface QQImageToolResult { status: 'generated' | 'pending' | 'blocked' | 'failed'; message: string; queued?: boolean; background?: boolean; collageNotice?: string }
+export interface QQImageToolResult { status: 'generated' | 'pending' | 'blocked' | 'failed'; message: string; queued?: boolean; background?: boolean; collageNotice?: string; duplicate?: QQImageResult }
 export interface QQImageDelivery { text: string; image?: QQImageResult }
 export type QQExecuteImage = (command: QQImageCommand) => Promise<QQImageToolResult>;
-export const QQ_IMAGE_LIMITS = { userWindowMs: 5 * 3600000, userWindowImages: 10, intervalMs: 60000 } as const;
+export const QQ_IMAGE_LIMITS = { userWindowMs: 5 * 3600000, userWindowImages: 8, intervalMs: 60000 } as const;
 export const QQ_IMAGE_CONFIRM_PREFIX = '确认按描述生图：';
+export const QQ_IMAGE_DUPLICATE_CONFIRM_PREFIX = '确认重生成';
+export const qqImageDuplicateConfirmed = (text: string) => text.normalize('NFKC').trim().startsWith(QQ_IMAGE_DUPLICATE_CONFIRM_PREFIX);
 export const QQ_IMAGE_SOURCE_REPLY = '请引用要修改的图片，或把原图和修改要求一起发来并艾特我；这次没有拿到原图，暂时无法改图。';
+export const QQ_IMAGE_QUOTE_MISSING_REPLY = '我这边看不到你引用的表情包或图片。请把它作为图片发来，再艾特我。';
 export const QQ_IMAGE_SOURCE_DOWNLOAD_REPLY = '引用图片没能下载成功。请重新引用，或把原图另存为 JPG 或 PNG 后发送。';
 export const QQ_IMAGE_SOURCE_DECODE_REPLY = '引用图片已经收到，但当前无法解码。请把原图另存为 JPG 或 PNG 后重新发送。';
 export const QQ_IMAGE_SOURCE_SIZE_REPLY = '引用图片超过当前可处理的大小或像素上限，请压缩成 JPG 或 PNG 后重新发送。';
@@ -96,7 +101,17 @@ export function qqImageQuota(now: number, config: Pick<QQImageConfig, 'userDaily
     `今天大家的生图次数用完了，请在${when}后再尝试吧～`;
   return { reason, retryAt, message };
 }
-type ImageRequest = { text: string; imageInput?: QQImageInput };
+type ImageRequest = { text: string; imageInput?: QQImageInput; mediaIntent?: QQMediaIntent };
+
+/** A bound image, exact catalogue name and optional preservation instruction are explicit. */
+export function qqExplicitCharacterReplacement(request: ImageRequest, characters: readonly QQImageCharacter[]): QQImageCharacter | undefined {
+  if (!qqHasImageSource(request.imageInput)) return;
+  const replacement = /^(?:变成|换成|变)\s*([^，,。！!？?]+?)(?:[，,\s]+(?:保持|保留|维持)(?:原图)?(?:服装|服饰|衣服|衣着|画风|构图|表情|姿势|动作|背景)(?:不变)?)?[。！!]?$/u;
+  const name = replacement.exec(request.text.trim())?.[1]?.trim();
+  if (!name) return;
+  try { return qqResolveImageCharacter(name, characters); }
+  catch { return undefined; }
+}
 /** Output format follows the current user's request, never a model-invented instruction. */
 export function qqImageOutputFormat(text: string): QQImageFormat {
   const value = text.normalize('NFKC');
@@ -114,8 +129,14 @@ export function qqImageLongComicRequested(text: string): boolean {
 }
 const confirmed = (text: string) => text.slice(0, QQ_IMAGE_CONFIRM_PREFIX.length).normalize('NFKC') === QQ_IMAGE_CONFIRM_PREFIX.normalize('NFKC');
 const instruction = (text: string) => (confirmed(text) ? text.slice(QQ_IMAGE_CONFIRM_PREFIX.length) : text).trim();
+const qqImageDialogueCreationRequested = (text: string) =>
+  /^(?:(?:请你|请|麻烦|帮我|给我|直接)\s*)*变成[^。！？!?]{1,40}?(?:来)?(?:说|复述|念)(?:出|一下)?(?:这(?:些|段|句|几句)话|上面这段话|上面的话)[。！!]?$/u.test(instruction(text));
+const qqImageExplicitReferenceRequested = (text: string) =>
+  instruction(text).split(/[,，。；;！？!?]/u).some(clause =>
+    /^\s*(?:(?:请|先|再|帮我|给我)\s*)*(?:参考|照着|参照)(?:[这那]张图|[这那](?:个|张)?表情包|原图|附图|引用图|参考图)/u.test(clause));
 export const qqImageCreationConfirmed = (text: string) => {
   if (confirmed(text)) return !!instruction(text);
+  if (qqImageDialogueCreationRequested(text)) return true;
   if (/^(?:(?:请|麻烦|帮我|给我|再|直接)\s*)*(?:做|制作|来)(?:一?[个张段])?.{1,100}(?:\bgif\b|动图|动画)/iu.test(text.trim()) &&
     !/(?:怎么|如何|用法|是什么|什么意思|[？?])/u.test(text)) return true;
   const drawing = /^(?:(?:请你|请|麻烦|帮我|给我|帮忙|能不能|可以|我想要?|想要|再|直接)\s*)*(?:生成|创作|绘制|画)\s*(.+)$/u.exec(text.trim());
@@ -130,15 +151,18 @@ export const qqImageCreationConfirmed = (text: string) => {
 export const qqImageReferenceCreationRequested = (text: string) => {
   const value = text.trim();
   return /(?:参考(?:这个|这张(?:图|图片)?|原图)|照着(?:这个|这张(?:图|图片)?)|按这个|以此为参考).{0,100}(?:生成|创作|绘制|画)/u.test(value) ||
+    !!qqVideoFrameSelection(value).frame && /(?:参考|照着|参照|按).{0,40}(?:绘制|画|生成.{0,16}(?:图片|照片|插画))/u.test(value) ||
     /(?:扣出来|抠出来|提取出来|单独(?:画|生成|做)|做(?:一个|成)|画(?:一个|成)).{0,40}(?:正视图|立视图|立绘|单独图|新图)/u.test(value);
 };
 export const qqImageEditRequested = (text: string) => /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*(?:改(?:成|为|图|一下)|修改(?:这|原|图|照片)|编辑(?:这|原|图|照片)|(?:把|将).{1,80}(?:改|换|变|去掉|移除|删|加|做成)|让.{1,80}动起来|(?:去掉|移除|删除|加上|添加|换成|变成|调整|替换|重画|重绘).+)/u.test(instruction(text)) ||
   /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*(?:加入|添加|新增|增添|增加|补上|补充|补(?:一个|个|一名|位)|放入|放进|塞进|插入).+/u.test(instruction(text)) ||
-  /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*变\s*[^\s，,。！？!?]{1,80}(?:[，,。！!].*)?$/u.test(instruction(text)) && !/(?:什么|怎么|如何|意思|吗|么|[？?])/u.test(instruction(text));
+  /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*变\s*[^\s，,。！？!?]{1,80}(?:[，,。！!].*|\s+(?:保持|保留|维持).+)?$/u.test(instruction(text)) &&
+    !/(?:什么|怎么|如何|意思|吗|么|[？?])/u.test(instruction(text));
 
 /** Decide from the current user's own text, before any quoted or recent image is read or selected. */
 export function qqImageActionRequested(text: string): boolean {
   if (confirmed(text)) return !!instruction(text);
+  if (qqVideoFrameSelection(text).frame && qqImageReferenceCreationRequested(text)) return true;
   // A quoted phrase can be the subject of a request, but cannot supply its action.
   const clauses = text.normalize('NFKC').replace(/“[^”]*”|「[^」]*」|"[^"]*"/gu, '…').split(/[,。!?;\r\n]/u);
   return clauses.some(clause => {
@@ -153,6 +177,21 @@ export function qqImageActionRequested(text: string): boolean {
       /^.{1,80}(?:忘了|忘记)(?:去掉|移除|删除|加上|补上|换成)|^.{1,80}(?:按|照)(?:这个|这个要求|原样|这样).{0,10}(?:调整|修改|重画)$/u.test(action);
   });
 }
+export function qqMissingImageQuoteReply(request: ImageRequest & { missingImageQuote?: true }): string | undefined {
+  if (!request.missingImageQuote || request.imageInput) return undefined;
+  const text = instruction(request.text);
+  const asksAboutQuotedImage = /^[这那]是什么(?:表情包|图片|图)[。！!？?\s]*$/u.test(text) ||
+    /^[这那][个张幅]?(?:表情包|图片|图)(?![库像鉴])(?:[，。！!？?\s]*$|.{0,30}(?:什么|是谁|哪里|哪儿|哪来|怎么样|好不好|看得到|能看到))/u.test(text) ||
+    /^(?:(?:请|帮我|麻烦|能不能)\s*)*(?:看看|看一下|看一眼|描述|点评|识别)\s*(?:这|那|引用的|上面那)(?:[个张幅]?(?:表情包|图片|图))(?![库像鉴])/u.test(text);
+  if (asksAboutQuotedImage) return QQ_IMAGE_QUOTE_MISSING_REPLY;
+  if (request.mediaIntent === 'image_edit' ||
+    (request.mediaIntent === 'image_create' && qqImageExplicitReferenceRequested(request.text)) ||
+    (request.mediaIntent === undefined && qqImageActionRequested(request.text) &&
+      (qqImageExplicitReferenceRequested(request.text) ||
+        (qqImageEditRequested(request.text) && !qqImageCreationConfirmed(request.text))))) return QQ_IMAGE_QUOTE_MISSING_REPLY;
+  return undefined;
+}
+
 /** A one-time recovery request for an image whose platform receipt is unknown. */
 export const qqImageRecoveryRequested = (text: string) => {
   const value = text.normalize('NFKC').replace(/\s+/gu, '').trim();
@@ -170,6 +209,8 @@ export const qqImagePickupRequested = (text: string) => {
     /^(?:(?:我|刚才|之前|上次)的|上一张|上张|这张|那张)?(?:图(?:片)?|生图|绘图|画图|漫画|长漫|长图)(?:任务)?(?:画好|画完|生成好|生成完|生成完成|做好|做完|完成|出图|好|还在生成|还在排队|什么时候好|什么时候完成)(?:了)?(?:吗|没|没有)?$/u.test(value);
 };
 export const qqImageRequested = (text: string, input?: QQImageInput) => confirmed(text) ||
+  qqImageDialogueCreationRequested(text) ||
+  !!input?.videoFrames && qqImageReferenceCreationRequested(text) ||
   qqImageOutputFormat(text) === 'gif' && qqImageCreationConfirmed(text) ||
   qqImageEditRequested(text) && (!!input || /(?:图片|照片|这张图|改图|重绘|重画)/u.test(text)) ||
   /(?:生图|画(?:一?[张个幅]|一下)|生成.{0,80}(?:图|照片)|(?:帮我|给我)画|绘制|(?:参考|照着|按这个).{0,100}(?:画|生成|创作|绘制))/u.test(text);
@@ -217,8 +258,15 @@ export function qqMatchedImageCharacters(request: { text: string }, config: Pick
 
 /** A direct drawing request grants consent; edits also require a server-bound source. */
 export function qqImageConfirmationReply(request: ImageRequest, config: QQImageConfig): string | undefined {
-  if (qqImageEditRequested(request.text)) {
-    if (!request.imageInput || request.imageInput.invalid && !request.imageInput.reply || !request.imageInput.urls.length && !request.imageInput.reply) return QQ_IMAGE_SOURCE_REPLY;
+  if (!request.imageInput && qqImageExplicitReferenceRequested(request.text)) return QQ_IMAGE_SOURCE_REPLY;
+  if (request.mediaIntent !== undefined) {
+    const mode = qqImageIntentMode(request.mediaIntent);
+    if (!mode) return '请说明要画什么，或想对原图做哪些修改。';
+    if ((mode === 'edit' || request.imageInput) && !qqHasImageSource(request.imageInput)) return QQ_IMAGE_SOURCE_REPLY;
+    return;
+  }
+  if (qqImageEditRequested(request.text) && (request.imageInput || !qqImageDialogueCreationRequested(request.text))) {
+    if (!qqHasImageSource(request.imageInput)) return QQ_IMAGE_SOURCE_REPLY;
     return;
   }
   if (qqImageCreationConfirmed(request.text)) return;
@@ -251,6 +299,9 @@ export function qqImagePlan(request: ImageRequest, config: QQImageConfig, source
     editing ? '用户授权本次原图修改；未要求改变的人物外观以原图为准，不得自行补造或替换。' :
       '用户已明确要求本次绘图；没有参考图的具名角色身份和外观未经核实，不得把猜测当成已核实的设定。',
     ...qqImagePackingPrompt(packing),
+    ...(sourceCount > 8 ? [
+      `本次有${sourceCount}张原图，输出画布必须完整容纳全部原图对应的结果。请使用规整的联系表网格，优先采用接近方形的列数，缩小每格并留出边距，确保最后一行也完整可见；禁止让底部图片超出画布、禁止裁掉最后一行、禁止把多张图叠在同一格。每个网格单元只对应一张SOURCE原图，按编号顺序排列。`,
+    ] : []),
     ...characters.map((character, index) => packing.packed
       ? `角色参考${index + 1}（CHARACTER ${index + 1}）只用于锁定${character.name}的角色身份、发色、瞳色与外观：${character.description}`
       : `参考图${index + sourceCount + 1}只用于锁定${character.name}的角色身份、发色、瞳色与外观：${character.description}`),
@@ -271,16 +322,25 @@ export function qqImageCommandReply(request: ImageRequest, command: QQImageComma
     command.characters.length > 8 || command.characters.some(name => typeof name !== 'string' || name.length > 80)) return '图片参数不合法，请修正。';
   // With a bound source, the agent selects edit versus reference-based creation by meaning.
   // Both modes must load and upload that source; mode is never permission to discard it.
-  if (command.mode === 'create' && !request.imageInput && !qqImageCreationConfirmed(request.text)) return qqImageConfirmationReply({ text: request.text }, config);
-  if (!qqImageActionRequested(request.text)) return '请说明要画什么，或想对原图做哪些修改。';
-  if (command.mode === 'edit' && (!request.imageInput || request.imageInput.invalid && !request.imageInput.reply ||
-    !request.imageInput.urls.length && !request.imageInput.reply)) return QQ_IMAGE_SOURCE_REPLY;
-  if (command.mode === 'create' && request.imageInput && (!request.imageInput.urls.length && !request.imageInput.reply || request.imageInput.invalid && !request.imageInput.reply)) return QQ_IMAGE_SOURCE_REPLY;
+  if (!request.imageInput && qqImageExplicitReferenceRequested(request.text)) return QQ_IMAGE_SOURCE_REPLY;
+  if (request.mediaIntent !== undefined) {
+    if (qqImageIntentMode(request.mediaIntent) !== command.mode) return '请按用户本次要求选择图片创作方式。';
+  } else {
+    if (command.mode === 'create' && !request.imageInput && !qqImageCreationConfirmed(request.text)) return qqImageConfirmationReply({ text: request.text }, config);
+    if (!qqImageActionRequested(request.text)) return '请说明要画什么，或想对原图做哪些修改。';
+  }
+  if ((command.mode === 'edit' || request.imageInput) && !qqHasImageSource(request.imageInput)) return QQ_IMAGE_SOURCE_REPLY;
   return undefined;
+}
+
+function qqHasImageSource(input?: QQImageInput): boolean {
+  return !!input && (!!input.reply || !input.invalid && (!!input.urls.length || !!input.videoFrames));
 }
 
 /** Server-owned correction for a clear source edit that the agent mislabeled as a new image. */
 export function qqImageCommandForRequest(request: ImageRequest, command: QQImageCommand): QQImageCommand {
+  const mode = qqImageIntentMode(request.mediaIntent);
+  if (mode && command && ['create', 'edit'].includes(command.mode) && command.mode !== mode) return { ...command, mode };
   if (command?.mode !== 'create' || !request.imageInput || qqImageReferenceCreationRequested(request.text) || !qqImageEditRequested(request.text)) return command;
   return { ...command, mode: 'edit' };
 }
@@ -295,7 +355,7 @@ export function qqImageCommandPlan(request: ImageRequest, command: QQImageComman
     requested.some(item => item.name === character.name))];
   const names = [...new Set(characters.map(item => item.name))];
   // Reuse the maintained prompt and reference ordering; no model-selected paths or URLs.
-  const plan = qqImagePlan({ text: `${QQ_IMAGE_CONFIRM_PREFIX}${instruction(request.text)}`, imageInput: request.imageInput },
+  const plan = qqImagePlan({ text: `${QQ_IMAGE_CONFIRM_PREFIX}${instruction(request.text)}`, imageInput: request.imageInput, mediaIntent: request.mediaIntent },
     config, sourceCount, names.map(name => characters.find(item => item.name === name)!), command.mode);
   return { ...plan, prompt: `${plan.prompt}\n<本次${command.mode === 'edit' ? '编辑' : '图片'}说明>${command.instruction}</本次${command.mode === 'edit' ? '编辑' : '图片'}说明>` };
 }

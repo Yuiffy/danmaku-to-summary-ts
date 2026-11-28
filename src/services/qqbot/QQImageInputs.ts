@@ -186,7 +186,8 @@ export class QQImageInputs {
   private readonly gifs = new WeakMap<QQRequest, Map<number, Buffer>>();
   constructor(private readonly root: string, private readonly appId: string, private readonly transport = fetch,
     private readonly observe?: (request: QQRequest, read: QQImageSourceRead) => void,
-    private readonly normalizeImage: QQImageNormalizer = normalizeQQImage) {}
+    private readonly normalizeImage: QQImageNormalizer = normalizeQQImage,
+    private readonly loadVideoFrames?: (request: QQRequest, signal: AbortSignal) => Promise<Buffer[]>) {}
 
   async remember(request: QQRequest, image: QQImageResult, receipt: { id: string; ext_info?: { ref_idx?: string } }): Promise<void> {
     if (request.scope !== 'group') throw new Error('QQ image reply requires a group');
@@ -222,6 +223,21 @@ export class QQImageInputs {
     let result = this.loads.get(request);
     if (!result) { result = this.loadOnce(request, signal); this.loads.set(request, result); }
     return result;
+  }
+
+  /** Check own-image receipts before looking up an attachment-free quote in the group archive. */
+  async resolveQuote(request: QQRequest): Promise<string | undefined> {
+    const input = request.imageInput;
+    if (request.scope !== 'group' || !input?.reply || input.urls.length || input.invalid || input.videoFrames) return undefined;
+    try { await fs.stat(this.indexFile(request, input.reply)); }
+    catch (error) {
+      // Keep existing receipts and let the usual source loader report corrupt or unreadable data.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+      delete request.imageInput;
+      request.missingImageQuote = true;
+      return input.reply;
+    }
+    return undefined;
   }
 
   /** Previews remain normalized PNG; GIF edits receive the original animation bytes. */
@@ -273,6 +289,18 @@ export class QQImageInputs {
     const input = request.imageInput;
     if (request.scope !== 'group' || !input || input.urls.length > QQ_IMAGE_SOURCE_LIMIT) throw new Error('QQ source image unavailable');
     signal.throwIfAborted();
+    if (input.videoFrames) {
+      if (!this.loadVideoFrames || input.invalid) throw qqFailure('image_prepare', 'image_unavailable');
+      const frames = await this.loadVideoFrames(request, signal);
+      // Existing attachments keep their position before the video frames.
+      const attachments = input.urls.length ?
+        await this.readSources({ ...request, imageInput: { ...input, videoFrames: false } }, signal, read) : [];
+      const images = [...attachments, ...await Promise.all(frames.map(bytes => this.normalize(bytes, signal)))];
+      if (images.length > QQ_IMAGE_SOURCE_LIMIT || images.reduce((total, image) => total + image.length, 0) > QQ_IMAGE_TOTAL_BYTES) {
+        throw qqFailure('image_prepare', 'image_size');
+      }
+      return images;
+    }
     if (input.reply) {
       read.step = 'receipt'; read.source = 'receipt';
       const local = await this.readReply(request, input.reply);

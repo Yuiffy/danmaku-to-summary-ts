@@ -113,7 +113,7 @@ export function identifySongFromCatalog(event: SongEvent, rows: SongRow[], songs
   // same-title family holds a strict majority of candidates and lyric evidence.
   const majority = ranked.length === 1
     || (group.length > supported.length / 2 && groupChars(group) > groupChars(ranked.slice(1).flatMap(([, items]) => items)));
-  if (!majority) return { status: 'unresolved' as const,
+  if (!majority) return { status: 'unresolved' as const, ambiguous: true,
     reason: '多首不同歌曲均有歌词支持，需继续排查串歌或边界',
     candidates: candidates.map(({ song, matches }) => ({ id: song.id, name: song.name, artists: song.artists, matchedLines: matches.length })) };
   // Prefer the plainest catalog entry (no version suffix) so publication binds to the canonical work title.

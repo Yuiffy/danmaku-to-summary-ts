@@ -12,7 +12,7 @@ const { PROTOCOL_VERSION } = require('./stream_game_verification');
 const execFileAsync = promisify(execFile);
 
 describe('game cuts preserve original media and publication identity', () => {
-  test('newly exposed chapter rejections are repaired once each before short unresolved boundaries are excluded', async () => {
+  test.each(['gameplay', 'preparation'])('newly exposed %s chapter rejections are repaired once each before short unresolved boundaries are excluded', async activity => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'game-chapter-repair-'));
     try {
       const mediaPath = path.join(dir, 'source.flv'), srtPath = path.join(dir, 'source.srt'), framePath = path.join(dir, 'frame.jpg');
@@ -24,7 +24,10 @@ describe('game cuts preserve original media and publication identity', () => {
       const verify = jest.fn(async () => {
         reviewCount++;
         return { decision: 'uncertain', reason: 'Boundary is still unresolved',
-          frameObservations: [{ activity: 'gameplay' }],
+          frameObservations: [{ activity: activity === 'gameplay' ? 'gameplay' : 'other' }],
+          ...(activity === 'preparation' ? { nonGameReview: {
+            method: 'independent_local_asr', decision: 'uncertain', primary: { end: 35 },
+          } } : {}),
           chapterReviews: [1, 2].map(index => ({ index, supported: index !== reviewCount, reason: 'Only discussion is supported' })),
           originalFrameEvidence: [15, 25].map(time => ({ time, path: framePath, sha256: require('./source_snapshot').fileDigest(framePath) })) };
       });

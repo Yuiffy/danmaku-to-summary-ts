@@ -7,6 +7,7 @@ export interface EditorialStylesConfig {
     opManifest?: string;
     opManifests?: string[];
     requirePrecision?: boolean;
+    precisionMaxClips?: number;
 }
 
 /** Pick once before rendering; the concrete manifest is then bound into the review timeline. */
@@ -69,13 +70,24 @@ export async function applyEditorialChoices<T extends Record<string, any>>(artif
     const mode = settings.mode || 'auto';
     if (!['auto', 'ordinary', 'highlight_first', 'precision'].includes(mode)) throw new Error('Invalid editorialStyles.mode');
     if (settings.requirePrecision && mode !== 'precision') throw new Error('Required precision must use precision mode');
+    const eligible = (baseline: T) => baseline.uploadReady && !baseline.publicCopyPending && !baseline.preRenderHold
+        && !baseline.output?.mediaError && !baseline.output?.coverError && baseline.output?.burnedSubtitles === true;
+    const limit = settings.precisionMaxClips;
+    if (limit !== undefined && (mode !== 'precision' || !Number.isSafeInteger(limit) || limit < 1)) {
+        throw new Error('Invalid precisionMaxClips for editorial style');
+    }
+    const precisionIndices = limit === undefined ? null : new Set(artifacts.map((baseline, index) => ({ baseline, index }))
+        .filter(({ baseline }) => eligible(baseline))
+        .sort((a, b) => (b.baseline.publication?.score ?? -1) - (a.baseline.publication?.score ?? -1) || a.index - b.index)
+        .slice(0, limit).map(({ index }) => index));
     const results: T[] = [];
     for (const [index, baseline] of artifacts.entries()) {
-        if (!baseline.uploadReady || baseline.publicCopyPending || baseline.preRenderHold || baseline.output?.mediaError
-            || baseline.output?.coverError || baseline.output?.burnedSubtitles !== true) { results.push(baseline); continue; }
+        if (!eligible(baseline)) { results.push(baseline); continue; }
+        const overLimit = precisionIndices !== null && !precisionIndices.has(index);
         let current = baseline, choice: StyleChoice | undefined;
         try {
-            if (mode === 'ordinary' || mode === 'precision') choice = { id: index + 1, style: mode, reason: 'configured_mode' };
+            if (overLimit) choice = { id: index + 1, style: 'ordinary', reason: '本场精切名额以外' };
+            else if (mode === 'ordinary' || mode === 'precision') choice = { id: index + 1, style: mode, reason: 'configured_mode' };
             else {
                 const candidate = await io.candidate(baseline, index + 1);
                 const prompt = styleSelectionPrompt([candidate]) + (mode === 'highlight_first' ? '\nConfigured mode is highlight_first; draft its truthful hook.' : '');
@@ -98,7 +110,8 @@ export async function applyEditorialChoices<T extends Record<string, any>>(artif
             if (current.style !== 'precision' || current.creativeResult?.status !== 'edited'
                 || current.editorialStyle?.status !== 'completed') {
                 current = { ...current, uploadReady: false, publicationDecision: { version: 1, action: 'needs_human',
-                    reasons: ['精切未完成，普通底版保留供Web浏览和人工选择投稿'] } };
+                    reasons: [overLimit ? '本场精切名额以外，普通底版保留供Web浏览和人工选择投稿'
+                        : '精切未完成，普通底版保留供Web浏览和人工选择投稿'] } };
                 delete current.publicationReview;
             }
         }

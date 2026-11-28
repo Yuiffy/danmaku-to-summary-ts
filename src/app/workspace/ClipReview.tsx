@@ -6,8 +6,11 @@ import { api, statusText, useResource } from './client';
 import { ActivityRevision } from './StreamWorkflows';
 import { subtitleRows } from '../../core/admin/subtitles';
 import { SourcePlayer } from './SourcePlayer';
+import { KeywordSubtitleText, KeywordTriggerReview } from './KeywordTriggerReview';
+import { keywordSubtitleKey, type KeywordTrigger } from '../../core/admin/keywordTriggers';
 import { CoverEditor } from './CoverEditor';
 import { CancelUpload } from './CancelUpload';
+import { SongReviewControl } from './SongReviewControl';
 import { TitleChoiceRef, TitlePicker, TitleStatistics } from './TitlePicker';
 import type { ClipList } from '../../core/admin/contracts';
 const feedbackActive = (job?: AdminJob) => !!job && ['queued', 'running'].includes(job.status);
@@ -53,6 +56,7 @@ export function ClipReview({ onJobs }: { onJobs: () => void }) {
         <div className="clip-row-meta"><span className="mono">#{clip.id}</span><span className={`status status-${active ? 'queued' : currentFeedbackStatus === 'failed' || currentFeedbackStatus === 'interrupted' ? currentFeedbackStatus : clip.status}`}>{label}</span></div>
         <strong>{clip.reviewTitle || clip.title || '未命名视频'}</strong><small>{clip.streamerName || clip.roomId || '房间未标记'} <span>·</span> {clip.start && `源 ${clip.start} · `}{clip.duration || '时长待确认'}</small>
         {clip.subtitleExcerpt && <span className="subtitle-excerpt">字幕：{clip.subtitleExcerpt}</span>}
+        {clip.keywordTriggerSummary && <span className="issue-preview keyword-summary">关键词触发 · {clip.keywordTriggerSummary}</span>}
         {active ? <span className="issue-preview">{job?.phase || '等待后台处理，可以继续审核其他切片'}</span> : clip.issues.length > 0 && <span className="issue-preview">{clip.issues[0]}</span>}
       </button>; })}</div>}
       <div className="pagination"><button disabled={page <= 1} onClick={() => setPage(value => value - 1)}>上一页</button><span>{page} / {Math.max(1, Math.ceil((list.data?.total || 0) / 40))}</span><button disabled={page * 40 >= (list.data?.total || 0)} onClick={() => setPage(value => value + 1)}>下一页</button></div>
@@ -70,15 +74,20 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
   const [titleChoice, setTitleChoice] = useState<TitleChoiceRef>(), [titleBusy, setTitleBusy] = useState(false);
   const [start, setStart] = useState(''), [end, setEnd] = useState(''), [allowLong, setAllowLong] = useState(false), [durationNote, setDurationNote] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState(''), [peerCoverageOverride, setPeerCoverageOverride] = useState(false);
+  const [subtitleJobId, setSubtitleJobId] = useState<string>();
   const submitting = useRef(false);
   const focusCandidate = useRef(false);
   const modeInitialized = useRef(false);
   const video = useRef<HTMLVideoElement>(null);
   const [sourceOrigin, setSourceOrigin] = useState<number>();
+  const [keywordSeek, setKeywordSeek] = useState<{ start: number; key: string }>();
+  const keywordRow = useRef<HTMLButtonElement>(null);
   const feedback = useResource<{ job: AdminJob | null }>(`/clips/${id}/feedback`, 0, true);
+  const subtitleJobs = useResource<{ jobs: AdminJob[] }>('/jobs', subtitleJobId ? 1000 : 0, true);
   const polled = feedback.data?.job;
   const job = polled && (!currentFeedback || polled.createdAt > currentFeedback.createdAt || polled.id === currentFeedback.id && polled.updatedAt > currentFeedback.updatedAt) ? polled : currentFeedback;
-  const processing = busy || titleBusy || feedbackActive(job) || !!detail?.uploadJob || detail?.clip.status === 'cancelling';
+  const subtitleJob = subtitleJobs.data?.jobs.find(next => next.id === subtitleJobId);
+  const processing = busy || titleBusy || !!subtitleJobId || feedbackActive(job) || !!detail?.uploadJob || detail?.clip.status === 'cancelling';
   const publicationComplete = !!detail && ['uploaded', 'queued', 'uploading'].includes(detail.clip.status);
   const feedbackFailed = !!job && ['failed', 'interrupted'].includes(job.status) && !publicationComplete;
   const restored = useRef(false);
@@ -91,6 +100,17 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
     const previous = observedJob.current; observedJob.current = job;
     if (previous?.id === job?.id && feedbackActive(previous) && feedbackFinished(job)) refreshDetail();
   }, [job, refreshDetail]);
+  useEffect(() => {
+    if (!subtitleJobId || !subtitleJob || !feedbackFinished(subtitleJob)) return;
+    refreshDetail();
+    if (subtitleJob.status === 'succeeded') {
+      setMessage('字幕修改已完成，候选字幕已更新；已有成片需重制后才会显示新字词。');
+    } else {
+      setMessage('');
+      setError(`字幕修改${statusText(subtitleJob.status)}，请查看任务输出后再重试。`);
+    }
+    setSubtitleJobId(undefined);
+  }, [refreshDetail, subtitleJob, subtitleJobId]);
   useEffect(() => {
     if (restored.current || !feedback.data) return;
     restored.current = true;
@@ -124,13 +144,15 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
   }, [loaded, hasMedia, sourceAvailable, hasCandidateSubtitles, mode]);
   async function act(action: string, extra: Record<string, unknown> = {}, actionNote = note) {
     if (!detail || submitting.current) return;
-    if (!['preview', 'subtitles', 'peer-coverage'].includes(action) && !actionNote.trim()) { setError('请填写审核或修改说明'); return; }
+    const effectiveNote = action === 'correct' && !actionNote.trim()
+      ? `确认字幕改词：“${from}”改为“${to}”${cue.trim() ? `（候选字幕第 ${cue} 行）` : ''}` : actionNote;
+    if (!['preview', 'subtitles', 'peer-coverage'].includes(action) && !effectiveNote.trim()) { setError('请填写审核或修改说明'); return; }
     const publishing = action === 'feedback-publish' || action === 'enqueue' || action === 'correct' && enqueue;
     if (publishing && action !== 'feedback-publish' && !window.confirm(`确认授权 #${id} 入队投稿到 B 站？${action === 'correct' ? '后台将先重制字幕与视频。' : ''}`)) return;
     if (action === 'exclude' && !window.confirm(`确认排除 #${id}，阻止后续投稿？`)) return;
     submitting.current = true; setBusy(true); setError(''); setMessage('');
     try {
-      const body: any = { ...extra, action, revision: detail.revision, note: actionNote, publishApproved: publishing };
+      const body: any = { ...extra, action, revision: detail.revision, note: effectiveNote, publishApproved: publishing };
       if (publishing && peerCoverageOverride) body.peerCoverageOverride = true;
       if (titleChoice) Object.assign(body, { titleSetId: titleChoice.setId, titleRevision: titleChoice.revision });
       if (action === 'correct') Object.assign(body, { from, to, cue, enqueue });
@@ -155,10 +177,9 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
         setMessage(isSource ? '正在准备可修改字幕，完成后会显示在原片定位页下方。' : '正在准备可修改字幕，完成后会自动切换到候选字幕。');
         refreshDetail();
       } else if (action === 'correct') {
-        setMessage('字幕修改已提交。候选字幕会刷新；已有成片要重制后才会显示新字词。');
+        setSubtitleJobId(result.id);
+        setMessage('字幕修改已提交，等待后台完成后自动刷新候选字幕；已有成片需重制后才会显示新字词。');
         refreshDetail();
-        window.setTimeout(refreshDetail, 800);
-        window.setTimeout(refreshDetail, 2000);
       } else if (action === 'peer-coverage') {
         setMessage('已提交 B 站同题核查；完成后刷新审核证据即可查看命中视频和互动回执。');
         refreshDetail();
@@ -170,6 +191,17 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
   }
   const asset = (kind: string) => `/api/admin/clips/${id}/assets/${kind}?v=${['media', 'media-subtitles'].includes(kind) ? detail?.mediaRevision || detail?.revision : detail?.revision}&part=${part}`;
   const isPreview = mode === 'preview', isSource = mode === 'source', hasVideo = detail && (isPreview ? detail.preview : detail.media);
+  useEffect(() => {
+    if (isSource && tab === 'subtitles' && keywordSeek) keywordRow.current?.scrollIntoView({ block: 'nearest' });
+  }, [isSource, tab, keywordSeek, detail?.source.subtitles]);
+  const triggers = detail?.keywordTriggers;
+  const triggersByCue = new Map(triggers?.map(trigger => [keywordSubtitleKey(trigger.start, trigger.end, trigger.text), trigger]));
+  function seekKeyword(trigger: KeywordTrigger) {
+    if (!isSource) setSourceOrigin(undefined);
+    setKeywordSeek({ start: trigger.start, key: keywordSubtitleKey(trigger.start, trigger.end, trigger.text) });
+    setMode('source');
+    setTab('subtitles');
+  }
   const rows = subtitleRows(isSource ? detail?.source.subtitles || '' : isPreview ? detail?.previewSubtitles || '' : detail?.category !== 'clip' ? detail?.partSubtitles || '' : detail?.subtitles || '');
   const candidateRows = subtitleRows(detail?.subtitles || '');
   const seekCandidate = (row: ReturnType<typeof subtitleRows>[number]) => {
@@ -192,17 +224,24 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
       <details><summary>查看处理过程和已保存的意见</summary><p>{job.note}</p><pre>{job.output || '等待执行…'}</pre></details>
     </div>}
     {detail && <>
-      <h2 className="clip-title">{detail.clip.reviewTitle || detail.clip.title}</h2><div className="muted">{detail.clip.streamerName || detail.clip.roomId} · 源起点 {detail.clip.start || '—'} · {detail.clip.duration || '时长待确认'}</div>
+      <h2 className="clip-title">{detail.clip.reviewTitle || detail.clip.title}</h2>
+      {detail.sourceBroadcast && <div className="muted" style={{ overflowWrap: 'anywhere' }}>
+        来源直播 · {[detail.sourceBroadcast.recordedAt, detail.sourceBroadcast.title && `《${detail.sourceBroadcast.title}》`].filter(Boolean).join(' · ')}
+      </div>}
+      <div className="muted">{detail.clip.streamerName || detail.clip.roomId} · 源起点 {detail.clip.start || '—'} · {detail.clip.duration || '时长待确认'}</div>
       {detail.category === 'clip' && <TitlePicker id={id} clipRevision={detail.revision} baseTitle={detail.title}
         disabled={busy || feedbackActive(job) || publicationComplete} onTitle={setTitle} onChoice={setTitleChoice} onBusy={setTitleBusy} />}
       {detail.clip.subtitleExcerpt && <p className="candidate-excerpt">字幕：{detail.clip.subtitleExcerpt}</p>}
-      <div className="media-heading"><div className="segmented"><button className={mode === 'media' ? 'selected' : ''} onClick={() => setMode('media')} disabled={!detail.media && !detail.subtitles}>{detail.media ? '成片' : '候选字幕'}</button><button className={mode === 'preview' ? 'selected' : ''} onClick={() => setMode('preview')} disabled={!detail.preview}>粗剪预览</button><button className={isSource ? 'selected' : ''} onClick={() => { setSourceOrigin(undefined); setMode('source'); }} disabled={!detail.source.available}>原片定位</button></div>
+      <div className="media-heading"><div className="segmented"><button className={mode === 'media' ? 'selected' : ''} onClick={() => { setKeywordSeek(undefined); setMode('media'); }} disabled={!detail.media && !detail.subtitles}>{detail.media ? '成片' : '候选字幕'}</button><button className={mode === 'preview' ? 'selected' : ''} onClick={() => { setKeywordSeek(undefined); setMode('preview'); }} disabled={!detail.preview}>粗剪预览</button><button className={isSource ? 'selected' : ''} onClick={() => { if (!isSource) setSourceOrigin(undefined); setMode('source'); }} disabled={!detail.source.available}>原片定位</button></div>
         {detail.category === 'clip' && <button disabled={processing} onClick={() => void act('preview')}>生成 / 更新粗剪</button>}</div>
       {detail.parts.length > 0 && <label className="part-selector">投稿分 P<select value={part} onChange={event => setPart(Number(event.target.value))}>{detail.parts.map((next, index) => <option key={index} value={index + 1}>P{index + 1} · {next.title}</option>)}</select></label>}
-      {isSource ? <SourcePlayer id={id} revision={detail.sourceRevision || detail.revision} subtitles={detail.source.subtitles} video={video} onOrigin={setSourceOrigin} /> : hasVideo ? <video ref={video} key={`${mode}-${part}`} className="review-video" src={asset(mode)} controls preload="metadata">
+      {isSource ? <SourcePlayer id={id} revision={detail.sourceRevision || detail.revision} subtitles={detail.source.subtitles} video={video} onOrigin={setSourceOrigin} seek={keywordSeek} /> : hasVideo ? <video ref={video} key={`${mode}-${part}`} className="review-video" src={asset(mode)} controls preload="metadata">
         {(isPreview ? detail.previewSubtitles : detail.parts.length ? detail.parts[part - 1]?.subtitles : detail.mediaSubtitles) && <track kind="subtitles" src={asset(isPreview ? 'preview-subtitles' : 'media-subtitles')} srcLang="zh" label="中文字幕" default />}
       </video> : <div className="media-empty">{mode === 'media' ? '尚无成片，先查看粗剪或执行制作。' : '尚无粗剪，可点击生成粗剪。'}</div>}
+      {detail.songReview && <SongReviewControl key={`${id}-${part}-${detail.songReview.revision}`} id={id} part={part}
+        review={detail.songReview} disabled={processing} onSaved={resource.refresh} />}
       {detail.pendingRebuild && <div className="notice">修订尚未制作。播放器显示已有视频，字幕编辑区显示待制作修订。</div>}
+      {triggers && <KeywordTriggerReview triggers={triggers} canSeek={detail.source.available} onSeek={seekKeyword} />}
       {detail.clip.issues.length > 0 && <div className="review-issues"><strong>待核对</strong>{detail.clip.issues.map((issue, index) => <p key={index}>{issue}</p>)}</div>}
       {detail.category === 'clip' && <PeerCoverageEvidence curation={detail.evidence.curation} preUpload={detail.evidence.preUploadPeerCoverage}
         canCheck={!publicationComplete && !processing && !['excluded', 'cancelled'].includes(detail.clip.status)}
@@ -210,15 +249,26 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
       <div className="tabs">{[['subtitles', '字幕'], ['copy', '文案与封面'], ['evidence', '审核证据'], ['rebuild', '重制与精剪']].map(([key, label]) => <button key={key} className={tab === key ? 'selected' : ''} onClick={() => setTab(key)}>{label}</button>)}</div>
       {tab === 'subtitles' && <section className="inspector-section">
         <div className="section-heading"><h3>{isSource ? '此时间段的原片字幕' : isPreview ? '粗剪字幕' : '候选 / 成片字幕'}</h3>{detail.category === 'clip' && <button onClick={() => void act('subtitles')} disabled={processing}>准备可修改字幕</button>}</div>
-        <div className="subtitle-list">{rows.length ? rows.map((row, index) => <button key={index} onClick={() => { if (video.current && (isSource ? sourceOrigin !== undefined : !detail.pendingRebuild || isPreview)) video.current.currentTime = Math.max(0, row.at - (isSource ? sourceOrigin || 0 : 0)); if (!isSource) { setCue(isPreview ? '' : row.id); setFrom(row.text); } }}><span className="mono">{row.id} · {row.time}</span><span>{row.text}</span></button>) : <p className="muted">{isSource ? '此时间段没有可读取的原片字幕，可直接听原音核对。' : '还没有字幕文件，点击准备可修改字幕。'}</p>}</div>
+        <div className="subtitle-list">{rows.length ? rows.map((row, index) => {
+          const key = isSource ? keywordSubtitleKey(row.at, row.end, row.text) : undefined;
+          const trigger = key ? triggersByCue.get(key) : undefined;
+          const focused = !!key && key === keywordSeek?.key;
+          return <button key={index} ref={focused ? keywordRow : undefined} className={trigger ? 'keyword-subtitle' : undefined}
+            aria-current={focused ? 'true' : undefined} onClick={() => {
+              if (video.current && (isSource ? sourceOrigin !== undefined : !detail.pendingRebuild || isPreview)) {
+                video.current.currentTime = Math.max(0, row.at - (isSource ? sourceOrigin || 0 : 0));
+              }
+              if (!isSource) { setCue(isPreview ? '' : row.id); setFrom(row.text); }
+            }}><span className="mono">{row.id} · {row.time}</span><span><KeywordSubtitleText text={row.text} trigger={trigger} /></span></button>;
+        }) : <p className="muted">{isSource ? '此时间段没有可读取的原片字幕，可直接听原音核对。' : '还没有字幕文件，点击准备可修改字幕。'}</p>}</div>
         {isSource && detail.category === 'clip' && <>
           <p className="muted">原片字幕用于选材和听音定位。下面的候选字幕可以直接选中并改词，播放器会跳到对应原片位置。</p>
           <div className="section-heading"><h3>候选字幕（可修改）</h3><span className="muted">{candidateRows.length ? '点击一行定位原片并带入改词框' : '先准备可修改字幕'}</span></div>
           <div className="subtitle-list">{candidateRows.length ? candidateRows.map((row, index) => <button key={index} onClick={() => seekCandidate(row)}><span className="mono">{row.id} · {row.time}</span><span>{row.text}</span></button>) : <p className="muted">还没有候选字幕，点击上方“准备可修改字幕”。</p>}</div>
         </>}
         {isPreview && <p className="muted">粗剪字幕包含上下文。改词使用候选字幕行号，可切换成片核对或留空替换全部匹配。</p>}
-        {detail.category === 'clip' && <><p className="muted">确认改词可直接写在下方修改意见中，例如：“建功”改成“建构”。{isSource && '保存后候选字幕会立即更新；旧成片需完成重制才会变化。'}</p><details><summary>高级逐字修改</summary><div className="form-grid"><label>原文字<input value={from} onChange={event => setFrom(event.target.value)} /></label><label>替换为<input value={to} onChange={event => setTo(event.target.value)} /></label><label>候选字幕行号（可选）<input value={cue} onChange={event => setCue(event.target.value)} inputMode="numeric" /></label></div>
-          <label className="check-label"><input type="checkbox" checked={enqueue} onChange={event => setEnqueue(event.target.checked)} />改词后重制并入队投稿</label><button disabled={processing || !from} onClick={() => void act('correct')}>保存确认改词</button></details></>}
+        {detail.category === 'clip' && <><p className="muted">确认改词可直接写在下方修改意见中，例如：“建功”改成“建构”。高级改词未填写说明时会自动记录原词、新词和行号。{isSource && '保存后候选字幕会立即更新；旧成片需完成重制才会变化。'}</p><details><summary>高级逐字修改</summary><div className="form-grid"><label>原文字<input value={from} onChange={event => setFrom(event.target.value)} /></label><label>替换为<input value={to} onChange={event => setTo(event.target.value)} /></label><label>候选字幕行号（可选）<input value={cue} onChange={event => setCue(event.target.value)} inputMode="numeric" /></label></div>
+          <label className="check-label"><input type="checkbox" checked={enqueue} onChange={event => setEnqueue(event.target.checked)} />改词后重制并入队投稿</label><button disabled={processing || !from || !to} onClick={() => void act('correct')}>保存确认改词</button></details></>}
         {detail.category !== 'clip' && <p className="muted">请逐 P 核对原音与边界。没有问题可直接投稿，需要修改时在下方填写意见。</p>}
       </section>}
       {tab === 'copy' && <section className="inspector-section copy-layout"><div className="form-stack"><label>标题<input readOnly value={title} /></label>{detail.category === 'clip' && <p className="muted">在上方“标题方案”中选择或保存手写标题。</p>}<label>简介<textarea readOnly={detail.category !== 'clip'} value={description} onChange={event => setDescription(event.target.value)} rows={5} /></label><label>封面文字<textarea readOnly={detail.category !== 'clip'} value={coverText} onChange={event => setCoverText(event.target.value)} rows={2} /></label>{detail.category === 'clip' && <><label>投稿标签（逗号分隔）<input value={tags} onChange={event => setTags(event.target.value)} maxLength={1000} placeholder="例如：小岁, 影之刃零, 搞笑" /></label><p className="muted">标签会随“只保存审核”或“按意见修改并投稿”保存；至少保留一个标签。</p><label>内容归属<select value={sourceKind} onChange={event => setSourceKind(event.target.value)}><option value="">沿用现有归属</option><option value="live_speech">主播本人发言</option><option value="recount">转述 / 引用</option><option value="playback">播放音频</option><option value="audience">观众弹幕</option></select></label><p className="muted">改好的文案会随“按意见修改并投稿”一起保存和制作。</p></>}{detail.commentSuggestions?.length > 0 && <div className="comment-suggestions"><h3>坐标评论候选</h3><p className="muted">仅生成候选，需人工确认后再发布。</p>{detail.commentSuggestions.map((suggestion, index) => <div key={`${suggestion.timestamp}-${index}`} className="comment-suggestion"><span className="mono">{suggestion.timestamp}</span><span>{suggestion.content}</span></div>)}</div>}{detail.category === 'activity' && <button disabled={processing} onClick={() => void act('restyle')}>更新歌切 / 视听包装</button>}</div>

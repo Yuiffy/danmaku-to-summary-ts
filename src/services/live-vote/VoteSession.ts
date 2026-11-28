@@ -34,8 +34,10 @@ export function parseVoteCommand(text: string): { duration: number; labels: stri
   const duration = prefix[1] ? Number(prefix[1]) : DEFAULT_DURATION;
   if (duration < 30 || duration > 120) return null;
   const rest = normalized.slice(prefix[0].length);
-  // Do not mistake the first letter of an English word for an option marker.
-  const markers = [...rest.matchAll(/(?:^|\s+)(\d+|[a-z](?![a-z]))[.、:：]?/giu)];
+  // Uppercase letters are valid option markers even when they touch an English label,
+  // such as `Awhite`. Lowercase markers still need a separator or a non-letter label
+  // character so ordinary words are not treated as options.
+  const markers = [...rest.matchAll(/(?:^|\s+)(\d+|[A-I]|[J-Z](?=[.、:：]|\p{Script=Han})|[a-i](?![a-z]))[.、:：]?/gu)];
   if (markers.length < 2 || markers.length > 9 || markers[0].index !== 0) return null;
   const numbering: VoteNumbering = /^[a-z]$/iu.test(markers[0][1]) ? 'letter' : 'number';
   const keys = markers.map(marker => marker[1].toUpperCase());
@@ -45,6 +47,9 @@ export function parseVoteCommand(text: string): { duration: number; labels: stri
   for (const [index, marker] of markers.entries()) {
     const label = rest.slice(marker.index! + marker[0].length, markers[index + 1]?.index ?? rest.length).trim();
     if (!label || Array.from(label).length > 16) return null;
+    const joinedUppercaseMarker = /^[A-I]$/u.test(marker[1]) && !/[.、:：]$/u.test(marker[0]) &&
+      /^[a-z]/u.test(label) && /[A-Z]/u.test(label);
+    if (joinedUppercaseMarker) return null;
     labels.push(label);
   }
   return { duration, labels, keys, numbering };

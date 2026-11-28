@@ -6,6 +6,7 @@ const message = (uid: string, text: string, sentAt = now) => ({ uid, text, sentA
 describe('live vote', () => {
   it.each([
     ['#投票 A复联2 B法环 C美队3 D第三集', 30, ['A', 'B', 'C', 'D'], ['复联2', '法环', '美队3', '第三集']],
+    ['#投票 Awhite B影之刃零', 30, ['A', 'B'], ['white', '影之刃零']],
     ['#投票60 b.法环 c.美队3', 60, ['B', 'C'], ['法环', '美队3']],
     ['＃投票 Ｂ、法环 Ｃ：美队3', 30, ['B', 'C'], ['法环', '美队3']],
     ['#投票 C.甲 A.乙 I.丙', 30, ['C', 'A', 'I'], ['甲', '乙', '丙']],
@@ -18,6 +19,10 @@ describe('live vote', () => {
     '#投票 1甲 B乙', '#投票 J甲 K乙', '#投票 A甲 B乙 C丙 D丁 E戊 F己 G庚 H辛 I壬 J癸'])
   ('rejects invalid letter options: %s', text => {
     expect(parseVoteCommand(text)).toBeNull();
+  });
+
+  it('does not treat a title-cased English word as a joined option marker', () => {
+    expect(parseVoteCommand('#投票 Apple Pie B.Banana')).toBeNull();
   });
 
   it('matches only the actual keys and accepts fullwidth, mixed-case repeated letters', () => {

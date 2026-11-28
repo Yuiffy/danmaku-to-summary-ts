@@ -50,6 +50,51 @@ test.each(['pending', 'generated', 'failed', 'blocked'] as const)('a concrete im
   expect(transport).toHaveBeenCalledTimes(1);
 });
 
+test.each(['pending', 'failed', 'none'] as const)('an unsubmitted edit uses the original instruction and reports the tool result (%s)', async status => {
+  const request = { ...req(), text: '变岁己' };
+  const message = status === 'pending' ? '图片任务已接收。' : '这个要求过不了审核，换张图或换个要求试试。';
+  const render = jest.fn(async () => ({ status: status === 'pending' ? 'pending' as const : 'failed' as const, message }));
+  const options = { enabled: true, model: 'gpt-image-2.5-sunburst', quality: 'high' as const,
+    dailyLimit: 300, userDailyLimit: 30, timeoutMs: 180000, characters: [] };
+  const agentAnswer = '这张图不适合直接改成岁己。';
+  const transport = jest.fn()
+    .mockResolvedValueOnce(response({ content: JSON.stringify(status === 'none'
+      ? { intent: 'none', evidence: '' } : { intent: 'image_edit', evidence: request.text }) }))
+    .mockResolvedValueOnce(response({ content: JSON.stringify({ answer: agentAnswer, basis: 'general', evidenceIds: [] }) }));
+  const load = jest.fn(async () => [Buffer.from('source')]);
+  const answer = await createQQAnswerer(settings, undefined, transport as any, undefined,
+    () => createQQImageTools(request, options, load, render))(request, signal());
+  expect(answer).toBe(status === 'none' ? agentAnswer : message);
+  expect(render).toHaveBeenCalledTimes(status === 'none' ? 0 : 1);
+  if (status !== 'none') expect(render).toHaveBeenCalledWith({ mode: 'edit', instruction: request.text, characters: [] });
+  expect(transport).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ['变岁己', true, true],
+  ['换成 小岁。', true, true],
+  ['变岁己是什么意思', true, false],
+  ['不要变岁己', true, false],
+  ['变陌生角色', true, false],
+  ['变岁己', false, false]
+] as const)('only a bare, known replacement with a bound source enters editing directly (%s, source=%s)', async (text, attached, edit) => {
+  const request = { ...req(), text, imageInput: attached ? req().imageInput : undefined };
+  const character = { name: '岁己', aliases: ['小岁'], description: '角色设定', referenceImage: 'public/reference_images/sui.png' };
+  const options = { enabled: true, model: 'gpt-image-2.5-sunburst', quality: 'high' as const,
+    dailyLimit: 300, userDailyLimit: 30, timeoutMs: 180000, characters: [character] };
+  const render = jest.fn(async () => ({ status: 'pending' as const, message: '图片任务已接收。' }));
+  const final = response({ content: JSON.stringify({ answer: '根据当前请求直接回复。', basis: 'general', evidenceIds: [] }) });
+  const transport = jest.fn();
+  if (!edit) transport.mockResolvedValueOnce(response({ content: JSON.stringify({ intent: 'none', evidence: '' }) }));
+  transport.mockResolvedValueOnce(final);
+  const result = await createQQAnswerer(settings, undefined, transport as any, undefined,
+    () => createQQImageTools(request, options, async () => [Buffer.from('source')], render),
+    undefined, undefined, options.characters)(request, signal());
+  expect(result).toBe(edit ? '图片任务已接收。' : '根据当前请求直接回复。');
+  expect(render).toHaveBeenCalledTimes(edit ? 1 : 0);
+  expect(JSON.parse(transport.mock.calls[0][1].body).response_format.json_schema.name).toBe(edit ? 'qq_answer' : 'qq_media_intent');
+});
+
 test.each(['怎么生图，举两个例子', '只看图，说说画面，不要生成', '生图，是哪位角色还没确定'])('completion allows a direct answer without forcing generation: %s', async question => {
   const transport = jest.fn(async (_url, init) => {
     const body = JSON.parse(init.body);

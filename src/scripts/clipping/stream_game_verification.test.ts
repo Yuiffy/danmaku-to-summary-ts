@@ -162,25 +162,36 @@ describe('original gameplay evidence review', () => {
       .toMatchObject({ provider: 'gemini', apiMode: 'gemini_native', model: 'native-model' });
   });
 
-  test.each(['spoken', 'silent', 'unbound', 'retained', 'silent_end', 'expanded'])('default local boundary route and cached resume preserve starts (%s)', async (mode) => {
-    const silent = !['spoken', 'silent_end'].includes(mode);
+  test.each(['spoken', 'silent', 'unbound', 'retained', 'silent_end', 'long_aftertalk', 'expanded', 'late_video', 'late_closing_window'])('default local boundary route and cached resume preserve starts (%s)', async (mode) => {
+    const lateVideo = mode === 'late_video';
+    const lateClosing = mode === 'late_closing_window';
+    const longAftertalk = mode === 'long_aftertalk';
+    const silentEnd = mode === 'silent_end' || longAftertalk;
+    const silent = !['spoken', 'silent_end', 'long_aftertalk', 'late_video', 'late_closing_window'].includes(mode);
     const expanded = mode === 'expanded', retained = mode === 'retained' || expanded;
-    const candidateEnd = expanded ? 1300 : retained ? 500 : 300, firstGame = expanded ? 907 : retained ? 307 : silent ? 107 : 100;
+    const candidateEnd = expanded ? 1300 : retained ? 500 : 300;
+    const firstGame = expanded ? 907 : retained ? 307 : lateVideo ? 240 : silent ? 107 : 100;
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'game-default-route-'));
     try {
       const mediaPath = path.join(directory, 'source.flv'), srtPath = path.join(directory, 'source.srt');
       fs.writeFileSync(srtPath, '1\n' + (expanded ? '00:08:20,000 --> 00:08:22,000' : '00:01:40,000 --> 00:01:42,000') + '\n准备启动游戏了\n\n2\n'
-        + (expanded ? '00:21:30,000 --> 00:21:40,000' : retained ? '00:08:10,000 --> 00:08:20,000' : '00:04:50,000 --> 00:05:00,000') + '\n今天游戏先玩到这里\n');
+        + (expanded ? '00:21:30,000 --> 00:21:40,000' : retained ? '00:08:10,000 --> 00:08:20,000' : '00:04:50,000 --> 00:05:00,000')
+        + (lateClosing ? '\n最后再聊一下店里的滤芯\n' : '\n今天游戏先玩到这里\n'));
       const config = require('./stream_game_plan').getGameConfig({});
       if (mode === 'retained') config.contextSeconds = 360;
+      if (lateClosing) config.contextSeconds = 90;
+      const lastVisible = lateClosing ? 208 : candidateEnd;
       const originalRows = [{ start: expanded ? 350 : 1, end: expanded ? 351 : 2, text: '今天先聊日常' },
         { start: expanded ? 500 : 100, end: expanded ? 502 : 102, text: silent ? '聊完今天的话题' : '准备启动游戏了' },
-        { start: candidateEnd - 10, end: candidateEnd, text: '今天游戏先玩到这里' }];
+        { start: candidateEnd - 10, end: candidateEnd, text: lateClosing ? '最后再聊一下店里的滤芯' : '今天游戏先玩到这里' },
+        ...(longAftertalk ? [{ start: 470, end: 480, text: '刚才那个地图是我自己走的' },
+          { start: 510, end: 515, text: '我最后再说一句游戏进度' }] : [])];
       const checkRequest = (inputs: any[], settings: any) => {
         expect(inputs.every(input => input.mimeType.startsWith('image/'))).toBe(true);
         expect(settings).toMatchObject({ provider: 'daiYu', apiMode: 'openai_chat' });
       };
       const options = { mediaPath, srtPath, config: {},
+        ...(lateVideo ? { openingContextEndSeconds: 260, additionalFrameTimes: [240] } : {}),
         extract: async (args: string[]) => fs.writeFileSync(args.at(-1), Buffer.alloc(1280)),
         transcribe: jest.fn(async (audioPath: string) => {
           const args = JSON.parse(fs.readFileSync(audioPath + '.complete.json', 'utf8')).args;
@@ -193,14 +204,17 @@ describe('original gameplay evidence review', () => {
           const frames = JSON.parse(prompt.match(/Images are (\[.*?\])\./s)[1]);
           return { text: JSON.stringify({ reason: 'Actual game images checked', chapterReviews: [],
             frameObservations: frames.map((frame: any) => ({ index: frame.index,
-              activity: frame.recordingSeconds >= firstGame && frame.recordingSeconds < candidateEnd ? 'gameplay' : 'other',
+              activity: frame.recordingSeconds >= firstGame && frame.recordingSeconds < lastVisible ? 'gameplay' : 'other',
               description: 'Original recording frame' })) }) };
         }),
         localBoundaryRequest: jest.fn(async (prompt: string, inputs: any[], _root: any, settings: any) => {
           checkRequest(inputs, settings);
           expect(prompt).toContain('ASR and images, NOT audio');
           const launch = prompt.includes('Locate the start');
-          if (mode === 'silent_end' && !launch) return { text: JSON.stringify({ decision: 'uncertain', observed: false,
+          if (lateClosing && !launch) return { text: JSON.stringify({ decision: 'exclude', observed: false,
+            reason: 'Closing excerpt starts after the game leaves the screen', heardWords: null }) };
+          if (lateVideo && launch) expect(inputs).toEqual(expect.arrayContaining([expect.objectContaining({ time: 240 })]));
+          if (silentEnd && !launch) return { text: JSON.stringify({ decision: 'uncertain', observed: false,
             reason: 'No independently established closing phrase', heardWords: null }) };
           if (mode === 'unbound' && launch) return { text: JSON.stringify({ decision: 'keep', observed: true,
             reason: 'Independent opening words cannot match source subtitles', boundaryAnchor: 'before_phrase',
@@ -229,23 +243,31 @@ describe('original gameplay evidence review', () => {
         }),
         closingRequest: jest.fn(async (prompt: string, inputs: any[], _root: any, settings: any) => {
           checkRequest(inputs, settings);
-          if (mode === 'silent_end') {
-            if (prompt.startsWith('Independently review')) return { text: JSON.stringify({ decision: 'keep', reason: 'Whole independent tail ends in unrelated activity',
-              ownTargetGame: true, allPossibleHandlingRetained: true, laterContextUnrelated: true, retainedContentAllowed: true,
-              retainedTail: { transcriptIndex: 1, ...originalRows[2] } }) };
+          if (silentEnd || lateClosing) {
+            if (prompt.startsWith('Independently review')) {
+              const needsAftermath = longAftertalk && prompt.includes('Window 120-480;');
+              const lastRow = longAftertalk ? (needsAftermath ? 3 : 4) : 2;
+              return { text: JSON.stringify({ decision: needsAftermath ? 'uncertain' : 'keep',
+                reason: needsAftermath ? 'The excerpt ends during game discussion' : 'Whole independent tail ends in unrelated activity',
+                ownTargetGame: true, allPossibleHandlingRetained: true, laterContextUnrelated: !needsAftermath, retainedContentAllowed: true,
+                retainedTail: { transcriptIndex: lastRow - 1, ...originalRows[lastRow] } }) };
+            }
             return { text: JSON.stringify({ reason: 'Original target menus then unrelated chat', frames: inputs.map(frame =>
-              ({ index: frame.index, activity: frame.time < candidateEnd ? 'game' : 'other', description: 'Actual original ending pixels' })) }) };
+              ({ index: frame.index, activity: frame.time < lastVisible ? 'game' : 'other', description: 'Actual original ending pixels' })) }) };
           }
           const frames = JSON.parse(prompt.match(/Images are (\[.*?\])\./s)[1]);
           return { text: JSON.stringify({ reason: 'Game has closed', frames: frames.map((frame: any) =>
             ({ index: frame.index, activity: 'other', description: 'Talking scene after closing' })) }) };
         }) };
-      const candidate = { id: 'game-1', gameId: 'elden-ring', start: expanded ? 900 : retained ? 300 : 100, end: candidateEnd, chapters: [], evidenceIds: ['T1', 'T2'] };
-      const plan = { source: { mediaPath }, duration: candidateEnd + 100, streamerName: 'Host' };
+      const candidate = { id: 'game-1', gameId: 'elden-ring', start: expanded ? 900 : retained ? 300 : 100, end: candidateEnd, chapters: [], evidenceIds: ['T1', 'T2'],
+        ...(lateClosing ? { visualWindow: { first: 100, last: 206 } } : {}) };
+      const plan = { source: { mediaPath }, duration: candidateEnd + (longAftertalk ? 700 : 100), streamerName: 'Host' };
       const result = await verification.verifyGame(candidate, plan, options, config, { directory });
       const expectedStart = expanded ? 500 : retained ? 100 : silent ? 106.75 : 100;
       const timingSource = retained ? 'original_visual_context' : 'original_visual_transition';
-      expect(result).toMatchObject({ version: 4, decision: 'keep', evidenceMethod: 'independent_local_asr', start: expectedStart, end: candidateEnd });
+      const expectedEnd = longAftertalk ? 515 : candidateEnd;
+      expect(result).toMatchObject({ version: 4, decision: 'keep', evidenceMethod: 'independent_local_asr', start: expectedStart, end: expectedEnd });
+      if (lateVideo) expect(result.audioWindows[0].end).toBe(260);
       if (silent) {
         expect(result).toMatchObject({ protocolVersion: 14, startFrameReview: { start: expectedStart },
           audioObservations: [{ index: 1, heardWords: null, timingSource }, { index: 2, heardWords: '今天游戏先玩到这里' }] });
@@ -255,16 +277,24 @@ describe('original gameplay evidence review', () => {
         expect(fs.existsSync(path.join(result.evidenceDirectory, 'boundary-start-unresolved.json'))).toBe(true);
         expect(options.localBoundaryRequest.mock.calls.filter(([prompt]) => prompt.includes('Locate the start'))).toHaveLength(2);
       }
-      if (mode === 'silent_end') {
-        expect(result).toMatchObject({ endFrameReview: { version: 2, end: candidateEnd, timingSource: 'original_closing_context' },
+      if (silentEnd || lateClosing) {
+        expect(result).toMatchObject({ endFrameReview: { version: 2, end: expectedEnd, timingSource: 'original_closing_context' },
           audioObservations: [{ index: 1, heardWords: '准备启动游戏了' }, { index: 2, heardWords: null, timingSource: 'original_closing_context' }] });
         expect(result.boundaryReview).not.toHaveProperty('spokenEnd');
+      }
+      if (lateClosing) expect(result.audioWindows[1]).toEqual({ start: 206, end: 390 });
+      if (longAftertalk) {
+        expect(result.audioWindows[1]).toEqual({ start: 120, end: 900 });
+        expect(options.closingRequest.mock.calls.filter(([prompt]) => prompt.startsWith('Independently review'))
+          .map(([prompt]) => prompt.match(/Window [\d-]+;/u)?.[0])).toEqual(['Window 120-480;', 'Window 120-900;']);
       }
       const openingCalls = options.openingRequest.mock.calls.length;
       expect(await verification.verifyGame(candidate, plan, options, config, { directory })).toMatchObject({ decision: 'keep', start: result.start });
       expect(options.openingRequest).toHaveBeenCalledTimes(openingCalls);
-      expect(options.transcribe).toHaveBeenCalledTimes(expanded ? 3 : 2);
-      expect(options.localBoundaryRequest).toHaveBeenCalledTimes(mode === 'unbound' || expanded ? 3 : 2);
+      if (!longAftertalk) {
+        expect(options.transcribe).toHaveBeenCalledTimes(expanded || lateClosing ? 3 : 2);
+        expect(options.localBoundaryRequest).toHaveBeenCalledTimes(mode === 'unbound' || expanded ? 3 : 2);
+      }
       expect(options.boundaryRequest).not.toHaveBeenCalled();
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });

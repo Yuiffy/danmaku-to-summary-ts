@@ -3,10 +3,10 @@ import re
 from pathlib import Path
 try:
     from .audit_bilibili_clip import parse_srt
-    from .activity_song_identity import check_catalog_title
+    from .activity_song_identity import check_catalog_title, check_independent_song_title
 except ImportError:
     from audit_bilibili_clip import parse_srt
-    from activity_song_identity import check_catalog_title
+    from activity_song_identity import check_catalog_title, check_independent_song_title
 
 
 def check_title_evidence(metadata, activities, digest):
@@ -35,6 +35,9 @@ def check_title_evidence(metadata, activities, digest):
             if (item.get('transcriptPath') != transcript.get('path') or item.get('transcriptSha256') != transcript.get('sha256')
                     or digest(item['transcriptPath']) != item['transcriptSha256']):
                 raise ValueError('activity public title transcript evidence changed')
+            if item['method'] == 'catalog_lyric_match' and 'localAudio' in item:
+                check_independent_song_title(item, event, metadata.get('sourceSnapshot') or {})
+                continue
             rows = parse_srt(item['transcriptPath'])
             if item['method'] == 'catalog_lyric_match':
                 check_catalog_title(item, event, rows)

@@ -8,6 +8,26 @@ test('all original URLs survive up to 24 inputs and larger requests remain inval
   expect(qqImageInput({ attachments: [...attachments, attachments[0]] })?.invalid).toBe(true);
 });
 
+test('collects every image attachment exposed by a merged-forward quote', () => {
+  const elements = Array.from({ length: 3 }, (_, index) => ({
+    msg_idx: index === 0 ? 'forward-root' : `forward-page-${index}`,
+    attachments: [{ content_type: 'image/png', url: `https://gchat.qpic.cn/forward-${index + 1}` }]
+  }));
+  expect(qqImageInput({ msgType: 103, refMsgIdx: 'forward-root', msgElements: elements })).toEqual({
+    reply: 'forward-root',
+    urls: elements.map(element => element.attachments[0].url)
+  });
+});
+
+test('marks merged-forward quotes invalid when the aggregate image count exceeds the source limit', () => {
+  const elements = Array.from({ length: 25 }, (_, index) => ({
+    attachments: [{ content_type: 'image/png', url: `https://gchat.qpic.cn/forward-${index + 1}` }]
+  }));
+  expect(qqImageInput({ msgType: 103, refMsgIdx: 'forward-root', msgElements: elements })).toMatchObject({
+    reply: 'forward-root', invalid: true
+  });
+});
+
 test.each(['https://', 'http://', '//'])('accepts the authenticated QQ multimedia .com.cn attachment with prefix %s', prefix => {
   const url = `${prefix}multimedia.nt.qq.com.cn/download?appid=1406&fileid=fixture&rkey=private-token`;
   const expected = 'https://multimedia.nt.qq.com.cn/download?appid=1406&fileid=fixture&rkey=private-token';

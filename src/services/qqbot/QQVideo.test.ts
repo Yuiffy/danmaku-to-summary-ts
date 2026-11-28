@@ -25,6 +25,8 @@ test.each(['怎么生成视频？', '例如生成岁己的视频', '不要生成
 test('video policy applies defaults, explicit model/ratio/duration and shared outfit replacement', () => {
   expect(qqVideoPlan('生成JK岁己转身的视频', { ...command, characters: [base.name] }, [base, jk])).toEqual({
     model: 'seedance2.0fast_vip', ratio: '9:16', duration: 15, references: [jk] });
+  expect(qqVideoPlan('生成岁己转身的视频', command, [base], false, true, 5108)).toMatchObject({ duration: 5 });
+  expect(qqVideoPlan('生成岁己转身的视频', command, [base], false, true, 3000)).toMatchObject({ duration: 4 });
   expect(qqVideoPlan('直接生成单马尾无外套JK的视频，mini 横屏16:9 10秒', command, [base, jk])).toMatchObject({ model: 'seedance2.0mini', ratio: '16:9', duration: 10, references: [jk] });
   for (const setting of ['seedance2.5', '1080P', '30秒', '2:1']) expect(() => qqVideoPlan(`生成岁己视频 ${setting}`, command, [base])).toThrow();
 });
@@ -59,6 +61,29 @@ test('draft binds the rendered clip and shows selected source ranges in a sendab
   expect(result.message).toContain('取原片18–26秒');
   expect(publishableQQVideoReview(result.message)).toBe(result.message);
   expect(io.bridge.mock.calls.at(-1)![0]).toMatchObject({ videos: [cut.file], videoDurationsMs: [8000], duration: 10 });
+});
+
+test('uses the measured reference video duration when output duration is omitted', async () => {
+  const { queue, io } = fixture();
+  const req = request('生成岁己散步的视频');
+  req.videoInput = { urls: ['https://multimedia.nt.qq.com.cn/video'] };
+  io.loadVideos.mockResolvedValueOnce([{ file: path.join(root, 'reference.mp4'), durationMs: 5108 }]);
+  await queue.enqueue(req, command, signal());
+  expect(io.bridge.mock.calls.at(-1)![0]).toMatchObject({ videoDurationsMs: [5108], duration: 5 });
+});
+
+test('a selected video frame is a still reference with its time excluded from generation settings', async () => {
+  const { queue, io } = fixture();
+  const req = qqRequest({ kind: 'group', rawEventType: 'GROUP_AT_MESSAGE_CREATE', senderId: 'member', groupOpenid: 'group',
+    messageId: 'still', timestamp: new Date(at).toISOString(), content: '用视频00:05.500那一帧做参考图，生成岁己的视频，横屏16:9，10秒',
+    attachments: [{ content_type: 'video/mp4', url: 'https://multimedia.nt.qq.com.cn/video' }] }, at)!;
+  io.load.mockResolvedValueOnce([Buffer.from('frame')]);
+  const result = await queue.enqueue(req, command, signal());
+  expect(result.status).toBe('draft');
+  expect(result.message).toContain('原视频5.5秒处的画面');
+  expect(result.message).toContain('@Image 1');
+  expect(io.loadVideos).not.toHaveBeenCalled();
+  expect(io.bridge.mock.calls.at(-1)![0]).toMatchObject({ videos: [], duration: 10, ratio: '16:9' });
 });
 
 test('video catalogue names and registered aliases resolve to the same reference without duplicates', () => {
@@ -162,6 +187,7 @@ test('quoted video becomes a video reference with the named character, without l
   expect(payload.videos).toEqual([path.join(root,'source.mp4')]);
   expect(payload.images).toEqual([path.join(root,base.referenceImage)]);
   expect(payload.videoDurationsMs).toEqual([3000]);
+  expect(payload.duration).toBe(4);
   expect(payload.prompt).toContain('@Video 1'); expect(payload.prompt).toContain('@Image 1');
   expect(payload.draft.materials).toContain('视频1：用户参考视频（3秒）');
   expect(io.load).not.toHaveBeenCalled(); expect(io.loadVideos).toHaveBeenCalledTimes(1);
@@ -220,6 +246,12 @@ test('exact request replay avoids reading attachments or account again', async (
   const { queue, io } = fixture(); io.bridge.mockResolvedValue({ status: 'pending' });
   expect((await queue.enqueue(request('直接生成岁己视频'), command, signal())).status).toBe('pending');
   expect(io.bridge).toHaveBeenCalledTimes(1); expect(io.load).not.toHaveBeenCalled(); expect(io.account).not.toHaveBeenCalled();
+});
+test('a semantic video request without a video keyword can save a draft for review', async () => {
+  const { queue, io } = fixture();
+  const result = await queue.enqueue({ ...request('做一段岁己转身的十秒短片'), mediaIntent: 'video' }, command, signal());
+  expect(result.status).toBe('draft');
+  expect(io.account).not.toHaveBeenCalled();
 });
 test.each(['image_unavailable', 'image_bytes', 'image_size'] as const)('source failure %s asks for a fresh image without claiming a queued video', async code => {
   const { queue, io } = fixture(), observed = jest.fn();

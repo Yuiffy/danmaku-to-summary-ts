@@ -4,7 +4,12 @@
 function resolveRoomConfig(base, roomId, recordedAt, now, manualReview) {
     const room = String(roomId || '');
     const campaign = (base.campaigns || []).find(row => row.enabled === true && row.roomIds?.map(String).includes(room));
-    if (!campaign) return base;
+    if (!campaign) {
+        const override = base.roomOverrides?.[room];
+        if (!override) return base;
+        return { ...base, ...override, ai: { ...base.ai, ...override.ai,
+            rankThenEdit: { ...base.ai?.rankThenEdit, ...override.ai?.rankThenEdit } } };
+    }
     const start = Date.parse(campaign.startsAt), end = Date.parse(campaign.endsAt);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw new Error('Invalid clip campaign dates');
     // Recording filenames use Shanghai local time. Unknown dates fail closed at the actual source entry.

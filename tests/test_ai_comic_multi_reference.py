@@ -230,6 +230,30 @@ class MultiReferenceComicTests(unittest.TestCase):
         self.assertEqual(with_extra, without_extra)
         self.assertNotIn(str(self.extra), with_extra)
 
+    def test_sui_room_sends_jk_and_mascot_as_distinct_references(self):
+        screenshot = {"path": str(self.cover)}
+        for name in ("default.json", "production.json"):
+            with self.subTest(config=name):
+                ai = json.loads((ROOT / "config" / name).read_text(encoding="utf-8"))["ai"]
+                self.config = {"ai": ai, "roomSettings": ai["roomSettings"]}
+                manifest = []
+                with mock.patch.object(comic, "get_project_root", return_value=str(ROOT)):
+                    comic.collect_all_images(
+                        "25788785",
+                        directed_screenshots=[screenshot],
+                        screenshot_mode="individual",
+                        image_manifest=manifest,
+                        max_total_images=2,
+                    )
+                self.assertEqual(
+                    [(item["role"], Path(item["path"]).name) for item in manifest],
+                    [("host", "sui_jk_official_standing.png"), ("fan_mascot", "sui_cookie_mascot.png")],
+                )
+                prompt = comic.format_image_reference_manifest(manifest)
+                self.assertIn("参考图1：房间主人外观参考", prompt)
+                self.assertIn("参考图2：饼干岁的外观参考", prompt)
+                self.assertIn("脚本需要时只提取图中的吉祥物", prompt)
+
     def test_static_video_uses_only_host_reference_image(self):
         radio_highlight = self.root / "录制-25788785-20260810-080007-655-静态视频_AI_HIGHLIGHT.txt"
         radio_highlight.write_text("static video", encoding="utf-8")

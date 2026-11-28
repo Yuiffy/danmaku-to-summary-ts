@@ -120,6 +120,7 @@ async function main(argv = process.argv.slice(2)) {
             contentName: options['content-name'], evidenceFrame: options['evidence-frame'], evidenceNote: options['evidence-note'],
             retainActivityIds: options['retain-activity-ids'] ? options['retain-activity-ids'].split(',').map(id => id.trim()) : null,
             selectionNote: options['selection-note'],
+            publicName: options['public-name'],
             titleEvidencePath: options['title-evidence'] ? path.resolve(options['title-evidence']) : null, revisionNote: options['revision-note'] });
         console.log(JSON.stringify(result, null, 2)); return result;
     }

@@ -392,6 +392,20 @@ const ConfigSchema = Joi.object({
     }).optional(),
     ownStreamClips: Joi.object({
         editorialStyles: EditorialStylesSchema,
+        roomOverrides: Joi.object().pattern(Joi.string().pattern(/^\d+$/), Joi.object({
+            maxClips: Joi.number().integer().min(1),
+            precisionMaxClips: Joi.number().integer().min(1).max(100),
+            ai: Joi.object({
+                maxCandidateLines: Joi.number().integer().min(1),
+                recallMaxClipsPerChunk: Joi.number().integer().min(1).max(24),
+                rankThenEdit: Joi.object({
+                    cardChars: Joi.number().integer().min(300).max(2000),
+                    maxSkipped: Joi.number().integer().min(0),
+                    model: Joi.string(),
+                    reasoningEffort: Joi.string().valid('medium', 'high', 'xhigh')
+                }).and('model', 'reasoningEffort')
+            })
+        })).optional(),
         enabled: Joi.boolean().default(false),
         mode: Joi.string().default('local_review'),
         roomIds: Joi.array().items(Joi.alternatives(Joi.string(), Joi.number())).default([]),

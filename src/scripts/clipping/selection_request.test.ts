@@ -6,6 +6,27 @@ const { requestSelectionText, validSelectionResponse } = require('./selection_re
 const { buildSubtitleEvidence } = require('./subtitle_evidence');
 
 describe('selection usage accounting', () => {
+  test('configured editorial route pins ranking, editing and repairs while keeping recall and boundary review independent', async () => {
+    const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: 'valid', meta: {} });
+    const stage = jest.spyOn(require('./enhancement_runner'), 'requestStage').mockResolvedValue({ text: 'valid', meta: {} });
+    const config = { ai: { rankThenEdit: { enabled: true, model: 'gpt-6.2-sol', reasoningEffort: 'high' },
+      stageRoomIds: ['1'], stages: { detail: { model: 'independent-reviewer' } } } };
+    const options = { primaryModel: 'gpt-6-luna', maxTokens: 5000, responseFormat: { type: 'json_schema' } };
+    try {
+      for (const phase of ['global-rank', 'global-rank-quota-correction', 'detail-1', 'detail-1-topic-repair',
+        'source-boundary-repair', 'final-boundary-repair', 'recall-1', 'detail-1-topic-repair-boundary-review']) {
+        await requestSelectionText('Evidence', options, config, { ai: { text: { provider: 'daiYu' } } },
+          { roomId: '1' }, phase, {}, () => true);
+      }
+      for (const [, sent] of generate.mock.calls.slice(0, 6)) expect(sent).toMatchObject({ primaryModel: 'gpt-6.2-sol',
+        apiMode: 'responses', reasoningEffort: 'high', strictEvaluation: true, responseFormat: options.responseFormat });
+      expect(generate).toHaveBeenCalledTimes(7);
+      expect(generate.mock.calls[6][1]).toMatchObject({ primaryModel: 'gpt-6-luna' });
+      expect(stage).toHaveBeenCalledTimes(1);
+      expect(stage.mock.calls[0][0]).toMatchObject({ model: 'independent-reviewer' });
+    } finally { generate.mockRestore(); stage.mockRestore(); }
+  });
+
   test('changed default flash routes invalidate cached selections without changing the prompt', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'selection-profile-'));
     const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: 'valid', meta: {} });

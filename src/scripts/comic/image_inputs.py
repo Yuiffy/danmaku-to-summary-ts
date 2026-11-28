@@ -34,6 +34,7 @@ def collect_all_images(
 
     返回图片路径列表，按优先级排序：
     1. 主播参考图（roomSettings中配置的referenceImage）
+       房间配置的粉丝吉祥物参考图紧随主播图，占用同一图片额度
     2. 已确认出声及脚本需要的额外人物参考图；人物身份锚点优先于直播证据
     3. 脚本定向直播证据；超出图片额度时从低优先级截图开始截断
     4. 直播封面（.cover文件）
@@ -119,8 +120,8 @@ def collect_all_images(
     room_str = str(room_id)
     has_anchor_image = False
 
-    if room_str in config["roomSettings"]:
-        room_config = config["roomSettings"][room_str]
+    room_config = config["roomSettings"].get(room_str)
+    if room_config:
         configured_room_images = list(room_config.get("referenceImages") or [])
         if room_config.get("referenceImage"):
             configured_room_images.insert(0, room_config["referenceImage"])
@@ -168,6 +169,19 @@ def collect_all_images(
                     has_anchor_image = True
                     break
                 context.log(f"[WARNING] streamerRegistry 主播参考图不存在: {host_streamer_id} -> {ref_image}")
+
+    fan_reference = (room_config or {}).get("fanReferenceImage")
+    if fan_reference and has_anchor_image and len(images) < max_total_images:
+        resolved = context.resolve_path(fan_reference)
+        if resolved:
+            add_image(
+                resolved,
+                f"[INFO]  收集到粉丝吉祥物参考图: {os.path.basename(resolved)}",
+                role="fan_mascot",
+                displayName=room_config.get("fanName"),
+            )
+        else:
+            context.log(f"[WARNING] 配置的粉丝吉祥物参考图不存在: {fan_reference}")
 
     # 1.5 额外实际出声/文本提到主播参考图。只取每人第一张存在的图。
     # 人物身份参考是不可替代的锚点；截图只能使用人物图加入后的剩余额度。

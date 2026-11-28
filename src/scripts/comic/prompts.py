@@ -109,6 +109,9 @@ def format_image_reference_manifest(image_manifest: Optional[list[dict]]) -> str
         role = item.get("role") or "reference"
         if role == "host":
             description = "房间主人外观参考；严格还原人物身份特征，不代表本场场景。"
+        elif role == "fan_mascot":
+            display_name = item.get("displayName") or "粉丝吉祥物"
+            description = f"{display_name}的外观参考；脚本需要时只提取图中的吉祥物，忽略周围人物、背景和姿势。"
         elif role in {"appeared_streamer", "mentioned_streamer"}:
             display_name = item.get("displayName") or "额外人物"
             description = f"{display_name}的外观参考；仅在漫画脚本明确需要该人物时使用。"

@@ -4,7 +4,7 @@ import { readJsonObject } from '../../core/config/ConfigLayers';
 import { getProjectRoot } from '../../core/config/ProjectPaths';
 import { questionProviderSettings } from '../../services/live-vote/questions/DaiyuQuestionClient';
 import { readQuestionRuntime } from '../../services/live-vote/questions/EvidenceQuery';
-import { QQConfig, QQ_MODEL, QQ_LIMITS, validateQQConfig } from '../../services/qqbot/QQPolicy';
+import { QQConfig, QQ_MODEL, QQ_LIMITS, validateQQConfig, qqBilibiliImageRequest, qqDigest, qqFixedReply, qqFrameDeliveryRequested } from '../../services/qqbot/QQPolicy';
 import { QQState, QQStateStore, validateQQState } from '../../services/qqbot/QQState';
 import { QQWorker } from '../../services/qqbot/QQWorker';
 import { createQQAnswerer } from '../../services/qqbot/QQAgent';
@@ -22,6 +22,8 @@ import { QQRecentImages } from '../../services/qqbot/QQRecentImages';
 import { createQQImageTools } from '../../services/qqbot/QQImageTools';
 import { withQQImageTaskTools } from '../../services/qqbot/QQImageTaskTools';
 import { QQImageJobs } from '../../services/qqbot/QQImageJobs';
+import { findQQImageDuplicates, qqImageDuplicateMessage } from '../../services/qqbot/QQImageDuplicates';
+import { qqImageCommandPlan, qqImageDuplicateConfirmed, qqImageOutputFormat } from '../../services/qqbot/QQImagePolicy';
 import { qqSendReceiptDiagnostic, qqSendFailureDiagnostic, qqSendRejection, QQSendReceiptDiagnostic, QQSendRejectedError } from '../../services/qqbot/QQSendReceipt';
 import { createQQImageRejections } from '../../services/qqbot/QQImageRejectionRuntime';
 import { qqDiagnostic } from '../../services/qqbot/QQDiagnostics';
@@ -32,7 +34,8 @@ import type { MediaFileType, MessageResponse } from '@tencent-connect/qqbot-node
 import type { QQImageResult } from '../../services/qqbot/QQImagePolicy';
 import type { QQRequest } from '../../services/qqbot/QQPolicy';
 import { QQVideoQueue, qqVideoProcess } from '../../services/qqbot/QQVideoQueue';
-import { QQVideoInputs } from '../../services/qqbot/QQVideoInputs';
+import { QQVideoInputError, QQVideoInputs } from '../../services/qqbot/QQVideoInputs';
+import { QQBilibiliInputs } from '../../services/qqbot/QQBilibiliInputs';
 import { createQQVideoTools, mergeQQMediaTools } from '../../services/qqbot/QQVideoTools';
 import { qqVideoStandaloneEdit, type QQVideoResult } from '../../services/qqbot/QQVideoPolicy';
 import { qqReplyParts, sendQQProgress, waitQQReplySlot } from '../../services/qqbot/QQReplyDelivery';
@@ -179,11 +182,14 @@ export async function runQQBot(args: string[]): Promise<void> {
     const chatArchive = new QQChatArchive(root, appId);
     localKnowledge = new QQKnowledgeBase(qqKnowledgeFile(root));
     localKnowledge.seedDefaults();
+    const biliInputs = new QQBilibiliInputs((args, signal) =>
+      qqVideoProcess('python', [path.join(root, 'src/scripts/bilibili_download.py'), ...args], signal, undefined, 55000));
+    const videoInputs = new QQVideoInputs(root, appId, undefined, undefined, undefined, (request, signal) => biliInputs.video(request, signal));
     const imageInputs = new QQImageInputs(root, appId, undefined, (request, sourceRead) => report({
-      event: 'qq_image_source_read', requestId: request.key, scope: request.scope, sourceRead }));
+      event: 'qq_image_source_read', requestId: request.key, scope: request.scope, sourceRead }), undefined,
+    async (request, signal) => request.videoFrame ? [(await videoInputs.frame(request, signal)).bytes] : biliInputs.images(request, signal));
     const recentImages = new QQRecentImages(root, appId, imageInputs);
     const videoConfig = config.videos ? { ...config.videos, queuePath: path.resolve(root, config.videos.queuePath) } : undefined;
-    const videoInputs = new QQVideoInputs(root, appId);
     const videoQueue = videoConfig?.enabled ? new QQVideoQueue(root, appId, videoConfig, characters, {
       bridge: async (payload, signal) => await qqVideoProcess('python', [path.join(root, 'scripts/seedance_qq_bridge.py'), '--queue', videoConfig.queuePath], signal, payload) as any,
       account: signal => qqVideoProcess('dreamina-canvas', ['--format', 'json', '--non-interactive', 'auth', 'account'], signal),
@@ -201,40 +207,82 @@ export async function runQQBot(args: string[]): Promise<void> {
           state.paused = true;
           try { report({ event: 'qq_state_failure', failure: qqDiagnostic(error, 'state', 'state_failed') }); await store.save(state); }
           finally { stop(); }
-        } }, config);
+        }, duplicate: async (request, input) => findQQImageDuplicates(root, appId, input.sources, input.prompt || input.command.instruction, Date.now()) }, config);
       await imageJobs.open();
     }
     const workerConfig = config.images?.enabled ? { ...config, images: { ...config.images, characters } } : config;
     const replyIO = { now: Date.now, sleep: (ms: number) => sleep(ms), stopping: () => stopping,
       save: (value: QQState) => store.save(value), record: (request: QQRequest, update: import('../../services/qqbot/QQRecords').QQRecordUpdate) => records.write(request, update) };
     worker = new QQWorker(workerConfig, state, { now: Date.now, save: value => store.save(value), record: (request, update) => records.write(request, update),
+      duplicateImage: async (request, command, signal) => {
+        if (!request.imageInput || !config.images?.enabled || qqImageDuplicateConfirmed(request.text)) return;
+        const sources = await imageInputs.loadForGeneration(request, signal, qqImageOutputFormat(request.text) === 'gif');
+        if (!sources.length) return;
+        const options = { ...config.images, characters };
+        const plan = qqImageCommandPlan(request, command, options, sources.length);
+        const duplicates = await findQQImageDuplicates(root, appId, sources.map(qqDigest), plan.prompt, request.createdAt);
+        const sameConversation = duplicates.some(item => item.conversation === qqDigest(JSON.stringify([request.scope, request.targetId])) &&
+          request.createdAt - item.createdAt < 2 * 3600000);
+        if (!duplicates.length || sameConversation) return;
+        return { image: duplicates[0].image, message: qqImageDuplicateMessage(duplicates) };
+      },
+      resolveImageQuote: request => recentImages.resolveQuote(request),
+      semanticMediaRouting: !!(config.images?.enabled || videoConfig?.enabled),
       acknowledge: (request, text) => sendQQProgress(request, text, state, { ...replyIO,
         send: answer => sendQQReply(bot!, request, answer, undefined, sendReceipt => report({
           event: 'qq_send_receipt', requestId: request.key, scope: request.scope, sendReceipt })),
         report: event => report({ event, requestId: request.key, scope: request.scope }) }),
-      answer: async (request, signal, executeImage, imageTasks) => {
-        if (videoConfig?.enabled && qqVideoStandaloneEdit(request.text, !!request.videoInput)) {
-          return { ...await videoInputs.edit(request, signal), tokens: 1 };
+      answer: async (request, signal, executeImage, imageTasks, mediaReady) => {
+        if (request.bilibiliInput && /^(?:请|帮我|给我|麻烦)*\s*(?:查看|读取|提取|下载|获取|看看)(?:这(?:条|个|段))?(?:B站|视频|B站视频)?(?:的)?字幕[。？?！!]?$/iu.test(request.text)) {
+          let text: string;
+          try { text = await biliInputs.subtitlePreview(request, signal); }
+          catch (error) { signal.throwIfAborted(); text = (error as Error).message; }
+          return { text, tokens: 1 };
         }
         let tokens = QQ_LIMITS.reservation as number;
         let imageToolMessage: string | undefined;
         let reference: QQImageDelivery | undefined;
         let videoMessage: string | undefined, video: QQVideoResult | undefined, videoReview = false;
-        const imageTools = config.images && (config.images.enabled || videoConfig?.enabled) ? createQQImageTools(request, { ...config.images, characters },
-          () => imageInputs.load(request, signal), executeImage || (async () => ({ status: 'blocked' as const, message: '图片功能未启用。' })),
-          count => report({ event: 'qq_image_sources_loaded', requestId: request.key, scope: request.scope, imageSourceCount: count }), result => {
-            imageToolMessage = result.status === 'blocked' || result.status === 'failed' ? result.message : undefined;
-          }, recentImages.forRequest(request, signal)) : undefined;
-        const videoTools = videoQueue && videoConfig ? createQQVideoTools(request, videoConfig, videoQueue, signal, delivery => {
-          videoMessage = delivery.message; video = delivery.video; videoReview = delivery.status === 'draft';
-        }) : undefined;
-        const mediaTools = withQQReferenceTools(withQQImageTaskTools(mergeQQMediaTools(request, imageTools, videoTools), imageTasks),
-          request, characters, createQQReferenceLoader(root, appId, request, signal), delivery => { reference = delivery; });
+        const routeMedia = async () => {
+          const blocked = qqFixedReply(request, workerConfig) || await mediaReady?.();
+          if (blocked) return blocked;
+          if (qqFrameDeliveryRequested(request)) {
+            try {
+              const { file, bytes, label } = await videoInputs.frame(request, signal);
+              const text = `已提取原视频${label}。`;
+              reference = { text, image: { file, model: 'ffmpeg', sha256: qqDigest(bytes),
+                prompt: label, format: 'png', reference: true } };
+              return text;
+            } catch (error) {
+              signal.throwIfAborted();
+              return error instanceof QQVideoInputError ? error.message : '暂时无法提取视频画面，请重新附MP4视频。';
+            }
+          }
+          if (videoConfig?.enabled && request.mediaIntent === 'none' && !request.videoFrame &&
+              !qqBilibiliImageRequest(request) && qqVideoStandaloneEdit(request.text, !!request.videoInput)) {
+            const edited = await videoInputs.edit(request, signal);
+            video = edited.video;
+            return edited.text;
+          }
+          return buildMediaTools();
+        };
+        const buildMediaTools = () => {
+          const imageTools = config.images && (config.images.enabled || videoConfig?.enabled) ? createQQImageTools(request, { ...config.images, characters },
+            () => imageInputs.load(request, signal), executeImage || (async () => ({ status: 'blocked' as const, message: '图片功能未启用。' })),
+            count => report({ event: 'qq_image_sources_loaded', requestId: request.key, scope: request.scope, imageSourceCount: count }), result => {
+              imageToolMessage = result.status === 'blocked' || result.status === 'failed' ? result.message : undefined;
+            }, recentImages.forRequest(request, signal)) : undefined;
+          const videoTools = videoQueue && videoConfig ? createQQVideoTools(request, videoConfig, videoQueue, signal, delivery => {
+            videoMessage = delivery.message; video = delivery.video; videoReview = delivery.status === 'draft';
+          }) : undefined;
+          return withQQReferenceTools(withQQImageTaskTools(mergeQQMediaTools(request, imageTools, videoTools), imageTasks),
+            request, characters, createQQReferenceLoader(root, appId, request, signal), delivery => { reference = delivery; });
+        };
         const answer = createQQAnswerer(settings, knowledge, undefined, async (question, agent) => {
           tokens = Math.min(QQ_LIMITS.reservation, Math.max(1, agent.inputTokens + agent.outputTokens));
           report({ event: 'qq_agent_trace', requestId: question.key, scope: question.scope, agent });
           await records.write(question, { status: 'generating', agent });
-        }, mediaTools, chatArchive, localKnowledge);
+        }, mediaReady || request.videoFrame ? routeMedia : buildMediaTools(), chatArchive, localKnowledge, characters);
         let generatedAnswer: string;
         try { generatedAnswer = await answer(request, signal); }
         catch (error) {
@@ -277,7 +325,8 @@ export async function runQQBot(args: string[]): Promise<void> {
       if (typeof data?.user?.id === 'string') worker!.setBotId(data.user.id);
       report({ event: 'qq_ready', imageSourceDiagnosticsVersion: 1, attachmentDiagnosticsVersion: 1, videoSourceErrorsVersion: 1,
         videoReferencesVersion: 1,
-        mediaSourceAwarenessVersion: 1, imageCharacterAliasesVersion: 1, imageSourceModeVersion: 1, imageCompletionVersion: 1, imageLargeInputVersion: 1,
+        mediaSourceAwarenessVersion: 1, semanticMediaRoutingVersion: 1, imageCharacterAliasesVersion: 1,
+        imageSourceModeVersion: 1, imageCompletionVersion: 1, imageLargeInputVersion: 1,
         mediaLimitsVersion: 1,
         imageQueueVersion: 1, automaticImageRepliesVersion: 1, deferredImageNoticeVersion: 1,
         sendReceiptDiagnosticsVersion: 1, sendRejectionIsolationVersion: 1,

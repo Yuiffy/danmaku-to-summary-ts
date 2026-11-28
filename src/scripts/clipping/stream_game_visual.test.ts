@@ -12,7 +12,8 @@ describe('independent full gameplay timeline', () => {
     try {
       const frame = { time: 3719.228, path: path.join(directory, 'frame.jpg') };
       const jpeg = await sharp({ create: { width: 480, height: 270, channels: 3, background: '#000000' } }).jpeg().toBuffer();
-      const extract = jest.fn(async (args: string[]) => {
+      const extract = jest.fn(async (args: string[], settings: { timeoutMs: number }) => {
+        expect(settings.timeoutMs).toBe(180000);
         if (args.filter(value => value === '-ss').length === 2) fs.writeFileSync(frame.path, jpeg);
       });
       await visual.extractTimelineFrame(frame, { mediaPath: 'recording.flv', config: {}, extract });
@@ -28,6 +29,9 @@ describe('independent full gameplay timeline', () => {
       expect(extract).toHaveBeenCalledTimes(2);
       fs.unlinkSync(frame.path);
       await expect(visual.extractTimelineFrame(frame, { mediaPath: 'recording.flv', config: {}, extract: async () => {} })).rejects.toThrow(/after exact-time retry/);
+      const timeout = new Error('ffmpeg timed out after 180000ms');
+      await expect(visual.extractTimelineFrame(frame, { mediaPath: 'recording.flv', config: {}, extract: async () => { throw timeout; } }))
+        .rejects.toMatchObject({ message: 'Game timeline frame at 3719.228 seconds: ffmpeg timed out after 180000ms', cause: timeout });
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });
   test.each([
@@ -86,6 +90,26 @@ describe('independent full gameplay timeline', () => {
       expect(result.temporalReviews[0]).toMatchObject({ version: 3, evidenceMethod: 'independent_local_asr' });
       expect(transcribe).toHaveBeenCalledTimes(1);
       expect(visualRequest).toHaveBeenCalledTimes(1);
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
+  test('revises a temporal gameplay verdict contradicted by all five frame observations', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'game-sample-contradiction-'));
+    try {
+      const config = getGameConfig({}), source = { mediaPath: 'original.flv' };
+      const timeline = { key: 'contradiction', samples: [{ index: 1, time: 60 }],
+        ranges: [{ first: 1, last: 1, kind: 'uncertain', note: 'Need original context' }] };
+      const evidence = { heardWords: '这个游戏怎么进货',
+        frames: Array.from({ length: 5 }, (_, i) => ({ index: i + 1, activity: 'other', description: 'Talking avatar with chat' })) };
+      const visualRequest = jest.fn(async () => ({ text: JSON.stringify({ ...evidence, kind: 'other', reason: 'Discussion before launch' }) }))
+        .mockResolvedValueOnce({ text: JSON.stringify({ ...evidence, kind: 'gameplay', gameId: 'elden-ring', reason: 'Session game is known' }) });
+      const result = await visual.resolveUncertainSamples(timeline, { source, duration: 120, streamerName: 'Host' },
+        { config: {}, mediaPath: source.mediaPath, visualRequest,
+          transcribe: async () => ({ segments: [{ start: 2, end: 5, text: evidence.heardWords }] }),
+          extract: async (args: string[]) => fs.writeFileSync(args.at(-1), Buffer.alloc(1280)) }, config,
+        { directory }, mediaSettings({}, config, 'visual'), path.join(directory, 'TIMELINE.json'));
+      expect(visualRequest).toHaveBeenCalledTimes(2);
+      expect(result.temporalReviews[0]).toMatchObject({ kind: 'other', audioQuoteVerified: true });
+      expect(result.ranges[0]).toMatchObject({ kind: 'other', gameId: null });
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });
   test('keeps an upstream audio quote mismatch uncertain when the frames do not agree', async () => {

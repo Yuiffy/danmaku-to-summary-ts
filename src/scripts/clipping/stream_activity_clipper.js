@@ -221,17 +221,29 @@ async function register(manifestPath, options = {}) {
 async function refreshPresentation(row, plan, root, options = {}) {
     let titleEvidence = options.titleEvidence || row.presentation?.titleEvidence || null;
     const titles = require('../workflow-runtime').loadWorkflow('clipping/activityTitles');
-    if (titles.titleItems(titleEvidence).some(item => item.method === 'catalog_lyric_match')) {
+    const items = titles.titleItems(titleEvidence);
+    if (items.some(item => item.method === 'catalog_lyric_match')) {
         if (fileDigest(plan.transcript.path) !== plan.transcript.sha256) throw new Error('Song naming transcript changed');
         const rows = asr.parseSrt(plan.transcript.path).segments.map((item, index) => ({ index: index + 1, ...item }));
-        titleEvidence = titles.bindTranscriptTitles(titles.titleItems(titleEvidence), row.activities, rows, plan.transcript);
+        const rebound = titles.bindTranscriptTitles(items.filter(item => item.method !== 'source_frame_reading'), row.activities, rows, plan.transcript, plan.source);
+        titleEvidence = { ...rebound, items: [...rebound.items, ...items.filter(item => item.method === 'source_frame_reading')] };
     }
     for (const item of require('../workflow-runtime').loadWorkflow('clipping/activityTitles').titleItems(titleEvidence)) {
         if (item.method === 'source_frame_reading' && fileDigest(item.framePath) !== item.frameSha256
             || item.method === 'source_transcript_reading' && fileDigest(item.transcriptPath) !== item.transcriptSha256) throw new Error('Reviewed activity title evidence changed');
     }
-    const scopedPlan = row.activitySelection ? { ...plan, events: plan.events.filter(event =>
-        row.activities.some(selected => selected.id === event.id)) } : plan;
+    const savedPublicNames = new Map((row.presentation?.publicNames || []).map(item => [item.activityId, item.publicName]));
+    const publicName = typeof options.publicName === 'string' ? options.publicName.trim() : '';
+    const scopedEvents = plan.events.map(event => {
+        const explicit = row.kind === 'watch' && row.activities.some(activity => activity.id === event.id)
+            ? publicName || savedPublicNames.get(event.id) : undefined;
+        return explicit ? { ...event, publicName: explicit } : event;
+    });
+    const scopedPlan = row.activitySelection ? { ...plan, events: scopedEvents.filter(event =>
+        row.activities.some(selected => selected.id === event.id)) } : { ...plan, events: scopedEvents };
+    const publicActivities = row.kind === 'watch' && (publicName || savedPublicNames.size)
+        ? row.activities.map(event => ({ ...event, ...(publicName ? { publicName } : savedPublicNames.has(event.id) ? { publicName: savedPublicNames.get(event.id) } : {}) }))
+        : row.activities;
     const presentation = presentationTools.presentationFor(scopedPlan, row.kind, row.output.parts, titleEvidence,
         planTools.getActivityConfig(root)[row.kind].tags);
     if (row.presentation?.version === presentation.version && row.presentation?.signature === presentation.signature) return row;
@@ -240,7 +252,8 @@ async function refreshPresentation(row, plan, root, options = {}) {
     await (options.cover || media.activityCover)(presentation.parts[0], coverPath, root, presentation.cover);
     return { ...row, copy: presentation.copy, upload: { ...row.upload, prefix: presentation.profile.prefix, tags: presentation.tags,
         ...(row.kind === 'watch' ? {
-            source: require('../workflow-runtime').loadWorkflow('clipping/watchPublicNames').watchPublicText(row.upload.source, row.activities) } : {}) },
+            source: require('../workflow-runtime').loadWorkflow('clipping/watchPublicNames').watchPublicText(row.upload.source, publicActivities) } : {}) },
+        activities: publicActivities,
         output: { ...row.output, parts: presentation.parts, coverPath }, coverSha256: fileDigest(coverPath),
         presentation: { version: presentation.version, style: presentation.profile.style, signature: presentation.signature,
             titleFormat: row.kind === 'songs' ? 'song_name_recording_date' : 'work_alias_recording_date', recordingDate: presentation.recordingDate,
@@ -285,7 +298,7 @@ async function restyleStreamActivities(options = {}) {
             const requested = JSON.parse(fs.readFileSync(options.titleEvidencePath, 'utf8'));
             const transcriptRows = asr.parseSrt(plan.transcript.path).segments.map((row, index) => ({ index: index + 1, ...row }));
             options = { ...options, titleEvidence: require('../workflow-runtime').loadWorkflow('clipping/activityTitles')
-                .bindTranscriptTitles(requested.items, selected[0].activities, transcriptRows, plan.transcript) };
+                .bindTranscriptTitles(requested.items, selected[0].activities, transcriptRows, plan.transcript, plan.source) };
         }
         const registryPath = path.resolve(__dirname, '../../../data/runtime/clip_upload_registry.json');
         const registry = fs.existsSync(registryPath) ? JSON.parse(fs.readFileSync(registryPath, 'utf8')) : { clips: {} };
@@ -394,8 +407,8 @@ async function generateStreamActivities(options = {}) {
             if (options.manualSongEdit) {
                 if (!previous.uploadManifestPath) throw new Error('Manual song excerpt requires an existing pending submission');
                 const event = previous.events.find(row => row.id === options.manualSongEdit.activityId);
-                const edited = options.manualSongEdit.start < event.start
-                    ? stages.adjustSongStart(event, options.manualSongEdit)
+                const edited = event && (options.manualSongEdit.start < event.start || options.manualSongEdit.end > event.end)
+                    ? (stages.adjustSongBoundary || stages.adjustSongStart)(event, options.manualSongEdit)
                     : stages.selectSongExcerpt(event, options.manualSongEdit);
                 options.calibrate = async candidates => ({ events: candidates.map(candidate => candidate.id === edited.id ? edited
                     : previous.events.find(row => row.id === candidate.id)), rejected: [], requests: 0, cacheHits: 0, audioSeconds: 0 });
@@ -501,7 +514,7 @@ async function generateStreamActivities(options = {}) {
             if (selected.length !== 1 || fileDigest(plan.transcript.path) !== plan.transcript.sha256) throw new Error('Transcript title review requires one unchanged source submission');
             const requested = JSON.parse(fs.readFileSync(options.titleEvidencePath, 'utf8'));
             options.titleEvidence = require('../workflow-runtime').loadWorkflow('clipping/activityTitles').bindTranscriptTitles(requested.items,
-                stages.selectEvents(plan.events, selected), asr.parseSrt(plan.transcript.path).segments.map((row, index) => ({ index: index + 1, ...row })), plan.transcript);
+                stages.selectEvents(plan.events, selected), asr.parseSrt(plan.transcript.path).segments.map((row, index) => ({ index: index + 1, ...row })), plan.transcript, plan.source);
         }
         const runDirectory = plan.timingSignature ? path.dirname(plan.uploadManifestPath) : path.join(files.directory, plan.signature.slice(0, 16));
         fs.mkdirSync(runDirectory, { recursive: true });
@@ -574,7 +587,8 @@ async function generateStreamActivities(options = {}) {
             const collection = config[kind].collection || {};
             let row = { version: 1, type: 'stream_activity_submission', kind, roomId: info.roomId, generatedAt: new Date().toISOString(),
                 ...(publicationActive ? { activityAutomaticPublicationRequired: true } : {}),
-                streamerName: info.streamerName, source: { mediaPath: options.mediaPath, srtPath: options.srtPath, xmlPath: options.xmlPath || null },
+                streamerName: info.streamerName, recordedAt: info.recordedAt, streamTitle: info.streamTitle,
+                source: { mediaPath: options.mediaPath, srtPath: options.srtPath, xmlPath: options.xmlPath || null },
                 sourceSnapshot: source, transcript: plan.transcript, planSignature: plan.signature, planPath: files.plan, coverage: plan.coverage,
                 window: { start: parts[0].start, end: parts.at(-1).end, duration: parts.reduce((n, p) => n + p.duration, 0) },
                 activities: events, copy: presentation.copy,
@@ -597,7 +611,7 @@ async function generateStreamActivities(options = {}) {
                         const requested = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
                         const rows = asr.parseSrt(plan.transcript.path).segments.map((item, index) => ({ index: index + 1, ...item }));
                         const evidence = require('../workflow-runtime').loadWorkflow('clipping/activityTitles')
-                            .bindTranscriptTitles(requested.items, events, rows, plan.transcript);
+                            .bindTranscriptTitles(requested.items, events, rows, plan.transcript, plan.source);
                         return refreshPresentation(row, plan, root, { ...options, titleEvidence: evidence });
                     }
                 });

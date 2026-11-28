@@ -192,6 +192,7 @@ describe('complete game recordings', () => {
       expect(result.submissions).toBe(4);
       expect(gamePlan.renderDurationLimit).toBe(50);
       const rows = JSON.parse(fs.readFileSync(result.manifestPath, 'utf8')).clips.map((c: any) => JSON.parse(fs.readFileSync(c.metadataPath, 'utf8')));
+      expect(rows).toEqual(Array.from({ length: 4 }, () => expect.objectContaining({ streamTitle: '游戏', recordedAt: gamePlan.recordedAt })));
       expect(rows.reduce((n: number, row: any) => n + row.window.duration, 0)).toBe(200);
       expect(rows.every((row: any) => row.output.parts[0].bytes <= 75)).toBe(true);
       const calls = options.renderPart.mock.calls.length;

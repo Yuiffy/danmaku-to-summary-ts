@@ -255,6 +255,10 @@ export class AdminFeedbackSession {
         const titleEvidencePath = this.clips.feedbackTitleInput(this.id, plan.activityTitles);
         await this.step('正在修改歌名、封面和分 P 文案', bundleCommand(this.id, { action: 'restyle', titleEvidencePath, note: this.note }, 'activity', metadataPath));
       }
+      if (initial.category === 'activity' && plan.publicName) {
+        await this.step('正在更新视听化名、封面和分 P 文案', bundleCommand(this.id,
+          { action: 'restyle', publicName: plan.publicName, note: this.note }, 'activity', metadataPath));
+      }
       if (initial.category === 'activity' && plan.useIdentifiedSongNames) {
         if (!this.songEvidencePath) throw new AdminError('请先用歌名检索工具得到有歌词支持的识别结果');
         await this.step('正在应用核验后的歌名和包装', bundleCommand(this.id, { action: 'restyle', titleEvidencePath: this.songEvidencePath, note: this.note }, 'activity', metadataPath));
@@ -283,7 +287,11 @@ export class AdminFeedbackSession {
         throw new AdminError(`已确认 B 站存在同题成片，已执行支持并暂停投稿：${peer.reason}`);
       }
       if (peer.status === 'needs_review') {
-        throw new AdminError(`投稿前 B 站同题核查未完成，已暂停投稿：${peer.reason}`);
+        if (this.directFeedback && peer.decision?.failureKind === 'platform_unavailable') {
+          this.output(`\n投稿前 B 站同题核查调用失败，按本次反馈投稿授权继续入队：${peer.reason}\n`);
+        } else {
+          throw new AdminError(`投稿前 B 站同题核查未完成，已暂停投稿：${peer.reason}`);
+        }
       }
       if (peer.status === 'covered' && this.peerCoverageOverride) {
         this.output('\n人工已复核同题结果，按二次授权继续投稿。\n');

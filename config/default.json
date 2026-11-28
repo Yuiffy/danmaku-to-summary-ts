@@ -1923,7 +1923,8 @@
       "25788785": {
         "audioOnly": false,
         "referenceImage": "public/reference_images/sui_jk_official_standing.png",
-        "characterDescription": "岁己SUI（白发带粉色挑染、红瞳的女生，JK新衣为白衬衫、灰色菱格针织背心、粉色条纹领结、深蓝百褶裙、黑色过膝袜与黑色乐福鞋，配粉色书包和金色光环，具体外观以参考图为准），饼干岁（有细细四肢的小小的饼干状生物）",
+        "fanReferenceImage": "src/scripts/reference_images/sui_cookie_mascot.png",
+        "characterDescription": "岁己SUI（白发带粉色挑染、红瞳的女生，JK新衣为白衬衫、灰色菱格针织背心、粉色条纹领结、深蓝百褶裙、黑色过膝袜与黑色乐福鞋，配粉色书包和金色光环，具体外观以参考图为准），饼干岁（头戴小金冠，整只身体是一块带深棕巧克力斑点的圆形金黄色饼干，五官长在饼干上，细细的四肢直接从饼干伸出，保持小吉祥物的体型）",
         "multiReferenceImages": {
           "enabled": false,
           "maxExtraCharacters": 2,

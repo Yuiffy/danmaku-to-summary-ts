@@ -9,7 +9,7 @@ const { writeJsonAtomic } = require('./candidate_subtitles');
 const { createClipResourceAdaptiveScheduler } = require('./resource_scheduler');
 const { renderGamePart, renderGameSequence, gameCover } = require('./stream_game_media');
 const { verifyGame, PROTOCOL_VERSION, mediaSettings } = require('./stream_game_verification');
-const { restoreFrameNamedChapters } = require('./stream_game_names');
+const { restoreFrameNamedChapters, repairRejectedBossNames } = require('./stream_game_names');
 const { correctFrameNames } = require('./stream_game_name_spelling');
 const { repairUnsupportedChapters } = require('./stream_game_editorial');
 const { buildParts, sha, includedRanges, mergeEvents } = require('./stream_game_plan');
@@ -165,7 +165,8 @@ async function renderHighlightGames(plan, options, config, files) {
     fs.writeFileSync(srtPath, sequenceSubtitles(loaded, sequence), 'utf8');
     const renderedDuration = Number((await require('./video_probe').probeMediaDuration(outputPath, require('./media_runtime').resolveFfprobePath(root.audio?.ffmpeg?.path || 'ffmpeg'))).toFixed(3));
     const row = { version: 1, type: 'stream_game_highlight_submission', kind: 'games', gameId: game.id, roomId: plan.roomId,
-        streamerName: plan.streamerName, episode, recordedAt: plan.recordedAt, source: { mediaPath: options.mediaPath, srtPath: options.srtPath, xmlPath: options.xmlPath || null },
+        streamerName: plan.streamerName, episode, recordedAt: plan.recordedAt, streamTitle: plan.streamTitle,
+        source: { mediaPath: options.mediaPath, srtPath: options.srtPath, xmlPath: options.xmlPath || null },
         sourceSnapshot: plan.source, planSignature: plan.signature, renderSignature: signature, editorialTimeline: { ...highlight,
             sequence: sequence.map(item => item.type === 'op' ? { type: 'op', assetId: item.assetId } : { type: item.type, start: item.start, end: item.end, chapter: item.chapter?.title || null }) },
         window: { start: 0, end: renderedDuration, duration: renderedDuration },
@@ -248,10 +249,16 @@ async function renderGames(plan, options, config, files) {
             && ['keep', 'exclude'].includes(event.verification.decision)
             && !options.reviewEventIds?.includes(event.id)) continue;
         if (absorbed(event)) continue;
-        await restoreFrameNamedChapters(event, plan, options, config, files, mediaSettings(root, config, 'frames'));
+        const frameSettings = mediaSettings(root, config, 'frames');
+        await restoreFrameNamedChapters(event, plan, options, config, files, frameSettings);
+        if (await repairRejectedBossNames(event, plan, options, config, files, frameSettings)) writeJsonAtomic(files.plan, plan);
         event.verification = await (options.verify || verifyGame)(event, plan, options, config, files);
-        while (event.verification.decision === 'uncertain' && (event.verification.frameObservations || []).some(f => f.activity === 'gameplay')
-            && await repairUnsupportedChapters(event, plan, event.verification, options, files, mediaSettings(root, config, 'frames'))) {
+        while (event.verification.decision === 'uncertain'
+            && ((event.verification.frameObservations || []).some(f => f.activity === 'gameplay')
+                || (event.verification.nonGameReview?.decision === 'uncertain'
+                    && event.verification.nonGameReview.method === 'independent_local_asr' && event.verification.nonGameReview.primary))
+            && (await repairRejectedBossNames(event, plan, options, config, files, frameSettings)
+                || await repairUnsupportedChapters(event, plan, event.verification, options, files, frameSettings))) {
             // A proposal never clears the gate: rerun original media review with the revised copy.
             writeJsonAtomic(files.plan, plan);
             event.verification = await (options.verify || verifyGame)(event, plan, options, config, files);
@@ -370,7 +377,7 @@ async function renderGames(plan, options, config, files) {
                         excludedRanges: e.excludedRanges.filter(r => r.end > start && r.start < end).map(r => ({ ...r, start: Math.max(start, r.start), end: Math.min(end, r.end) })) };
                 });
                 const row = { version: 1, type: 'stream_game_submission', kind: 'games', gameId: game.id,
-                    roomId: plan.roomId, streamerName: plan.streamerName, episode, recordedAt: plan.recordedAt,
+                    roomId: plan.roomId, streamerName: plan.streamerName, episode, recordedAt: plan.recordedAt, streamTitle: plan.streamTitle,
                     source: { mediaPath: options.mediaPath, srtPath: options.srtPath, xmlPath: options.xmlPath || null }, sourceSnapshot: plan.source,
                     planSignature: plan.signature, planPath: files.plan, renderSignature: signature, coverage: plan.coverage,
                     visualTimeline: plan.visualTimeline, activities: selected,

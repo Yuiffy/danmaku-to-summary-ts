@@ -11,7 +11,10 @@ const id = (value: unknown): string => typeof value === 'number' && Number.isSaf
     : typeof value === 'string' && /^[1-9]\d*$/u.test(value) ? value : '';
 const clean = (value: unknown, max: number) => typeof value === 'string' ? value.replace(/<[^>]*>/gu, '').slice(0, max) : '';
 export class PeerPlatformUnavailable extends Error {
-    constructor(readonly blocked = false) { super(blocked ? 'peer_platform_blocked' : 'peer_platform_unavailable'); }
+    constructor(readonly blocked = false, readonly reason = blocked ? 'peer_platform_blocked' : 'peer_platform_unavailable') {
+        super(blocked ? `peer_platform_blocked:${reason}` : reason);
+        this.name = 'PeerPlatformUnavailable';
+    }
 }
 export interface PeerApi {
     accountId(): Promise<string>;
@@ -36,29 +39,33 @@ export function createPeerApi(cookie: string, transport: (url: string, init: Req
             const options: RequestInit = { method: body ? 'POST' : 'GET', body, redirect: 'error', signal: controller.signal as any,
                 size: 2 * 1024 * 1024, headers };
             const response = await transport(url, options);
-            if ([401,403,412,429].includes(response.status)) { stopped = true; throw new PeerPlatformUnavailable(true); }
-            if (!response.ok) throw new PeerPlatformUnavailable();
-            const result = JSON.parse(await response.text());
-            if (!cdn && [-101,-111,-352,-403,-412,12002].includes(result.code)) {
-                stopped = true; throw new PeerPlatformUnavailable(true);
+            if ([401,403,412,429].includes(response.status)) {
+                stopped = true; throw new PeerPlatformUnavailable(true, `http_${response.status}`);
             }
-            if (!cdn && result.code !== 0) throw new PeerPlatformUnavailable();
+            if (!response.ok) throw new PeerPlatformUnavailable(false, `http_${response.status}`);
+            let result: any;
+            try { result = JSON.parse(await response.text()); }
+            catch { throw new PeerPlatformUnavailable(false, 'invalid_json'); }
+            if (!cdn && [-101,-111,-352,-403,-412,12002].includes(result.code)) {
+                stopped = true; throw new PeerPlatformUnavailable(true, `bilibili_code_${result.code}`);
+            }
+            if (!cdn && result.code !== 0) throw new PeerPlatformUnavailable(false, `bilibili_code_${result.code}`);
             return cdn ? result : result.data;
         } catch (error) {
             if (error instanceof PeerPlatformUnavailable) throw error;
-            throw new PeerPlatformUnavailable();
+            throw new PeerPlatformUnavailable(false, `transport_${error instanceof Error && error.name ? error.name : 'error'}`);
         } finally { clearTimeout(timer); }
     };
     const navigation = async () => {
         if (!nav) nav = await readJson(`${API}/x/web-interface/nav`);
-        if (!id(nav?.mid) || nav.isLogin !== true) throw new PeerPlatformUnavailable();
+        if (!id(nav?.mid) || nav.isLogin !== true) throw new PeerPlatformUnavailable(true, 'not_logged_in');
         return nav;
     };
     const signed = async (fields: Record<string, string>) => {
         if (!key) {
             const current = await navigation();
             const parts = ['img_url','sub_url'].map(field => /\/([a-f\d]{32})\.[a-z]+(?:\?.*)?$/iu.exec(current.wbi_img?.[field] || '')?.[1]);
-            if (parts.some(v => !v)) throw new PeerPlatformUnavailable();
+            if (parts.some(v => !v)) throw new PeerPlatformUnavailable(false, 'wbi_key_missing');
             const joined = parts.join(''); key = ORDER.map(index => joined[index]).join('');
         }
         const values: Record<string, string> = { ...fields, wts: String(Math.floor(now() / 1000)) };

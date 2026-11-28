@@ -193,7 +193,10 @@ if ($LASTEXITCODE -ne 0) {
 
 ## 下载 P1/P2
 
-项目已有下载工具：`src/scripts/bilibili_download.py`。它会从 `config/secret.json` 导出 B 站 Cookie 给 `yt-dlp` 使用。
+下载入口为 `src/scripts/bilibili_download.py`，需要 PATH 中的 `yt-dlp`、`ffmpeg` 和 `ffprobe`。
+默认从 `config/secret.json` 读取 B 站登录态并生成本次下载使用的临时 Cookie 文件。
+`--anonymous` 可直接读取公开视频。支持 BV 号、av 号、视频链接及 `b23.tv` 短链，
+并按链接中的 `p` 选取单个分 P。
 
 完整下载每个分 P：
 
@@ -208,6 +211,19 @@ python src\scripts\bilibili_download.py `
 ```
 
 只补片段时可以加 `--start` / `--end`，但 P1/P2 合并补整场时尽量下完整分 P。
+
+### 作为生图或生视频参考
+
+```powershell
+python src/scripts/bilibili_download.py --url BV1wpsb67Epm --workspace my-pv-reference --start 81 --end 96 --trim-srt --frame-at 87 --frame-at 92
+```
+
+`--workspace` 创建本次素材工作目录，同时打印视频、字幕和参考帧路径的 JSON。
+时间参数使用原片秒数或时间码，`--frame-at` 可重复指定，`--sample-reference` 则按片段抽三张 PNG。
+将 PNG 给生图工具，或把 MP4 作为生视频的多模态参考。
+`--subs-only` 只拉取字幕。站方返回的人传及 AI 字幕以原片时间轴保存为 SRT，`--trim-srt`
+另外导出与片段对齐的一轨，优先人传中文，其次中文 AI 字幕。字幕轨未返回时，JSON 的
+`subtitleStatus` 为 `not-returned`。视频里的画面文字可用抽帧查看。
 
 ## 合并 P1/P2
 

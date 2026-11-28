@@ -250,7 +250,7 @@ instead of appending. Unknown names and inheritance cycles fail configuration lo
 Names, identities, reference art, speaker policies and delivery enablement remain
 room settings. Presets cannot overwrite these identities or credentials.
 
-Sui's default goodnight comic reference is
+Sui's default goodnight comic host reference is
 `public/reference_images/sui_jk_official_standing.png`. Both `default.json` and
 `production.json` point room `25788785` and `ai.streamerRegistry.sui` to this same
 JK outfit and matching appearance description. The asset is the unchanged second
@@ -262,6 +262,14 @@ Its original CDN path is
 Keep the earlier cat-hat asset for explicitly selected historical skins. Future
 default outfit changes must update both the room reference and registry reference,
 including their descriptions, so guest appearances use the same identity art.
+
+Room `25788785` also sets `fanReferenceImage` to
+`src/scripts/reference_images/sui_cookie_mascot.png`. This is the unchanged local
+asset `饼干岁2.png` (454 × 458), showing the round, crowned cookie with thin limbs.
+When a host image and a second image slot are available, the comic generator
+sends the mascot after the host and before the stream evidence. The prompt labels
+it with the room's `fanName` and uses it for the mascot's appearance when the
+script calls for it.
 
 | Preset | Label | Behavior |
 | --- | --- | --- |

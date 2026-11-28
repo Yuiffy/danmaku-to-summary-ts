@@ -1,7 +1,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { QQInbound, QQRequest, qqDigest } from './QQPolicy';
-import { QQImageInput, qqImageInput } from './QQImageInputPolicy';
+import { QQImageInput, qqImageInput, qqImageReferenceId } from './QQImageInputPolicy';
 import { QQImageInputs } from './QQImageInputs';
 import { shanghaiDay } from '../bilibili/comment-replies/CommentPolicy';
 import { qqImagePreviews } from './QQImageVision';
@@ -13,6 +13,7 @@ const caption = (text: string) => text.normalize('NFKC').replace(/<@!?[\w.-]+>/g
   .replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 500);
 interface Entry {
   version: 1; id: string; conversation: string; user: string; createdAt: number;
+  quoteIndex?: string;
   speaker: 'member' | 'bot'; text: string; input: QQImageInput;
 }
 export interface QQRecentImagePreview {
@@ -39,6 +40,10 @@ export class QQRecentImages {
     await fs.appendFile(file, `${JSON.stringify(entry)}\n`, { encoding: 'utf8', mode: 0o600 });
   }
 
+  private referenceKey(group: string, reference: string): string {
+    return qqDigest(JSON.stringify([this.appId, group, reference]));
+  }
+
   async capture(message: QQInbound): Promise<void> {
     if (message?.kind !== 'group' || !message.groupOpenid || typeof message.messageId !== 'string' ||
       !['GROUP_MESSAGE_CREATE', 'GROUP_AT_MESSAGE_CREATE'].includes(message.rawEventType)) return;
@@ -47,16 +52,29 @@ export class QQRecentImages {
     // Quotes are not new images. Save only actual top-level image attachments.
     const input = qqImageInput({ attachments: message.attachments });
     if (!input?.urls.length || input.invalid) return;
-    await this.append({ version: 1, id: qqDigest(JSON.stringify([this.appId, message.groupOpenid, message.messageId])),
+    await this.append({ version: 1, id: this.referenceKey(message.groupOpenid, message.messageId),
+      ...(qqImageReferenceId(message.msgIdx) ? { quoteIndex: this.referenceKey(message.groupOpenid, message.msgIdx) } : {}),
       conversation: qqDigest(JSON.stringify(['group', message.groupOpenid])), user: qqDigest(JSON.stringify(['group', message.senderId])),
       createdAt, speaker: 'member', text: caption(String(message.content || '')), input });
   }
 
   async remember(request: QQRequest, text: string, reference: string): Promise<void> {
     if (request.scope !== 'group') return;
-    await this.append({ version: 1, id: qqDigest(JSON.stringify([this.appId, request.targetId, reference])),
+    await this.append({ version: 1, id: this.referenceKey(request.targetId, reference),
       conversation: qqDigest(JSON.stringify(['group', request.targetId])), user: request.user, createdAt: this.now(),
       speaker: 'bot', text: text.slice(0, 500), input: { urls: [], reply: reference } });
+  }
+
+  async resolveQuote(request: QQRequest): Promise<void> {
+    const reference = await this.inputs.resolveQuote(request);
+    if (!reference) return;
+    const key = this.referenceKey(request.targetId, reference);
+    const matches = (await this.entries(request)).filter(entry => entry.speaker === 'member' &&
+      entry.input.urls.length > 0 && !entry.input.invalid && (entry.id === key || entry.quoteIndex === key));
+    if (matches.length === 1) {
+      request.imageInput = matches[0].input;
+      delete request.missingImageQuote;
+    }
   }
 
   private async entries(request: QQRequest): Promise<Entry[]> {

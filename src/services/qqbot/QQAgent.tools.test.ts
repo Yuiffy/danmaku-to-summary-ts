@@ -57,6 +57,40 @@ test('tool failure is data for replanning, then another tool and an evidence-bac
   expect(transport.mock.calls[1][1].body).not.toContain('private/leak');
 });
 
+test('a public profile fact can be answered from web evidence after an inconclusive recording search', async () => {
+  const search = jest.fn(async () => ({ hits: [], limited: true }));
+  const web = jest.fn(async () => ({ hits: [
+    { kind: 'public-search', evidenceId: 'pub1', title: '公开人物资料', excerpt: '资料页标注身高约158 cm。' }
+  ] }));
+  const transport = jest.fn().mockResolvedValueOnce(call('search_recordings', {}))
+    .mockResolvedValueOnce(call('search_web', {}, 'call2'))
+    .mockResolvedValueOnce(final('公开人物资料写的是约158厘米。', 'evidence', ['pub1']));
+  const answer = await createQQAnswerer(settings, knowledge([tool('search_recordings', search), tool('search_web', web)]), transport as any)(
+    { ...request, text: '岁己多高？' }, signal());
+  const system = JSON.parse(transport.mock.calls[1][1].body).messages[0].content;
+  expect(system).toContain('公开人物资料');
+  expect(system).toContain('录播没查清时用可用的search_web补查');
+  expect(web).toHaveBeenCalledTimes(1);
+  expect(answer).toContain('约158厘米');
+});
+
+test('a livestream running joke uses recording context and can answer with a supported lower bound', async () => {
+  const chat: QQChatReader = { recent: jest.fn(), range: jest.fn() };
+  const search = jest.fn(async () => ({ hits: [{ evidenceId: 'ev1', text: '现在岁己有新的ATM奴了。' }] }));
+  const context = jest.fn(async () => ({ hit: { evidenceId: 'ev2', text: '以前只有你一个人的时候……现在岁己有新的ATM奴了。' } }));
+  const transport = jest.fn().mockResolvedValueOnce(call('search_recordings', {}))
+    .mockResolvedValueOnce(call('read_context', {}, 'call2'))
+    .mockResolvedValueOnce(final('按直播里的梗，至少提到过两个，具体总数没有统计。', 'evidence', ['ev2']));
+  const answer = await createQQAnswerer(settings, knowledge([tool('search_recordings', search), tool('read_context', context)]),
+    transport as any, undefined, undefined, chat)({ ...request, text: '岁己收了几个ATM奴？' }, signal());
+  const system = JSON.parse(transport.mock.calls[0][1].body).messages[0].content;
+  expect(system).toContain('直播经历或直播梗优先查录播');
+  expect(system).toContain('有依据的下限或范围');
+  expect(chat.range).not.toHaveBeenCalled();
+  expect(context).toHaveBeenCalledTimes(1);
+  expect(answer).toContain('至少提到过两个');
+});
+
 test('group chat summaries expose archive ids as checked citations', async () => {
   const chat: QQChatReader = {
     recent: jest.fn(),

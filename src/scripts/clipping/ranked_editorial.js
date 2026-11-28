@@ -75,6 +75,8 @@ function rankPrompt(cards, info, maxClips, policy = {}) {
         '摘录不是完整故事，不把摘录首尾当成切点。详细编辑阶段会读取入选候选的完整原文并核验，不得因为局部摘录不全就草率否定完整事件。',
         'clipIntent是系统识别的选材信号：@鹿饼 我要这段需优先核对该处完整话题；ASR或弹幕的别切信号只进入人工核对，不代表已确认主播拒绝。未选理由须指出别切语境需人工核对，不可改写成普通看点不足；任何信号均不授权投稿。',
         '同时比较有模型概述的候选与仅有本地信号的候选，不按来源分配名额。优先独立趣事、完整观点、持续追问、反差和观众在意的细节。',
+        '先问一个没看过直播的人为何愿意看完这段：原话里应有能具体指出的笑点、反转、情绪变化、关键操作或独到观点。热闹、题材热门、标题听起来有趣和叙述完整本身都不够。仅靠画面或原声才能确认的看点，说明还缺什么证据。',
+        '评分使用全场同一尺度：90以上需有可指认、有辨识度的主看点，有必要铺垫和兑现，且能剪成独立短片；80–89可供人工选看，但有明显节奏、证据或看点限制；一般过程、纯重复和离开直播便失去意义的互动应给更低分。无需用完名额。',
         '折叠同一事件的高度重合版本，保留具有不同看点的邻近题材。不按时间分布强行凑数，不按电影、歌曲、感谢等类别默认排除。',
         '相隔较远的同一话题也比较实际铺垫、发展和笑点；看点实质重复时只留更完整清楚的一条，并在未选理由注明保留的候选编号。只有同一人物或关键词但事件、观点和收束不同，不算重复。',
         '时长由内容完整性决定，不按固定最短或最长秒数淘汰候选；完整长话题和短小但独立成立的看点都可选择。',
@@ -201,12 +203,15 @@ async function rankThenEdit(candidates, parsed, danmaku, info, config, rootConfi
         }
     }
     const skipped = rankingResponse(ranked.text).skipped;
+    const maxSkipped = config.ai.rankThenEdit?.maxSkipped;
+    const reviewable = maxSkipped === undefined ? skipped : [...skipped]
+        .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.candidateIndex - b.candidateIndex).slice(0, maxSkipped);
     const tagCounts = rows => {
         const counts = Object.create(null);
         rows.forEach(card => new Set(card.viewingAngles.map(angle => angle.label)).forEach(label => { counts[label] = (counts[label] || 0) + 1; }));
         return counts;
     };
-    diagnostics.ranking = { version: 2, ...(quotaCorrection ? { quotaCorrection } : {}), promptSha256: crypto.createHash('sha256').update(prompt).digest('hex'), promptChars: prompt.length, sourceSha256: packet.sourceSha256, skipped: skipped.map(row => {
+    diagnostics.ranking = { version: 2, ...(quotaCorrection ? { quotaCorrection } : {}), promptSha256: crypto.createHash('sha256').update(prompt).digest('hex'), promptChars: prompt.length, sourceSha256: packet.sourceSha256, skipped: reviewable.map(row => {
         const candidate = candidates.find(candidate => String(candidate.index) === String(row.candidateIndex));
         return { ...row, start: candidate.start, end: candidate.end, title: row.topic || candidate.event || candidate.title || `初选话题 ${candidate.index}`, candidate };
     }),

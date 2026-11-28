@@ -24,7 +24,7 @@ describe('manual_clip_queue', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'manual-cover-copy-'));
     const title = '想找旅行搭子又怕吵架？小岁：我必须要跟别人一起玩才好玩';
     const task = {
-      mediaPath: path.join(directory, 'source.mp4'), srtPath: path.join(directory, 'source.srt'),
+      mediaPath: path.join(directory, '录制-25788785-20261001-200000-000-杂谈.mp4'), srtPath: path.join(directory, 'source.srt'),
       start: 0, end: 5, title, coverText, description: '已经核对的文案',
       outputDir: path.join(directory, 'render'), outputStem: 'clip', reviewPath: path.join(directory, 'REVIEW.md'),
       sourceMetadata: { mode: 'own_stream_fun_review' },
@@ -40,6 +40,8 @@ describe('manual_clip_queue', () => {
         ? coverText.replace(/\\n/g, '\n') : title);
       expect(rendered.copy.coverText).toBe(coverText);
       expect(rendered.copy.title).toBe(title);
+      const metadata = JSON.parse(fs.readFileSync(rendered.output.metadataPath, 'utf8'));
+      expect(metadata).toMatchObject({ streamTitle: '杂谈', recordedAt: '2026-10-01 20:00:00' });
     } finally {
       cut.mockRestore();
       cover.mockRestore();
@@ -77,6 +79,13 @@ describe('manual_clip_queue', () => {
         name: 'izayoi',
         titlePrefix: '【十六萤】',
         tags: expect.arrayContaining(['十六萤Izayoi']),
+      });
+    }
+    for (const alias of ['kloa', '克罗雅', '克罗雅Kloa', '小克']) {
+      expect(resolveQueueProfile(alias)).toMatchObject({
+        name: 'kloa',
+        titlePrefix: '【小克】',
+        tags: expect.arrayContaining(['克罗雅']),
       });
     }
   });

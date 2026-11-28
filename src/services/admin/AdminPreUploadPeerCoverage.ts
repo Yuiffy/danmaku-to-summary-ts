@@ -188,7 +188,7 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
 
     if (!cookie.trim()) {
       const decision: CoverageDecision = { candidateId: candidate.id, inputDigest: digest(JSON.stringify(candidate)),
-        status: 'needs_review', reason: 'B站登录态不可用，不能认定没有同题切片' };
+        status: 'needs_review', failureKind: 'platform_unavailable', reason: 'B站登录态不可用，不能认定没有同题切片' };
       const entry = await this.persistDecision(key, id, candidate, sourceSrtSha256, decision, undefined);
       return this.result(entry, false);
     }

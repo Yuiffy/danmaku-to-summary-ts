@@ -6,6 +6,7 @@ import { Response } from 'node-fetch';
 import { qqImageCharacters } from './QQImageCatalog';
 import { QQImageConfig, qqImageCommandPlan, qqImagePlan, validateQQImageConfig } from './QQImagePolicy';
 import { createQQImageTools } from './QQImageTools';
+import { createQQAnswerer } from './QQAgent';
 import { createQQImageGenerator } from './QQImage';
 import { QQImageInputs } from './QQImageInputs';
 import { qqRequest } from './QQPolicy';
@@ -106,6 +107,7 @@ test('黑皮运动岁己 and 运动岁己 select distinct references for images 
 
 test.each([
   ['小粉帽', 'JK小粉帽外套玩手机', '小粉帽无外套JK', 'JK小粉帽无外套'],
+  ['地雷岁', '地雷双马尾黑外套', '地雷岁长发双啾啾', '地雷长发双啾啾'],
   ['地雷帽', '地雷双马尾黑外套', '地雷长发双啾啾', '地雷长发双啾啾']
 ])('%s discovers and selects one default outfit while specific names still select their own reference', async (alias, skin, specific, specificSkin) => {
   const options = { ...config, characters: qqImageCharacters(root, config) };
@@ -120,6 +122,36 @@ test.each([
     .toEqual([reference]);
   expect(qqImagePlan(request(`生成${specific}看星星的图片`), options).references)
     .toEqual([config.characters!.find(item => item.skin === specificSkin)!.referenceImage]);
+});
+
+test('a quoted skin alias with a preservation request reaches the normal edit tool', async () => {
+  const options = { ...config, characters: qqImageCharacters(root, config) };
+  const source = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#aabbcc' } }).png().toBuffer();
+  const original = request('变地雷岁 保持服饰不变', true);
+  original.chatContext = [{ version: 1, id: 'chat', appId: '900000001', conversation: 'c'.repeat(64), user: 'other',
+    text: '聊聊衣装。', createdAt: at - 1000 }];
+  const reply = (value: object) => ({ ok: true, json: async () => ({ choices: [
+    { finish_reason: 'stop', message: { content: JSON.stringify(value) } }
+  ] }) });
+  const transport = jest.fn()
+    .mockResolvedValueOnce(reply({ relatedMessageIds: [], relatedContext: [], subject: '岁己·地雷双马尾黑外套',
+      requestedChanges: ['替换角色'], preserve: ['原图服饰'], excludedOtherSpeakerRequirements: [],
+      needsClarification: false, clarifiedInstruction: original.text }))
+    .mockResolvedValueOnce(reply({ answer: '需要确认角色吗？', basis: 'general', evidenceIds: [] }));
+  const render = jest.fn(async (command) => {
+    const plan = qqImageCommandPlan(original, command, options, 1);
+    expect(plan.references).toEqual(['public/reference_images/sui_jirai_twintails_black_jacket.png']);
+    expect(plan.prompt).toContain(original.text);
+    return { status: 'pending' as const, message: '图片任务已接收。' };
+  });
+  const answer = createQQAnswerer({ url: 'http://127.0.0.1:1/v1/chat/completions', apiKey: 'fixture' },
+    undefined, transport as any, undefined, () => createQQImageTools(original, options, async () => [source], render),
+    undefined, undefined, options.characters);
+  await expect(answer(original, new AbortController().signal)).resolves.toBe('图片任务已接收。');
+  const organizer = JSON.parse(transport.mock.calls[0][1].body);
+  expect(organizer.response_format.json_schema.name).toBe('qq_image_intent');
+  expect(JSON.parse(organizer.messages[1].content).catalogueReplacement).toBe('岁己·地雷双马尾黑外套');
+  expect(render).toHaveBeenCalledTimes(1);
 });
 
 test('one explicit skin keeps other characters and two explicitly requested skins remain distinct', () => {

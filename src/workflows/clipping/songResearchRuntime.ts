@@ -5,6 +5,7 @@ import { lyricDigest, SongRow } from './songIdentity';
 import { createSongCatalog, SongCatalog } from './songIdentityCatalog';
 import { researchSong, SongAudienceRow } from './songResearch';
 import { titleItems } from './activityTitles';
+import { independentSongLyrics } from './songIndependentLyrics';
 
 interface SongResearchAdapters {
   parse(file: string): SongRow[];
@@ -63,8 +64,13 @@ export async function identifyActivitySongs(metadataPath: string, options: { act
   const audience = xml ? await io.audience(xml) : [];
   const hints = summarySongHints(metadata);
   const results = [];
-  for (const event of events) results.push({ activityId: event.id, ...await researchSong({ event, rows, audience, transcript, hint: options.hint, summaryHints: hints },
-    { propose: io.propose, catalog: io.catalog || createSongCatalog() }) });
+  for (const event of events) {
+    let independent = null;
+    try { independent = independentSongLyrics(event, metadata.sourceSnapshot); }
+    catch { /* Archived or invalid audio sidecars leave the original transcript search available. */ }
+    results.push({ activityId: event.id, ...await researchSong({ event, rows, audience, transcript, hint: options.hint, summaryHints: hints, independent },
+      { propose: io.propose, catalog: io.catalog || createSongCatalog() }) });
+  }
   if (fs.readFileSync(metadataPath, 'utf8') !== original || lyricDigest(fs.readFileSync(transcript.path, 'utf8')) !== transcript.sha256
     || xml && lyricDigest(fs.readFileSync(xml, 'utf8')) !== xmlHash) throw new Error('Song source changed during research');
   const items = existingTitles.map(item => ({ ...item }));

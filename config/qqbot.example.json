@@ -16,7 +16,7 @@
     "quality": "high",
     "background": true,
     "dailyLimit": 300,
-    "userDailyLimit": 30,
+    "userDailyLimit": 16,
     "timeoutMs": 900000,
     "registryConfigPath": "config/production.json",
     "characters": [
@@ -86,6 +86,7 @@
       {
         "name": "岁己·地雷双马尾黑外套",
         "aliases": [
+          "地雷岁",
           "地雷岁己",
           "地雷帽",
           "岁己地雷",

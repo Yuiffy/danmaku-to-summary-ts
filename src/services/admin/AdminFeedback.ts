@@ -4,7 +4,7 @@ import { AdminJobs, CommandRunner } from './AdminJobs';
 import { AdminError } from './AdminFiles';
 import { AdminFeedbackSession } from './AdminFeedbackSession';
 import { FeedbackAgentRunner } from './AdminFeedbackAgent';
-import { ACTIVITY_TITLE_EVIDENCE_ERROR, feedbackPrompt, FeedbackPlan, FeedbackPlanner, isUnchangedReview, missingFeedbackFields, parseFeedbackPlan } from './AdminFeedbackPolicy';
+import { ACTIVITY_TITLE_EVIDENCE_ERROR, directActivityPublicNamePlan, feedbackPrompt, FeedbackPlan, FeedbackPlanner, isUnchangedReview, missingFeedbackFields, parseFeedbackPlan } from './AdminFeedbackPolicy';
 import { PreUploadPeerCoverageGate } from './AdminPreUploadPeerCoverage';
 
 /** One saved operator intent; all media/review/queue mutations remain with the existing CLIs. */
@@ -63,6 +63,7 @@ export class AdminFeedback {
       validate();
       const initial = this.clips.feedbackDetail(id);
       if (initial.category !== 'clip' && Object.keys(edits).length) throw new AdminError('完整包文案修改需要专用包装流程；意见已保存，未入队');
+      const directPublicName = directActivityPublicNamePlan(initial, note);
       const unchangedReview = !Object.keys(edits).length && isUnchangedReview(note);
       const publishCurrent = this.directFeedback && /^(?:投|投稿)[。.!！]?$/u.test(note)
         && !missingFeedbackFields(edits, initial, true).length;
@@ -83,12 +84,12 @@ export class AdminFeedback {
           return 0;
         }
       }
-      if (this.agent && !unchangedReview && !publishCurrent) {
+      if (this.agent && !unchangedReview && !publishCurrent && !directPublicName) {
         await this.agent(session, initial, edits, (phase, detail) => { update({ phase }); output(`\n${phase}${detail ? `：${detail}` : ''}\n`); });
         return 0;
       }
-      let plan: FeedbackPlan = {};
-      if (!unchangedReview && !publishCurrent) {
+      let plan: FeedbackPlan = directPublicName || {};
+      if (!unchangedReview && !publishCurrent && !directPublicName) {
         update({ phase: '正在理解修改意见' });
         const raw = await this.plan(feedbackPrompt(initial, note, edits));
         validate(); // Also catch edits made while the model was planning.

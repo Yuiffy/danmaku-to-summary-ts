@@ -7,9 +7,10 @@ export interface QQImageEnvelope {
   attachments?: QQImageAttachment[];
   refMsgIdx?: string;
   msgType?: number;
-  msgElements?: Array<{ msg_idx?: string; attachments?: QQImageAttachment[] }>;
+  msgElements?: Array<{ msg_idx?: string; content?: string; attachments?: QQImageAttachment[] }>;
 }
-export interface QQImageInput { urls: string[]; reply?: string; invalid?: boolean }
+export interface QQImageInput { urls: string[]; reply?: string; invalid?: boolean; videoFrames?: boolean }
+export interface QQImageInputOptions { excludeAnimated?: boolean }
 export interface QQImageInputDiagnostic {
   messageType?: number; hasReference: boolean; attachmentCount: number; elementCount: number;
   elementAttachmentCount: number; sourceCount: number; inputPresent: boolean; invalid: boolean;
@@ -34,16 +35,20 @@ export function qqImageAttachmentUrl(value: unknown): string | undefined {
   } catch { return; }
 }
 
-export function qqImageInput(message: QQImageEnvelope): QQImageInput | undefined {
+export function qqImageInput(message: QQImageEnvelope, options: QQImageInputOptions = {}): QQImageInput | undefined {
   const elements = Array.isArray(message.msgElements) ? message.msgElements : [];
-  const isImage = (item: QQImageAttachment) => typeof item?.content_type === 'string' && item.content_type.startsWith('image/');
+  const isImage = (item: QQImageAttachment) => typeof item?.content_type === 'string' && item.content_type.startsWith('image/') &&
+    !(options.excludeAnimated && /^image\/gif(?:;|$)/iu.test(item.content_type.trim()));
   const element = (qqImageReferenceId(message.refMsgIdx) ? elements.find(item => item?.msg_idx === message.refMsgIdx) : undefined) ||
     elements.find(item => Array.isArray(item?.attachments) && item.attachments.some(isImage)) || elements[0];
   const reference = message.msgType === 103 ? element?.msg_idx || message.refMsgIdx : message.refMsgIdx;
   const reply = qqImageReferenceId(reference) ? reference : undefined;
   // These are authenticated attachment fields; optional quote indices/type are not prerequisites for image bytes.
-  const quoted = element?.attachments;
-  const attachments = Array.isArray(quoted) && quoted.some(isImage) ? quoted : message.attachments;
+  // A merged-forward quote can expose one attachment-bearing element per forwarded
+  // message. Keep all such elements in their received order instead of using only
+  // the first one.
+  const elementAttachments = elements.flatMap(item => Array.isArray(item?.attachments) ? item.attachments : []);
+  const attachments = elementAttachments.some(isImage) ? elementAttachments : message.attachments;
   const images = Array.isArray(attachments) ? attachments.filter(isImage) : [];
   if (!images.length && !reply) return;
   const urls = images.slice(0, QQ_IMAGE_SOURCE_LIMIT).map(item => qqImageAttachmentUrl(item.url));

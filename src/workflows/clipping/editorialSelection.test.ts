@@ -76,6 +76,21 @@ test('required precision failure holds automatic publication but keeps the ordin
     expect(result.publicationReview).toBeUndefined();
     expect(f.io.save).toHaveBeenCalledWith(result);
 });
+
+test('precision quota selects the three best eligible baselines, preserving review order and the manual overflow', async () => {
+    const f = fixture();
+    const artifacts = [90, 99, 97, 96, 95].map((score, index) => ({ ...f.artifact, index, publication: { score },
+        preRenderHold: index === 1, publicationReview: { status: 'passed' } }));
+    const results = await applyEditorialChoices(artifacts,
+        { enabled: true, mode: 'precision', requirePrecision: true, precisionMaxClips: 3 }, f.io);
+    expect(f.io.precision.mock.calls.map(([row]) => row.index)).toEqual([2, 3, 4]);
+    expect(results.map(row => row.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(results[0]).toMatchObject({ style: 'ordinary', uploadReady: false, precisionRequired: true,
+        publicationDecision: { action: 'needs_human', reasons: [expect.stringContaining('精切名额以外')] } });
+    expect(results[0].publicationReview).toBeUndefined();
+    expect(results[1]).toBe(artifacts[1]);
+    expect(results.slice(2).every(row => row.style === 'precision')).toBe(true);
+});
 test('automatic precision can reference an actual preceding question but cannot invent or duplicate one', () => {
     const c = { ...candidate, precedingAudience: [{ time: 90.12, text: '喜欢什么题材？' }] };
     const row = { id: 1, style: 'precision', reason: '补提问再接回答', contextDanmakuAt: 90.12 };

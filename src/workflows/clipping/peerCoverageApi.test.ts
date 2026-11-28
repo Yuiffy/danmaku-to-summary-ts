@@ -72,6 +72,13 @@ test('risk response stops subsequent reads and writes without signing refresh or
     await expect(api.has('like', peer)).rejects.toThrow('blocked'); expect(transport).toHaveBeenCalledTimes(1);
 });
 
+test('preserves the platform response class for diagnostics', async () => {
+    const transport = jest.fn(async (): Promise<any> => ({ ok: false, status: 429,
+        text: async () => 'rate limited' }));
+    const api = createPeerApi('test', transport as any);
+    await expect(api.accountId()).rejects.toThrow('http_429');
+});
+
 test('repost binds the original author and archive, preserves string IDs and saves the returned receipt', async () => {
     const originalId = '1155555555555555555', repostId = '1166666666666666666';
     let posted = false;

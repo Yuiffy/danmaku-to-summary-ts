@@ -39,9 +39,13 @@ def quality_errors(clips, config, read_metadata, file_digest, validate_manual_re
                     or audio.get('status') != 'passed' or audio.get('issues')):
                 raise ValueError('自动投稿须完成精切及画面/音轨复审；普通底版可在Web人工选择投稿')
             curation = metadata.get('curation') or {}
+            base_minimum = policy.get('minScore', 90)
+            minimum = (policy.get('ownMinAssessmentScore', base_minimum)
+                       if not topic and metadata.get('mode') == 'own_stream_fun_review'
+                       and room in policy.get('roomIds', []) else base_minimum)
             if (curation.get('version') != 1 or curation.get('status') != 'original'
                     or type(curation.get('score')) not in (int, float)
-                    or not policy.get('minScore', 90) <= curation['score'] <= 100):
+                    or not minimum <= curation['score'] <= 100):
                 raise ValueError('缺少严格选材及B站同题核查，旧库存须重新筛选')
             source, window = metadata.get('source') or {}, metadata.get('window') or {}
             if (not source.get('srtPath') or not source.get('mediaPath')
@@ -51,11 +55,14 @@ def quality_errors(clips, config, read_metadata, file_digest, validate_manual_re
                     or file_digest(curation.get('evidencePath')) != curation.get('evidenceSha256')):
                 raise ValueError('同题核查的素材或窗口已变化，须重新核查')
             report = read_metadata(curation['evidencePath'])
+            assessment_floor = report.get('assessmentMinScore')
             candidates = [row for row in report.get('candidates', []) if row.get('id') == curation.get('candidateId')]
             decisions = [row for row in report.get('decisions', []) if row.get('candidateId') == curation.get('candidateId')]
             if (len(candidates) != 1 or len(decisions) != 1 or decisions[0].get('status') != 'original'
                     or decisions[0].get('inputDigest') != curation.get('inputDigest')
                     or decisions[0].get('score') != curation.get('score')
+                    or (curation['score'] < base_minimum and
+                        (type(assessment_floor) is not int or not 0 <= assessment_floor <= curation['score']))
                     or str(candidates[0].get('roomId')) != room
                     or any(candidates[0].get(key) != window.get(key) for key in ('start', 'end'))
                     or not decisions[0].get('searches')):

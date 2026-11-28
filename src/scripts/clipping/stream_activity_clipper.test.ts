@@ -42,6 +42,8 @@ test('one archive per kind, full song JSON, complete multipart rendering and res
         expect(result).toMatchObject({ status: 'rendered', submissions: 2, parts: 5, pendingReview: true });
         const manifest = JSON.parse(fs.readFileSync(result.manifestPath, 'utf8'));
         const metadata = manifest.clips.map(row => JSON.parse(fs.readFileSync(row.metadataPath, 'utf8')));
+        expect(metadata.map(row => [row.streamTitle, row.recordedAt])).toEqual([
+            ['测试', '2026-10-01 20:00:00'], ['测试', '2026-10-01 20:00:00']]);
         expect(metadata.map(row => row.output.parts.length)).toEqual([1, 4]);
         expect(metadata.map(row => row.upload.collectionSectionId)).toEqual([111, 222]);
         expect(metadata[0].upload.tags).toEqual(['测试曲', '岁己', '小岁', '歌切', '虚拟主播']);

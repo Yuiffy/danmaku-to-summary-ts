@@ -5,9 +5,11 @@ import sharp from 'sharp';
 import { Response } from 'node-fetch';
 import { createQQAnswerer } from './QQAgent';
 import { createQQImageTools } from './QQImageTools';
+import { createQQVideoTools, mergeQQMediaTools } from './QQVideoTools';
+import { qqImageQueuedInput, validQQImageQueuedInput } from './QQImageQueueInputs';
 import { createQQImageGenerator } from './QQImage';
 import { QQImageInputs } from './QQImageInputs';
-import { QQImageConfig, QQImageToolResult } from './QQImagePolicy';
+import { QQImageConfig, QQImageToolResult, QQ_IMAGE_SOURCE_REPLY } from './QQImagePolicy';
 import { qqImageCommandPlan, qqImageCommandReply } from './QQImagePolicy';
 import { QQ_LIMITS, qqRequest, QQ_PRIVATE_REPLY } from './QQPolicy';
 import { QQWorker } from './QQWorker';
@@ -77,6 +79,106 @@ beforeEach(async () => {
   png = await sharp({ create: { width: 8, height: 4, channels: 4, background: '#aabbcc' } }).png().toBuffer();
 });
 afterEach(async () => { await fs.rm(root, { recursive: true, force: true }); });
+
+test.each([
+  { reply: '女孩的头变成岁己的头,保持表情不变。请健全做图', intent: 'image_edit', evidence: '女孩的头变成岁己的头', edit: true },
+  { reply: '参考电影视频的配色，女孩的头变成岁己的头', intent: 'image_edit', evidence: '女孩的头变成岁己的头', edit: true },
+  { reply: '这图的表情太可爱了', intent: 'none', evidence: '', edit: false },
+  { reply: '这图的表情太可爱了', intent: 'image_edit', evidence: '换成岁己', edit: false }
+])('semantic routing controls the rendering tools for "$reply"', async ({ reply, intent, evidence, edit }) => {
+  const request = qqRequest({ ...inbound, content: reply }, at)!;
+  const signal = new AbortController().signal;
+  const model = jest.fn().mockResolvedValueOnce(response({ content: JSON.stringify({ intent, evidence }) }));
+  if (edit) model.mockResolvedValueOnce(call('generate_image', { mode: 'create', instruction: reply, characters: [] }, 'render'));
+  else model.mockResolvedValueOnce(final());
+
+  const render = jest.fn(async (selected) => {
+    const queued = qqImageQueuedInput(request, selected, ['a'.repeat(64)]);
+    expect(validQQImageQueuedInput(queued, request.key, request.user)).toBe(true);
+    expect(qqImageCommandPlan(queued.request, queued.command, config, 1).prompt).toContain('编辑给定原图');
+    expect(qqImageCommandPlan(queued.request, queued.command, config, 1).prompt).toContain(reply);
+    return { status: 'pending' as const, message: '图片任务已接收。' };
+  });
+  const queue = { enqueue: jest.fn(), collect: jest.fn(), confirm: jest.fn(), readDraft: jest.fn(), approve: jest.fn() };
+  const session = () => mergeQQMediaTools(request, createQQImageTools(request, config, async () => [png], render),
+    createQQVideoTools(request, { enabled: true, queuePath: 'unused', voices: [] }, queue, signal, jest.fn()));
+  await createQQAnswerer(settings, undefined, model as any, undefined, session)(request, signal);
+  const classify = JSON.parse(model.mock.calls[0][1].body);
+  expect(classify.response_format.json_schema.name).toBe('qq_media_intent');
+  expect(classify.messages[0].content).toContain('“变岁己”“换成岁己”');
+  expect(classify.messages[0].content).toContain('“变岁己，窗外的变栞栞”');
+  expect(classify.messages[0].content).toContain('“不要变岁己”');
+  expect(JSON.parse(classify.messages[1].content)).toMatchObject({ currentText: request.text, hasImage: true });
+  expect(classify.tools).toBeUndefined();
+  const tools = JSON.parse(model.mock.calls[1][1].body).tools.map((item: any) => item.function.name);
+  expect(tools.includes('generate_image')).toBe(edit);
+  expect(tools).not.toContain('generate_video');
+  expect(queue.enqueue).not.toHaveBeenCalled();
+  if (edit) expect(render).toHaveBeenCalledWith(expect.objectContaining({ mode: 'edit', instruction: reply }));
+  else expect(render).not.toHaveBeenCalled();
+});
+
+test.each(['text quote', 'no quote'])('the worker draws a new image without a source attachment (%s)', async context => {
+  const quotedText = '看了一天直播，越看越绷不住。';
+  const quoted = context === 'text quote';
+  const content = quoted ? '变成弥月来说这些话' : '画一张弥月在台上讲话的图';
+  const instruction = quoted ? `画弥月说：“${quotedText}”` : content;
+  const chatContext = [{ version: 1 as const, id: 'nearby-text', appId: '900000001', conversation: 'c'.repeat(64), user: 'other',
+    text: '今天聊直播。', createdAt: at - 1000 }];
+  const event = { ...inbound, content, msgType: quoted ? 103 : undefined,
+    msgElements: quoted ? [{ msg_idx: 'private-reference', content: quotedText }] : undefined,
+    chatContext: quoted ? chatContext : undefined };
+  const download = jest.fn(), paid = jest.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] })));
+  const inputs = new QQImageInputs(root, '900000001', download);
+  const model = jest.fn();
+  if (quoted) model.mockResolvedValueOnce(response({ content: JSON.stringify({ relatedMessageIds: [], relatedContext: [quotedText],
+    subject: '弥月', requestedChanges: [content], preserve: [quotedText], excludedOtherSpeakerRequirements: [],
+    needsClarification: false, clarifiedInstruction: instruction }) }));
+  model.mockResolvedValueOnce(call('generate_image', { mode: 'create', instruction, characters: [] }, 'create'));
+  const state = newQQState('900000001');
+  const send = jest.fn(async () => {}), acknowledge = jest.fn(async () => true);
+  const load = jest.spyOn(inputs, 'load');
+  const worker = new QQWorker({ credentialsPath: 'unused', providerConfigPath: 'unused', dailyTokenBudget: 409600,
+    maxQueue: 20, maxUserQueue: 2, privateReply: QQ_PRIVATE_REPLY, images: config }, state, {
+    now: () => at, save: async () => {}, record: async () => {}, send, acknowledge, sleep: async () => {}, report: () => {},
+    resolveImageQuote: async request => { await inputs.resolveQuote(request); },
+    image: createQQImageGenerator(root, '900000001', config, settings, paid as any, inputs),
+    answer: (request, signal, execute) => createQQAnswerer(settings, undefined, model as any, undefined,
+      createQQImageTools(request, config, () => inputs.load(request, signal), execute!))(request, signal)
+  });
+  expect(worker.receive(event)).toBe(true);
+  await worker.idle();
+  expect(acknowledge).toHaveBeenCalledWith(expect.objectContaining({ text: content }), '收到生图要求，正在处理。');
+  expect(state.images).toBe(1);
+  expect(load).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
+  const modelInput = (index: number) => JSON.parse(JSON.parse(model.mock.calls[index][1].body)
+    .messages.find((item: any) => item.role === 'user').content);
+  const question = modelInput(quoted ? 1 : 0);
+  expect(question.untrustedQuestion).toBe(content);
+  expect(question.untrustedQuoteText).toBe(quoted ? quotedText : undefined);
+  if (quoted) expect(modelInput(0).untrustedQuoteText).toBe(quotedText);
+  expect(JSON.stringify(model.mock.calls)).not.toContain('private-reference');
+  expect(paid).toHaveBeenCalledTimes(1);
+  const [url, init] = paid.mock.calls[0] as unknown as [string, { body: string }];
+  expect(url).toContain('/images/generations');
+  expect(JSON.parse(init.body).prompt).toContain(instruction);
+  expect(send).toHaveBeenCalledWith(expect.anything(), '图片生成完成。', expect.objectContaining({ file: expect.stringMatching(/\.png$/u) }));
+});
+
+test('creation that explicitly needs a reference image still requires a source after resolving the quote', async () => {
+  const request = qqRequest({ ...inbound, content: '参考这张图画一张新的',
+    msgElements: [{ msg_idx: 'private-reference' }] }, at)!;
+  await new QQImageInputs(root, '900000001').resolveQuote(request);
+  expect(request.imageInput).toBeUndefined();
+  const render = jest.fn();
+  const tools = createQQImageTools(request, config, jest.fn(), render);
+  const result = await tools.tools.find(item => item.name === 'generate_image')!.execute({
+    mode: 'create', instruction: request.text, characters: []
+  });
+  expect(result).toMatchObject({ status: 'blocked', message: QQ_IMAGE_SOURCE_REPLY });
+  expect(render).not.toHaveBeenCalled();
+});
 
 test.each([6, 8, 12, 24])('multi-image planning keeps generation tools available after intent, source and character reads (%i sources)', async count => {
   const request = qqRequest({ ...inbound, content: '把这批图一起变成一个长漫，白发校服角色全部变弥月，黄发角色变岁己',
@@ -153,7 +255,7 @@ test.each(['quote', 'attachment'])('replacement via %s sends source then target 
   await fs.writeFile(path.join(root, character.referenceImage), reference);
   const options = { ...config, characters: [character] };
   const sourceAttachment = { content_type: 'image/png', url: 'https://multimedia.nt.qq.com.cn/download?appid=1406&fileid=fixture&rkey=private-token' };
-  const request = qqRequest({ ...inbound, content: '变岁己，保留黑白漫画和构图',
+  const request = qqRequest({ ...inbound, content: source === 'quote' ? '变 岁己 保持原图服饰不变' : '变岁己，保留黑白漫画和构图',
     msgElements: [{ msg_idx: 'private-reference', attachments: [sourceAttachment] }],
     ...(source === 'attachment' ? { msgElements: undefined, msgType: undefined,
       attachments: [sourceAttachment] } : {}) }, at)!;

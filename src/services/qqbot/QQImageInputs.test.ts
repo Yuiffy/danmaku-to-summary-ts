@@ -82,6 +82,8 @@ test('own image receipts survive restart, bind both receipt indices and isolate 
   const inputs = new QQImageInputs(root, '900000001', download);
   for (const refMsgIdx of ['reply-index', 'sent-message']) {
     const request = qqRequest({ ...inbound, msgType: undefined, refMsgIdx }, at)!;
+    await inputs.resolveQuote(request);
+    expect(request.imageInput?.reply).toBe(refMsgIdx);
     expect(await inputs.load(request, signal())).toEqual([png]);
   }
   await expect(inputs.load(qqRequest({ ...inbound, groupOpenid: 'group-b' }, at)!, signal()))
@@ -102,6 +104,7 @@ test('a verified own-image receipt remains readable when the quote attachment UR
   const inputs = new QQImageInputs(root, '900000001', download);
   const quoted = qqRequest({ ...inbound, msgElements: [{ msg_idx: 'reply-index',
     attachments: [{ content_type: 'image/png', url: 'https://untrusted.invalid/expired-image' }] }] }, at)!;
+  await inputs.resolveQuote(quoted);
   expect(quoted.imageInput).toMatchObject({ reply: 'reply-index', invalid: true });
   expect(await inputs.load(quoted, signal())).toEqual([png]);
   const paid = jest.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] })));

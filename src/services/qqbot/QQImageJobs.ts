@@ -1,7 +1,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { QQRequest, QQ_LIMITS, publishableQQAnswer, qqDigest } from './QQPolicy';
-import { QQImageCommand, QQImageDelivery, QQImageResult, QQImageToolResult, qqImageFailureReply, qqImageRecoveryRequested } from './QQImagePolicy';
+import { QQImageCommand, QQImageDelivery, QQImageResult, QQImageToolResult, qqImageFailureReply, qqImageRecoveryRequested, qqImageDuplicateConfirmed } from './QQImagePolicy';
 import { shanghaiDay } from '../bilibili/comment-replies/CommentPolicy';
 import { QQDiagnostic } from '../../core/admin/qqDiagnostics';
 import { qqDiagnostic, qqFailure } from './QQDiagnostics';
@@ -10,6 +10,7 @@ import { QQMediaAccess } from './QQMediaAccess';
 import { QQ_IMAGE_QUEUE, qqImageCanStart, qqImageQueueEstimate, qqImageWindowAt } from './QQImageSchedule';
 import { QQImageQueuedInput, qqImageQueuedInput, validQQImageQueuedInput } from './QQImageQueueInputs';
 import { qqImagePackingNotice } from './QQImagePacking';
+import { qqImageDuplicateMessage } from './QQImageDuplicates';
 import type { QQImageTaskStatus } from './QQImageTaskTools';
 
 type JobStatus = 'queued' | 'running' | 'ready' | 'failed' | 'unknown' | 'delivering' | 'delivered';
@@ -26,6 +27,7 @@ interface JobIO {
   now(): number;
   report(event: { event: string; requestId: string; scope: 'group'; failure?: QQDiagnostic; retryAttempt?: number }): void;
   fatal(error: unknown): Promise<void>;
+  duplicate?(request: QQRequest, input: QQImageQueuedInput): Promise<{ image: QQImageResult; createdAt: number; conversation: string }[]>;
 }
 const PENDING = '图片任务已接收，正在后台生成。四分钟内完成会直接回图；超时后可在本群艾特领取，也会在本群有回复机会时自动补发，不用重复生图。';
 const MAX_JOBS = 1000;
@@ -74,7 +76,9 @@ export class QQImageJobs {
           job.deliveryRecovery !== undefined && typeof job.deliveryRecovery !== 'boolean' ||
           job.status === 'ready' && !job.image || job.image && (!HASH.test(job.image.sha256) ||
             !validQQImageFormat(job.image.format) ||
-            typeof job.image.model !== 'string' || job.image.model.length > 80 || typeof job.image.prompt !== 'string' || job.image.prompt.length > 24000)) {
+            typeof job.image.model !== 'string' || job.image.model.length > 80 || typeof job.image.prompt !== 'string' || job.image.prompt.length > 24000 ||
+            job.image.sourceHashes !== undefined && (!Array.isArray(job.image.sourceHashes) || job.image.sourceHashes.length > 8 ||
+              job.image.sourceHashes.some(hash => !HASH.test(hash))))) {
           throw new Error('Invalid QQ image job');
         }
       }
@@ -114,6 +118,15 @@ export class QQImageJobs {
       return { status: 'failed', message: qqImageFailureReply(failure, { sourceInput: !!request.imageInput }) };
     }
     if (!validQQImageQueuedInput(input, request.key, request.user)) throw new Error('Invalid prepared image request');
+    if (this.io.duplicate && !qqImageDuplicateConfirmed(request.text) && input.prompt && input.sources.length) {
+      const duplicates = await this.io.duplicate(request, input);
+      const recentSameConversation = duplicates.some(item => item.conversation === conversation(request) &&
+        request.createdAt - item.createdAt < 2 * 3600000);
+      if (duplicates.length && !recentSameConversation) {
+        this.io.report({ event: 'qq_image_duplicate_blocked', requestId: request.key, scope: 'group' });
+        return { status: 'blocked', message: qqImageDuplicateMessage(duplicates), duplicate: { ...duplicates[0].image, reference: true } };
+      }
+    }
     const notice = qqImagePackingNotice(input.sources.length, input.referenceCount || 0);
     const rejection = await this.change(state => {
       if (state.jobs[request.key]) return;
@@ -210,7 +223,8 @@ export class QQImageJobs {
       if (!result) return;
       await this.change(state => {
         state.jobs[request.key] = { ...state.jobs[request.key], status: 'ready', updatedAt: this.io.now(), completedAt: this.io.now(), input: undefined,
-          image: { model: result.model, sha256: result.sha256, prompt: result.prompt, ...(result.format ? { format: result.format } : {}) } };
+          image: { model: result.model, sha256: result.sha256, prompt: result.prompt,
+            ...(result.sourceHashes ? { sourceHashes: result.sourceHashes } : {}), ...(result.format ? { format: result.format } : {}) } };
       });
       this.io.report({ event: 'qq_image_job_ready', requestId: request.key, scope: 'group' });
     } finally { clearTimeout(timer); }

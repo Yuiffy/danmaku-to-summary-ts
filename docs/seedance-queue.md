@@ -11,7 +11,8 @@ QQ 请求经 `seedance_qq_bridge.py` 的固定 JSON stdin 协议进入同一 `Qu
 
 新 QQ 任务标记 `backend: dreamina-canvas`，由 `seedance_canvas.py` 提交、观察和下载；
 没有该标记的旧任务继续调用原 CLI。QQ 只开放 Fast VIP 和 Mini、720P、4—15秒，
-默认9:16/15秒；provider 分别映射到实时验证过的 `seedance_2.0_fast_vip`、`seedance_2.0_mini`。
+无参考视频时默认9:16/15秒，有参考视频或 GIF 且未指定成片时长时沿用参考片段时长（取整到秒并限制4—15秒）；
+provider 分别映射到实时验证过的 `seedance_2.0_fast_vip`、`seedance_2.0_mini`。
 有图片时用 `m2v`；无图片／音频时用 `t2v`。最多9图／3音频，声线必须伴随图片。
 
 project/node/update/submit 与上传 resource 的公开 ID 在任何 provider IO 前写入任务。

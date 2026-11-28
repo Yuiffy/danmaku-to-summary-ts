@@ -1,4 +1,5 @@
 import { identifySongFromCatalog, validateCatalogTitle } from './songIdentity';
+import { hasInSongLyric, independentSongLyrics } from './songIndependentLyrics';
 type Data = Record<string, any>;
 const norm = (s: any) => String(s || '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
 
@@ -12,10 +13,18 @@ export function titleItems(evidence: Data | null): Data[] {
   return evidence ? evidence.items || [evidence] : [];
 }
 
-export function bindTranscriptTitles(items: Data[], events: Data[], rows: Data[], transcript: Data): Data {
+export function bindTranscriptTitles(items: Data[], events: Data[], rows: Data[], transcript: Data, source: Data = {}): Data {
   if (!Array.isArray(items) || !items.length || new Set(items.map(i => i.activityId)).size !== items.length) throw new Error('Title evidence must bind distinct source activities');
   return { version: 1, items: items.map(item => {
     const event = events.find(e => e.id === item.activityId);
+    if (item.localAudio) {
+      const proof = event && independentSongLyrics(event, source);
+      if (!proof || item.method !== 'catalog_lyric_match' || item.localAudio.resultPath !== proof.audio.resultPath
+        || item.localAudio.sha256 !== proof.audio.sha256 || !Array.isArray(item.segments)
+        || !hasInSongLyric(event as any, item.segments)) throw new Error('Invalid independent song lyric evidence');
+      validateCatalogTitle(item, proof.window, proof.rows, transcript as any);
+      return item;
+    }
     if (item.method === 'explicit_user_title') {
       if (!event || !String(item.name || '').trim() || !String(item.note || '').trim()
         || !String(item.confirmation || '').trim()) throw new Error('User title needs a specific activity, name and explicit feedback');

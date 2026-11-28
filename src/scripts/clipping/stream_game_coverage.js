@@ -37,7 +37,14 @@ function overlap(a, b) { return Math.max(0, Math.min(a.end, b.end) - Math.max(a.
 
 function keptSpans(timeline) {
     const samples = timeline?.samples || [];
-    return (timeline?.ranges || []).filter(range => range.kind === 'gameplay').map(range => {
+    const runs = [];
+    for (const range of timeline?.ranges || []) {
+        if (range.kind !== 'gameplay') continue;
+        const previous = runs.at(-1);
+        if (previous && previous.last + 1 === range.first && previous.gameId === range.gameId) previous.last = range.last;
+        else runs.push({ ...range });
+    }
+    return runs.map(range => {
         const first = samples[range.first - 1], last = samples[range.last - 1];
         return first && last ? { start: first.time, end: last.time } : null;
     }).filter(Boolean);

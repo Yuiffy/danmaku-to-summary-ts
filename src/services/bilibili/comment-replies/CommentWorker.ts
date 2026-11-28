@@ -6,6 +6,7 @@ import { CommentAnswer, validCommentFeedback } from './CommentFeedback';
 import { CommentFeedbackNote } from '../../../core/admin/commentFeedback';
 import { qqImageRequested } from '../../qqbot/QQImagePolicy';
 import { commentImageLimitMessage, reserveCommentImage } from './CommentImageQuota';
+import { parseSuiButtonRequest } from '../../../core/suiButton';
 
 export interface CommentAdapters {
   save(state: CommentState): Promise<void>;
@@ -16,6 +17,7 @@ export interface CommentAdapters {
   now(): number;
   like?(event: CommentEvent, signal: AbortSignal): Promise<void>;
   audience?(uid: string, signal: AbortSignal): Promise<CommentAudience>;
+  suiButton?(event: CommentEvent, signal: AbortSignal): Promise<string | undefined>;
 }
 const active = (job: CommentJob) => ['queued', 'generating', 'ready', 'sending'].includes(job.status);
 
@@ -80,7 +82,8 @@ export class CommentWorker {
       (day?.tokens || 0) + commentTokenReservation(this.config) <= this.config.dailyTokenBudget;
     for (const uid of this.state.rotation) {
       const job = queue.find(job => job.event.uid === uid)!;
-      if (job.status === 'ready' || modelAvailable || unsafeComment(job.event.text) ||
+      const suiButton = job.event.type === 1 && !!parseSuiButtonRequest(job.event.text);
+      if (job.status === 'ready' || suiButton || modelAvailable || unsafeComment(job.event.text) ||
           this.adapters.audience && !job.audience || quotaExceeded(this.config, this.state, job, now)) return job;
     }
     return undefined;
@@ -158,6 +161,12 @@ export class CommentWorker {
       }
       await this.adapters.save(state);
       if (job.status === 'failed') return;
+    }
+    if (job.status === 'queued' && !job.imageRequested && this.adapters.suiButton && job.event.type === 1) {
+      try {
+        const answer = await this.adapters.suiButton(job.event, this.controller?.signal || new AbortController().signal);
+        if (answer) { job.answer = answer; job.status = 'ready'; job.quotaDay = shanghaiDay(now); await this.adapters.save(state); }
+      } catch { /* Queue admission is best effort and never replaces ordinary replies. */ }
     }
     // A ready notice from yesterday must not tell someone their fresh quota is exhausted.
     if (job.status === 'ready' && job.notice && (this.config.unlimitedUids.includes(job.event.uid) ||

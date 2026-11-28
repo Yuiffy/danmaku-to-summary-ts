@@ -143,6 +143,61 @@ function fixture() {
 }
 afterEach(() => { roots.splice(0).forEach(root => fs.rmSync(root, { recursive: true, force: true })); });
 
+it('exposes recorded source broadcasts in clip details only', async () => {
+  const f = fixture();
+  const record = f.clips.record('1');
+  const sourceMediaPath = path.join(f.assets, '录制-100-20261024-195854-591-旧标题_merged_best_effort.flv');
+  const detail = async () => (await request(f.app).get('/clips/1').set(headers).expect(200)).body;
+  expect((await detail()).sourceBroadcast).toBeUndefined();
+
+  atomicJson(record.metadataPath, { streamTitle: '杂谈与游戏', recordedAt: '2026-10-24 19:58:00', source: { mediaPath: sourceMediaPath } });
+  expect((await detail()).sourceBroadcast).toEqual({ title: '杂谈与游戏', recordedAt: '2026-10-24 19:58:00' });
+
+  atomicJson(record.metadataPath, { type: 'stream_activity_submission', source: { mediaPath: sourceMediaPath } });
+  expect((await detail()).sourceBroadcast).toBeUndefined();
+  atomicJson(record.metadataPath, { type: 'stream_activity_submission', streamTitle: '测试直播', recordedAt: '2026-10-24 19:58:54' });
+  const list = (await request(f.app).get('/clips').set(headers).expect(200)).body;
+  expect(list.clips[0].sourceBroadcast).toBeUndefined();
+});
+
+it('saves and reverses an explicit song exclusion for the selected source activity only', async () => {
+  const f = fixture();
+  const directory = path.join(f.assets, 'stream_activity_clips', 'recording');
+  const metadataPath = path.join(directory, 'revision', 'songs.json');
+  const recordPath = path.join(directory, 'SONGS.json');
+  const sidecar = path.join(directory, 'SONG_REVIEW.json');
+  const source = { mediaPath: path.join(f.assets, 'session.flv') };
+  const events = [{ id: 'a1', kind: 'song', start: 100, end: 180 }, { id: 'a2', kind: 'song', start: 300, end: 390 }];
+  const metadata = { type: 'stream_activity_submission', kind: 'songs', planSignature: 'initial', source, activities: events,
+    output: { parts: [{ activityId: 'a1' }, { activityId: 'a2' }] } };
+  atomicJson(metadataPath, metadata);
+  atomicJson(recordPath, { type: 'sui_stream_song_record', sessionId: 'sui-session', source, songs: events.map(event => ({ ...event, activityId: event.id })) });
+  const registryPath = path.join(f.root, 'data/runtime/clip_upload_registry.json');
+  const registry = readJson(registryPath);
+  registry.clips['1'].metadataPath = metadataPath;
+  atomicJson(registryPath, registry);
+  const songReview = async (part: number) => (await request(f.app).get(`/clips/1?part=${part}`).set(headers).expect(200)).body.songReview;
+  const target = '/clips/1/song-review';
+  const initial = await songReview(2);
+  expect(initial).toMatchObject({ activityId: 'a2', excluded: false, reasons: [] });
+  const body = { part: 2, revision: initial.revision, excluded: true, reasons: ['recording', 'listening'] };
+  await request(f.app).put(target).send(body).expect(403);
+  await request(f.app).put(target).set(headers).send({ ...body, reasons: ['wrong'] }).expect(400);
+  await request(f.app).put(target).set(headers).send({ ...body, part: 1 }).expect(409);
+  await request(f.app).put(target).set(headers).send(body).expect(200);
+  const saved = await songReview(2);
+  expect(saved).toMatchObject({ excluded: true, reasons: body.reasons });
+  expect(readJson(sidecar)).toMatchObject({ version: 1, sessionId: 'sui-session', exclusions: [
+    { activityId: 'a2', start: 300, end: 390, reasons: body.reasons },
+  ] });
+  expect((await songReview(1)).excluded).toBe(false);
+  await request(f.app).put(target).set(headers).send({ ...body, excluded: false }).expect(409);
+  await request(f.app).put(target).set(headers).send({ ...body, excluded: false, revision: saved.revision }).expect(200);
+  expect(readJson(sidecar).exclusions).toEqual([]);
+  expect((await songReview(2)).excluded).toBe(false);
+  expect(f.run).not.toHaveBeenCalled();
+});
+
 it('authenticates and projects the full upload queue without writing state or starting commands', async () => {
   const f = fixture(), queuePath = path.join(f.root, 'data/runtime/clip_upload_queue.json');
   atomicJson(queuePath, { jobs: [{ id: 'waiting', status: 'pending', clipIds: [1] },
@@ -404,6 +459,31 @@ it('shows untitled candidate evidence and seeks registered originals without pre
   const outside = path.join(f.root, 'outside.mp4'); fs.writeFileSync(outside, 'outside');
   atomicJson(metadataFile, { source: { mediaPath: outside }, window: { start: 1, end: 2 } });
   await request(app).get('/clips/1/source-playback').set(headers).expect(403);
+});
+
+it('shows saved keyword trigger evidence alongside curation and public copy', async () => {
+  const f = fixture(), source = path.join(f.assets, 'video.mp4');
+  const cue = { start: 5113.1, end: 5117.199, text: '佳佳是岁己的猫吗' };
+  fs.writeFileSync(f.srt, '1917\n01:25:13,100 --> 01:25:17,199\n佳佳是岁己的猫吗\n');
+  atomicJson(path.join(f.assets, 'video.json'), {
+    publicationKind: 'keyword_topic', source: { mediaPath: source, srtPath: f.srt },
+    window: { start: 5076, end: 5409, matchSegments: [{ ...cue, matchedKeywords: ['岁己'] },
+      { start: 5000, end: 5002, text: '片外提到岁己', matchedKeywords: ['岁己'] },
+      { start: 5118, end: 5120, text: '小C又提了一句', matchedKeywords: ['小岁'],
+        recall: { kind: 'ambiguous_asr', hypotheses: [{ form: '小C' }] } }] },
+    aiReview: { keyword: { hits: [{ ...cue, keywords: ['岁己'], verdict: 'mention', reason: '用岁己的名字猜测猫的归属' }] } },
+    curation: { status: 'rejected', reason: '海龟汤话题' }, copy: { description: '投稿简介' }
+  });
+  const detail = (await request(f.app).get('/clips/1').set(headers).expect(200)).body;
+  const list = (await request(f.app).get('/clips').set(headers).expect(200)).body;
+  expect(detail.keywordTriggers).toEqual([
+    { ...cue, keywords: ['岁己'], forms: [], kind: 'literal', verdict: 'mention', reason: '用岁己的名字猜测猫的归属' },
+    { start: 5118, end: 5120, text: '小C又提了一句', keywords: ['小岁'], forms: ['小C'], kind: 'ambiguous_asr' }
+  ]);
+  expect(detail.source.subtitles).toContain('01:25:13,100');
+  expect(detail.clip.issues).toContain('候补，可人工选择投稿：海龟汤话题');
+  expect(detail.description).toBe('投稿简介');
+  expect(list.clips[0].keywordTriggerSummary).toBe('岁己 · 字幕命中 · 已确认关联 · 01:25:13「佳佳是岁己的猫吗」');
 });
 
 it('reads one registry snapshot per page while retaining visible candidate evidence and filters', async () => {

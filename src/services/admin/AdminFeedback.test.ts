@@ -366,6 +366,18 @@ it('runs the peer-coverage gate for direct feedback and pauses on unresolved cov
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review']);
 });
 
+it('continues direct feedback publication when the Bilibili coverage call is unavailable', async () => {
+  const peerCoverageGate: PreUploadPeerCoverageGate = {
+    check: jest.fn(async () => ({ status: 'needs_review' as const, reason: 'B站查询冷却中，请稍后重试', cached: false,
+      decision: { candidateId: '3354', inputDigest: 'digest', status: 'needs_review' as const,
+        failureKind: 'platform_unavailable' as const, reason: 'B站查询冷却中，请稍后重试' } }))
+  };
+  const f = fixture({}, undefined, true, peerCoverageGate);
+  f.feedback.submit('3354', f.input('投')); await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded', output: expect.stringContaining('调用失败') });
+  expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review', 'enqueue']);
+});
+
 it('pauses a direct feedback publication for covered peer content, then allows a reviewed override', async () => {
   const peerCoverageGate: PreUploadPeerCoverageGate = {
     check: jest.fn()
@@ -1129,6 +1141,20 @@ it('keeps full bundles on their dedicated review path and stops if they do not b
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review']);
   expect(f.run.mock.calls[0][0].args[0]).toBe('src/scripts/stream_activity_clips.js');
   expect(f.jobs.latest('feedback-publish', '3354')?.status).toBe('failed');
+});
+
+it('applies a single viewing alias without sending the full recording to the planner', async () => {
+  const f = fixture({}, undefined, true);
+  const metadata = readJson(f.metadataPath);
+  Object.assign(metadata, { type: 'stream_activity_submission', kind: 'watch', source: { srtPath: f.srt },
+    activities: [{ id: 'movie', kind: 'watch', name: '我，机器人', start: 0, end: 2 }] });
+  atomicJson(f.metadataPath, metadata);
+  f.feedback.submit('3354', f.input('化名就叫《机械迷城欢乐观影》')); await f.jobs.flush();
+  expect(f.planner).not.toHaveBeenCalled();
+  expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['restyle', 'approve-review', 'enqueue']);
+  expect(f.run.mock.calls[0][0].args).toEqual(expect.arrayContaining(['--public-name', '机械迷城欢乐观影']));
+  expect(f.run.mock.calls[1][0].args).toContain('--feedback-authorized');
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded' });
 });
 
 it('persists direct copy edits before planning and gives them precedence over model suggestions', async () => {

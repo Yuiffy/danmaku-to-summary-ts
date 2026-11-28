@@ -1,6 +1,6 @@
 import { CoverageCandidate, CoverageDecision, CoverageSettings, curateCandidates, coverageSettings, PeerVideo, relevanceRerankPrompt } from './peerCoverage';
 import { parseModelJson } from '../text/json';
-import { createPeerApi, PeerApi } from './peerCoverageApi';
+import { createPeerApi, PeerApi, PeerPlatformUnavailable } from './peerCoverageApi';
 import { supportPeer, writeCoverageJson } from './peerSupport';
 import { coverageDigest } from './peerCoverage';
 import * as fs from 'fs/promises';
@@ -10,6 +10,17 @@ import { buildCoverageSearchPlan, CoverageSearch, CoverageStreamerRegistry } fro
 
 export { createPeerApi } from './peerCoverageApi';
 export { coverageDigest, coverageSettings } from './peerCoverage';
+
+function platformUnavailable(error: unknown): Error {
+    const wrapped = new Error(error instanceof Error ? error.message : String(error));
+    (wrapped as Error & { coverageFailureKind?: string }).coverageFailureKind = 'platform_unavailable';
+    if (error instanceof PeerPlatformUnavailable) {
+        (wrapped as Error & { coverageFailureReason?: string }).coverageFailureReason = error.reason;
+    } else if (typeof (error as { coverageFailureReason?: unknown } | undefined)?.coverageFailureReason === 'string') {
+        (wrapped as Error & { coverageFailureReason?: string }).coverageFailureReason = (error as { coverageFailureReason: string }).coverageFailureReason;
+    }
+    return wrapped;
+}
 export async function runPeerCuration(input: {
     candidates: CoverageCandidate[]; settings: CoverageSettings; cookie: string;
     evidencePath: string; statePath: string; support: boolean; skipEditorialAssessment?: boolean;
@@ -20,13 +31,14 @@ export async function runPeerCuration(input: {
 }, request: (phase: string, prompt: string) => Promise<string>, api: PeerApi = createPeerApi(input.cookie)): Promise<CoverageDecision[]> {
     const save = (decisions: CoverageDecision[]) => writeCoverageJson(input.evidencePath, { version: 1,
         checkedAt: new Date().toISOString(), scope: 'bounded_platform_subtitle_comparison',
-        candidates: input.candidates, decisions });
+        assessmentMinScore: coverageSettings(input.settings).minScore, candidates: input.candidates, decisions });
     if (!input.candidates.length) { await save([]); return []; }
     let uid: string;
     try { uid = await api.accountId(); }
     catch {
         const decisions: CoverageDecision[] = input.candidates.map(candidate => ({ candidateId: candidate.id,
-            inputDigest: coverageDigest(candidate), status: 'needs_review', reason: '平台登录态或检索不可用，待核同题覆盖' }));
+            inputDigest: coverageDigest(candidate), status: 'needs_review', failureKind: 'platform_unavailable',
+            reason: '平台登录态或检索不可用，待核同题覆盖' }));
         await save(decisions); return decisions;
     }
     const cache = new Map<string, Awaited<ReturnType<PeerApi['read']>>>();
@@ -34,7 +46,10 @@ export async function runPeerCuration(input: {
     return curateCandidates(input.candidates, input.settings, {
         accountId: uid, search: async (query, limit, options) => {
             const key = JSON.stringify([query, limit, options]);
-            if (!searches.has(key)) searches.set(key, await api.search(query, limit, options));
+            if (!searches.has(key)) {
+                try { searches.set(key, await api.search(query, limit, options)); }
+                catch (error) { throw platformUnavailable(error); }
+            }
             return searches.get(key)!;
         }, request, save,
         read: async video => {
@@ -95,7 +110,9 @@ export async function curateClipWindows<T extends Record<string, any>>(clips: T[
                 .map((row, cueIndex) => ({ id: `S${cueIndex + 1}`, start: row.start, end: row.end, text: row.text })) };
     });
     const evidencePath = path.join(input.outputRoot, 'peer_coverage', `${input.kind}-${randomUUID()}.json`);
-    const decisions = await runPeerCuration({ candidates, settings: policy, cookie: input.config.bilibili?.cookie || '', evidencePath,
+    const assessmentPolicy = input.kind === 'own' && settings.ownMinAssessmentScore !== undefined
+        ? { ...policy, minScore: settings.ownMinAssessmentScore } : policy;
+    const decisions = await runPeerCuration({ candidates, settings: assessmentPolicy, cookie: input.config.bilibili?.cookie || '', evidencePath,
         statePath: input.statePath,
         support: !input.planOnly, rerankPeers: true, streamerRegistry: input.config.ai?.streamerRegistry }, request, api);
     if (await hashFile(input.sourceSrt) !== sourceSrtSha256) throw new Error('Source subtitles changed during peer coverage check');

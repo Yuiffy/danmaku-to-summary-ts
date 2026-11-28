@@ -102,7 +102,8 @@ test('combines matched character references with user scene, without matching En
   expect(plan.prompt).toContain('一起吃冰淇淋'); expect(plan.prompt).toContain('白发红瞳'); expect(plan.prompt).toContain('黄色头发');
   expect(qqImagePlan(confirmedRequest('生成 a red suit 的图片'), options).references).toEqual([]);
 });
-test.each(['变岁己', '变小岁', '请帮我变栞栞', '换成栞栞', '把图里的角色换成岁己', '将这组图里的角色全部换成岁己'])
+test.each(['变岁己', '变小岁', '请帮我变栞栞', '换成栞栞', '把图里的角色换成岁己', '将这组图里的角色全部换成岁己',
+  '变 岁己 保持原图服饰不变', '变 岁己 保留原图姿势。'])
 ('replacement shorthand requires the source and binds the named target: %s', text => {
   expect(qqImageConfirmationReply(request(text), options)).toBe(QQ_IMAGE_SOURCE_REPLY);
   const edit = { ...request(text), imageInput: { urls: [], reply: 'source' } };
@@ -158,7 +159,8 @@ test('an attached image can be used as a reference for a newly composed scene', 
   expect(plan.references).toEqual(options.characters!.map(character => character.referenceImage));
 });
 
-test.each(['变岁己是什么意思', '变岁己吗？', '不要变岁己', '“变岁己”是什么意思'])
+test.each(['变岁己是什么意思', '变岁己吗？', '不要变岁己', '“变岁己”是什么意思',
+  '不要变 岁己 保持原图服饰不变', '变 岁己 保持原图服饰不变吗？'])
 ('questions and chatter about replacement do not authorize a legacy image request: %s', text => {
   expect(qqImageConfirmationReply({ ...request(text), imageInput: { urls: [], reply: 'source' } }, options)).toBeDefined();
 });
@@ -274,6 +276,19 @@ test('six-page comic uses portrait output and uploads every original before both
   expect(result.prompt).toContain('参考图8只用于锁定栞栞');
   expect(result.prompt).toContain(message.text);
   expect(transport).toHaveBeenCalledTimes(1);
+});
+test('crowded multi-image edits request a portrait canvas and complete contact-sheet layout', async () => {
+  const sources = await Promise.all(Array.from({ length: 9 }, (_, index) => sharp({ create: {
+    width: 8, height: 12, channels: 3, background: { r: index * 20, g: 80, b: 160 } } }).png().toBuffer()));
+  fs.writeFileSync(path.join(root, 'public/reference_images/sui.png'), sources[0]);
+  const message = { ...request('变岁己'), imageInput: { urls: sources.map((_, index) => `https://gchat.qpic.cn/source-${index}`) } };
+  const transport = jest.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: sources[0].toString('base64') }] })));
+  const result = await createQQImageGenerator(root, '900000001', options, { url: 'http://127.0.0.1:8080/v1/chat/completions', apiKey: 'fake' }, transport as any)
+    (message, new AbortController().signal, { mode: 'edit', instruction: message.text, characters: [] }, sources);
+  const body = (transport.mock.calls[0] as unknown as [string, any])[1].body.getBuffer().toString('latin1');
+  expect(body).toContain('name="size"\r\n\r\n1024x1536');
+  expect(result.prompt).toContain('完整容纳全部原图对应的结果');
+  expect(result.prompt).toContain('禁止裁掉最后一行');
 });
 test('generic requests use generations and never download provider-supplied URLs or retry', async () => {
   const transport = jest.fn(async () => new Response(JSON.stringify({ data: [{ url: 'http://127.0.0.1/private' }] }), { status: 200 }));

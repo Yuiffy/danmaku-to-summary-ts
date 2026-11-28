@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const configLoader = require('./config-loader');
 const { sendWeChatMarkdown: sendSegmentedWeChatMarkdown } = require('./wechat_work_markdown');
+const { formatFeedbackFailures, readFeedbackFailures, shanghaiDay } = require('./feedback_failure_report');
 
 const DEFAULT_STATE_FILE = path.join(os.tmpdir(), 'danmaku_tuzi_balance_alert_state.json');
 
@@ -209,6 +210,8 @@ async function runBalanceCheck(options = {}) {
         : 5;
     const isLow = Number.isFinite(balance) && balance <= threshold;
     const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
+    const reportDay = shanghaiDay(new Date());
+    const feedbackFailures = readFeedbackFailures({ root: path.resolve(__dirname, '../..'), day: reportDay });
 
     console.log(`tuZi checkedAt=${now}, quota=${Number.isFinite(quota) ? quota : 'unknown'}, balance=${formatNumber(balance)}, threshold=${threshold}`);
 
@@ -229,6 +232,8 @@ async function runBalanceCheck(options = {}) {
         `> quota: ${Number.isFinite(quota) ? quota : 'unknown'}`,
         `> 告警阈值: ${formatNumber(threshold)} 元`,
         mergedOptions.reason ? `> 触发原因: ${String(mergedOptions.reason).slice(0, 500)}` : undefined,
+        '',
+        formatFeedbackFailures(feedbackFailures, reportDay),
         `> 时间: ${now}`
     ].filter(Boolean).join('\n');
 
@@ -247,7 +252,7 @@ async function runBalanceCheck(options = {}) {
         recordLowAlert(balanceConfig);
     }
     console.log(sent ? '✅ tuZi余额通知已发送' : 'ℹ️ tuZi余额通知未发送');
-    return { notified: sent, isLow, balance, quota, threshold };
+    return { notified: sent, isLow, balance, quota, threshold, feedbackFailures, feedbackFailureDay: reportDay };
 }
 
 async function notifyLowBalanceIfNeeded(reason = '') {

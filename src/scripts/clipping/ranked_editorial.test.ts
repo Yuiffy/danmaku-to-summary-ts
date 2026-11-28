@@ -92,6 +92,28 @@ const quotaResponse = (selectedIds = quotaCandidates.slice(0, 58).map(row => row
     decisions: quotaCandidates.map(row => ({ candidateIndex: row.index, selected: selectedIds.includes(row.index),
         topic: row.event, score: 100 - row.index, reason: selectedIds.includes(row.index) ? '具体独立看点' : '相对优先级较低' }))
 }), meta: { finishReason: 'completed' } });
+
+test('a 28-card ranking retains at most the 20 best unselected candidates without extra generation', async () => {
+    const pool = quotaCandidates.slice(0, 28);
+    const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: JSON.stringify({
+        decisions: pool.map(row => ({ candidateIndex: row.index, selected: row.index === 1, topic: row.event,
+            score: 70 + row.index, reason: '具体取舍理由' }))
+    }), meta: {} });
+    const refine = jest.fn(async (_group, _p, _d, _i, _c, _r, diagnostics) => {
+        diagnostics.validation = { rejected: [] };
+        return [];
+    });
+    try {
+        const diagnostics = { requests: [], errors: [] };
+        await rankThenEdit(pool, parsed, [], {}, { maxClips: 8, ai: { rankThenEdit: { maxSkipped: 20 } } },
+            { ai: { text: { provider: 'daiYu' } } }, diagnostics, 'Host', refine);
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(refine.mock.calls[0][0].map(row => row.index)).toEqual([1]);
+        expect(diagnostics.ranking.skipped.map(row => row.candidateIndex)).toEqual(pool.slice(-20).reverse().map(row => row.index));
+        expect(diagnostics.ranking.skippedCandidateIds).toHaveLength(27);
+    } finally { generate.mockRestore(); }
+});
+
 const quotaConfig = { maxClips: 50, ai: { model: 'fixture', rerankMaxAttempts: 5,
     rankThenEdit: { detailBatchSize: 6, detailConcurrency: 2 } } };
 const runQuotaRanking = (diagnostics, refine, info = {}) => rankThenEdit(quotaCandidates, parsed, [], info, quotaConfig,

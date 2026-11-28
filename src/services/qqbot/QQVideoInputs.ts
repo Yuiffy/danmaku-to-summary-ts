@@ -1,25 +1,42 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import { promisify } from 'util';
 import { randomUUID } from 'crypto';
 import fetch from 'node-fetch';
 import { QQRequest, qqDigest } from './QQPolicy';
-import { qqImageAttachmentUrl } from './QQImageInputPolicy';
+import { QQ_IMAGE_NORMALIZED_BYTES, qqImageAttachmentUrl } from './QQImageInputPolicy';
 import { QQ_VIDEO_INPUT_LIMIT } from './QQVideoInputPolicy';
 import { QQ_VIDEO_CUT_HELP, QQ_VIDEO_REFERENCE_DEFAULT_MS, QQ_VIDEO_REFERENCE_MAX_MS,
   QQVideoSelectionError, QQVideoSpan, qqVideoCutNegated, qqVideoCutRequested, qqVideoSelection, qqVideoSpans, qqVideoSpanDuration } from './QQVideoCutPolicy';
 import { renderQQVideo } from './QQVideoRender';
+import { QQ_VIDEO_FRAME_HELP, qqVideoFrameLabel } from './QQVideoFramePolicy';
 
 const MAX_BYTES = 50 * 1024 * 1024;
 const MAX_EDIT_BYTES = 100 * 1024 * 1024;
 const MIN_REFERENCE_MS = 2000;
 export interface QQVideoSource { file: string; durationMs: number; cut?: string }
-export interface QQVideoSourceMetadata { durationMs: number; width: number; height: number; hasAudio?: boolean }
+export interface QQVideoSourceMetadata { durationMs: number; pictureDurationMs?: number; width: number; height: number; hasAudio?: boolean }
 export class QQVideoInputError extends Error {}
 type Probe = (file: string, signal: AbortSignal) => Promise<QQVideoSourceMetadata>;
 type DownloadedVideo = QQVideoSourceMetadata & QQVideoSource;
 const publicError = (error: unknown) => error instanceof QQVideoInputError || error instanceof QQVideoSelectionError
   ? error.message : '视频处理暂时失败，请重新附MP4视频。';
+const exec = promisify(execFile);
+type GifConverter = (input: string, output: string, signal: AbortSignal) => Promise<void>;
+
+/** Convert an authenticated GIF reference to the MP4 container required by Seedance. */
+const convertGifToMp4: GifConverter = async (input, output, signal) => {
+  try {
+    await exec('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', input,
+      '-an', '-vf', "scale=w='min(iw,2160)':h='min(ih,2160)':force_original_aspect_ratio=decrease,setsar=1",
+      '-fps_mode', 'vfr', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', output],
+    { windowsHide: true, signal, timeout: 20000, killSignal: 'SIGKILL', maxBuffer: 65536 });
+  } catch {
+    signal.throwIfAborted();
+    throw new QQVideoInputError('GIF 动图转换视频失败，请重新附 GIF 或 MP4。');
+  }
+};
 
 /** Fixed local probe; no model-selected executable or options and no arbitrary output in logs. */
 const probeVideo: Probe = (file, signal) => new Promise((resolve, reject) => {
@@ -41,6 +58,7 @@ const probeVideo: Probe = (file, signal) => new Promise((resolve, reject) => {
       if (!stream) throw new Error();
       const duration = Number(value.format?.duration) || Number(stream.duration);
       resolve({ durationMs: Math.round(duration * 1000), width: stream.width, height: stream.height,
+        pictureDurationMs: Math.round(Number(stream.duration) * 1000) || undefined,
         hasAudio: value.streams.some((item: { codec_type?: string }) => item.codec_type === 'audio') });
     } catch { reject(new QQVideoInputError('视频不是可读取的MP4，请重新附MP4视频。')); }
   });
@@ -49,15 +67,57 @@ const probeVideo: Probe = (file, signal) => new Promise((resolve, reject) => {
 /** Bounded QQ CDN download and local media validation, before any queue or provider submission. */
 export class QQVideoInputs {
   constructor(private readonly root: string, private readonly app: string, private readonly transport = fetch,
-    private readonly probe: Probe = probeVideo, private readonly render = renderQQVideo) {}
+    private readonly probe: Probe = probeVideo, private readonly render = renderQQVideo,
+    private readonly loadBilibili?: (request: QQRequest, signal: AbortSignal) => Promise<QQVideoSource>,
+    private readonly convertGif: GifConverter = convertGifToMp4) {}
+
+  async frame(request: QQRequest, signal: AbortSignal): Promise<{ file: string; bytes: Buffer; label: string }> {
+    const frame = request.videoFrame;
+    if (!frame || 'invalid' in frame || request.videoInput?.urls.length !== 1 || request.videoInput.invalid) {
+      throw new QQVideoInputError(QQ_VIDEO_FRAME_HELP);
+    }
+    const [source] = await this.download(request, signal);
+    const duration = source.pictureDurationMs ?? source.durationMs;
+    if ('timeMs' in frame && frame.timeMs >= duration) throw new QQVideoInputError('取帧时间超出原视频，请指定更早的时间。');
+    const last = 'last' in frame;
+    const seek = 'timeMs' in frame ? frame.timeMs : last ? Math.max(0, duration - 3000) : 0;
+    const select = 'frame' in frame ? `select=eq(n\\,${frame.frame - 1}),` : '';
+    const label = qqVideoFrameLabel(frame);
+    const directory = path.dirname(source.file);
+    const file = path.join(directory, `frame-${qqDigest(JSON.stringify([source.file, frame]))}.png`);
+    const staging = path.join(directory, `frame-${randomUUID()}.partial.png`);
+    try {
+      await exec('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-filter_threads', '1',
+        '-protocol_whitelist', 'file', '-f', 'mov', '-threads', '1',
+        '-ss', (seek / 1000).toFixed(3), '-i', source.file, '-map', '0:V:0',
+        '-vf', select + "scale=w='min(iw,1600)':h='min(ih,1600)':force_original_aspect_ratio=decrease,setsar=1",
+        '-an', '-fps_mode', 'passthrough', '-c:v', 'png', '-threads', '1',
+        ...(last ? ['-update', '1'] : ['-frames:v', '1']), staging],
+      { windowsHide: true, signal, timeout: 20000, killSignal: 'SIGKILL', maxBuffer: 65536 });
+      if ((await fs.stat(staging)).size > QQ_IMAGE_NORMALIZED_BYTES) {
+        throw new QQVideoInputError('截帧图片过大，请试试其他帧。');
+      }
+      const bytes = await fs.readFile(staging);
+      signal.throwIfAborted();
+      await fs.rename(staging, file);
+      return { file, bytes, label };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof QQVideoInputError) throw error;
+      throw new QQVideoInputError(`未能提取${label}，请检查帧号或时间点是否在原视频内。`);
+    } finally {
+      await fs.unlink(staging).catch(() => {});
+    }
+  }
 
   async load(request: QQRequest, signal: AbortSignal): Promise<QQVideoSource[]> {
     try {
+      const bilibili = !!request.videoInput?.bilibili;
       const { selection } = qqVideoSelection(request.text);
-      if (!selection && qqVideoCutRequested(request.text, !!request.videoInput)) throw new QQVideoInputError(QQ_VIDEO_CUT_HELP);
-      if (selection && request.videoInput?.urls.length !== 1) throw new QQVideoInputError('指定截取区间时，请附上或引用一段原视频。');
-      const sources = await this.download(request, signal);
-      if (sources.length === 1) {
+      if (!bilibili && !selection && qqVideoCutRequested(request.text, !!request.videoInput)) throw new QQVideoInputError(QQ_VIDEO_CUT_HELP);
+      if (!bilibili && selection && request.videoInput?.urls.length !== 1) throw new QQVideoInputError('指定截取区间时，请附上或引用一段原视频。');
+      const sources = bilibili ? [await this.bilibili(request, signal)] : await this.download(request, signal);
+      if (!bilibili && sources.length === 1) {
         const [source] = sources;
         if (source.durationMs > QQ_VIDEO_REFERENCE_MAX_MS && qqVideoCutNegated(request.text)) {
           throw new QQVideoInputError('参考视频最多15.4秒，请提供一段符合时长的原片。');
@@ -87,6 +147,10 @@ export class QQVideoInputs {
 
   async edit(request: QQRequest, signal: AbortSignal): Promise<{ text: string; video?: QQVideoSource }> {
     try {
+      if (request.videoInput?.bilibili) {
+        const video = await this.bilibili(request, signal);
+        return { text: `剪辑完成，取B站原片${video.cut}。`, video };
+      }
       const { selection } = qqVideoSelection(request.text);
       if (!selection || request.videoInput?.urls.length !== 1 || request.videoInput.invalid) return { text: QQ_VIDEO_CUT_HELP };
       const [source] = await this.download(request, signal);
@@ -97,6 +161,15 @@ export class QQVideoInputs {
       signal.throwIfAborted();
       return { text: publicError(error) };
     }
+  }
+
+  private async bilibili(request: QQRequest, signal: AbortSignal): Promise<DownloadedVideo> {
+    if (!this.loadBilibili) throw new QQVideoInputError('B站视频素材暂时不可用。');
+    const video = await this.loadBilibili(request, signal).catch(error => {
+      signal.throwIfAborted();
+      throw new QQVideoInputError((error as Error).message);
+    });
+    return { ...video, ...await this.probe(video.file, signal) };
   }
 
   private async cut(source: DownloadedVideo, spans: QQVideoSpan[], maxBytes: number, signal: AbortSignal): Promise<DownloadedVideo & { cut: string }> {
@@ -140,12 +213,26 @@ export class QQVideoInputs {
         if (!url) throw new Error();
         const response = await this.transport(url, { method: 'GET', redirect: 'error', signal: signal as any, timeout: 20000, size: MAX_BYTES });
         if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new QQVideoInputError('原视频每段最多50MB。');
-        if (!response.ok || !/^(?:video\/|application\/octet-stream(?:;|$))/iu.test(response.headers.get('content-type') || '')) throw new Error();
+        const contentType = response.headers.get('content-type') || '';
+        if (!response.ok || !/^(?:video\/|image\/gif(?:;|$)|application\/octet-stream(?:;|$))/iu.test(contentType)) throw new Error();
         const bytes = await response.buffer();
-        if (bytes.length > MAX_BYTES || bytes.length < 12 || bytes.toString('ascii', 4, 8) !== 'ftyp') throw new Error();
         await fs.mkdir(directory, { recursive: true });
-        const file = path.join(directory, `video-${qqDigest(bytes)}.mp4`);
-        await fs.writeFile(file, bytes);
+        const digest = qqDigest(bytes);
+        const isGif = /^image\/gif(?:;|$)/iu.test(contentType) || bytes.subarray(0, 6).toString('ascii').match(/^GIF(?:87a|89a)$/u);
+        if (bytes.length > MAX_BYTES || bytes.length < 12 || (!isGif && bytes.toString('ascii', 4, 8) !== 'ftyp')) throw new Error();
+        const file = path.join(directory, `video-${digest}.mp4`);
+        if (isGif) {
+          const gif = path.join(directory, `source-${digest}.gif`);
+          const staged = path.join(directory, `video-${digest}.${randomUUID()}.partial.mp4`);
+          await fs.writeFile(gif, bytes);
+          try {
+            await this.convertGif(gif, staged, signal);
+            if ((await fs.stat(staged)).size > MAX_BYTES) throw new QQVideoInputError('GIF 转换后的视频超过50MB，请缩短或压缩动图。');
+            await fs.rename(staged, file);
+          } finally { await fs.unlink(staged).catch(() => {}); }
+        } else {
+          await fs.writeFile(file, bytes);
+        }
         const metadata = await this.probe(file, signal);
         if (!Number.isFinite(metadata.durationMs) || metadata.durationMs <= 0) throw new Error();
         results.push({ file, ...metadata });

@@ -3,6 +3,11 @@ import hashlib
 import re
 import unicodedata
 
+try:
+    from .activity_audio_review import read_bound
+except ImportError:
+    from activity_audio_review import read_bound
+
 
 def normalized(text):
     return ''.join(c for c in unicodedata.normalize('NFKC', str(text)).lower() if c.isalnum())
@@ -23,6 +28,31 @@ def match_length(quote, lyric):
             previous[i] = previous[i - 1] + 1 if char == right[i - 1] else 0
             best = max(best, previous[i])
     return best if best >= 6 and best / min(len(left), len(right)) >= .85 else 0
+
+
+def check_independent_song_title(item, event, source):
+    verification = event.get('verification') or {}
+    verification = verification.get('previousVerification') or verification
+    bundle = verification.get('localAudioEvidence') or {}
+    binding = item['localAudio']
+    if (verification.get('method') != 'independent_local_asr' or not bundle
+            or binding != {key: bundle[key] for key in ('resultPath', 'sha256')}):
+        raise ValueError('invalid independent song lyric evidence')
+    decoded = read_bound(binding['resultPath'], binding['sha256'])
+    if (decoded.get('method') != 'independent_local_asr' or decoded.get('audio') != bundle.get('audio')
+            or decoded.get('source') != {key: source[key] for key in ('mediaPath', 'mediaBytes', 'mediaMtimeNs')}):
+        raise ValueError('independent song lyrics differ from the original audio packet')
+    window = {**event, 'start': max(0, event['start'] - 30)}
+    rows = []
+    for audio in decoded['audio']:
+        for line in audio['transcript']:
+            start, end = audio['start'] + line['start'], audio['start'] + line['end']
+            text = line['text']
+            if window['start'] <= start < end <= window['end'] and isinstance(text, str) and text.strip():
+                rows.append(dict(start=start, end=end, text=text))
+    check_catalog_title(item, window, rows)
+    if not any(row['start'] >= event['start'] and row['end'] <= event['end'] for row in item['segments']):
+        raise ValueError('independent song lyrics lack a citation within the original activity')
 
 
 def check_catalog_title(item, event, rows):

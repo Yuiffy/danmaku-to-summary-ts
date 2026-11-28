@@ -1,4 +1,4 @@
-import { adjustSongStart, selectSongExcerpt } from './activitySongEdit';
+import { adjustSongBoundary, adjustSongStart, selectSongExcerpt } from './activitySongEdit';
 
 const event = { id: 'song', kind: 'song', start: 100, end: 1500, performance: 'full',
   verification: { decision: 'uncertain', nativeListening: { path: 'bound.json', sha256: 'original' } },
@@ -31,4 +31,15 @@ test('operator can move a confirmed song start slightly earlier for a pending re
     { activityId: 'song', start: 80, end: 1500, note: '保留正式开唱前的连续啦啦啦和前奏' });
   expect(result).toMatchObject({ start: 80, end: 1500, verification: { decision: 'uncertain' },
     operatorBoundaryEdit: { method: 'operator_adjusted_start', sourceWindow: { start: 100, end: 1500 } } });
+});
+
+test('operator may expand both ends of an unresolved song within sampled audio', () => {
+  const sampled = { ...event, verification: { ...event.verification,
+    audioIntervals: [{ start: 55, end: 120 }, { start: 1490, end: 1520 }] } };
+  const edit = { activityId: 'song', start: 58, end: 1515, note: '保留前奏和尾奏' };
+  expect(adjustSongBoundary(sampled, edit)).toMatchObject({ start: 58, end: 1515,
+    verification: { decision: 'uncertain' }, operatorBoundaryEdit: {
+      method: 'operator_expanded_song_window', automaticBoundaryApproved: false } });
+  expect(() => adjustSongBoundary(sampled, { ...edit, end: 1521 })).toThrow('sampled boundary context');
+  expect(() => adjustSongBoundary(sampled, { ...edit, start: 54 })).toThrow('sampled boundary context');
 });

@@ -176,5 +176,5 @@ export function mergeManifestClips(existing: ManifestClip[], metadataPaths: stri
   }
   return clips;
 }
-export { selectSongExcerpt, adjustSongStart } from './activitySongEdit';
+export { selectSongExcerpt, adjustSongStart, adjustSongBoundary } from './activitySongEdit';
 export { selectWatchBoundary } from './activityWatchEdit';

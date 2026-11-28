@@ -3,11 +3,20 @@ import * as path from 'path';
 import { ClipDetail, ClipSummary } from '../../core/admin/contracts';
 import { AdminError, atomicJson, digest, readJson, readText, redact } from './AdminFiles';
 import { sourceWindowSubtitles, subtitleRows, timeSeconds, formatSubtitleTime } from '../../core/admin/subtitles';
+import { keywordTriggers, keywordTriggerSummary } from '../../core/admin/keywordTriggers';
 import { collectClipIntentSignals, clipIntentForWindow, clipIntentReasons, ClipIntent } from '../../core/clipping/ClipIntent';
 import { uploadQueueStatus } from './AdminUploadStatus';
 import { readUploadTelemetry } from './AdminUploadTelemetry';
+import { saveSongReview, songReviewTarget } from './AdminSongReview';
 
 export type AssetKind = 'media' | 'preview' | 'cover' | 'subtitles' | 'preview-subtitles' | 'media-subtitles' | 'source';
+
+function sourceBroadcast(metadata: { streamTitle?: unknown; recordedAt?: unknown }): ClipDetail['sourceBroadcast'] {
+  const title = typeof metadata.streamTitle === 'string' ? metadata.streamTitle.trim().replace(/_merged(?:_best_effort)?$/u, '') : '';
+  const recordedAt = typeof metadata.recordedAt === 'string' ? metadata.recordedAt.trim() : '';
+  return title || recordedAt ? { title: title || undefined, recordedAt: recordedAt || undefined } : undefined;
+}
+
 export class AdminClipStore {
   constructor(private readonly root: string, private readonly allowedRoots: () => string[]) {}
   records(): Record<string, any> { return readJson(path.join(this.root, 'data/runtime/clip_upload_registry.json'), { clips: {} }).clips; }
@@ -60,6 +69,18 @@ export class AdminClipStore {
     const file = this.checkedPath(clip.metadataPath);
     return file ? readJson(file) : {};
   }
+  private songReview(clip: any, metadata: any, part: number) {
+    if (metadata.kind !== 'songs') return undefined;
+    const file = this.checkedPath(clip.metadataPath);
+    return file ? songReviewTarget(file, metadata, part, candidate => this.checkedPath(candidate)) : undefined;
+  }
+  updateSongReview(id: string, input: any): void {
+    if (!Number.isInteger(input?.part) || input.part < 1) throw new AdminError('分 P 编号无效');
+    const clip = this.record(id);
+    const target = this.songReview(clip, this.metadata(clip), input.part);
+    if (!target) throw new AdminError('无法定位当前分 P 对应的歌单记录', 409);
+    saveSongReview(target, input);
+  }
   sourceWindow(clip: any, metadata: any): { start: number; end: number } | undefined {
     const start = timeSeconds(metadata.window?.start ?? clip.start);
     const end = timeSeconds(metadata.window?.end) ?? (start === undefined ? undefined : start + (timeSeconds(clip.duration) || 0));
@@ -73,8 +94,9 @@ export class AdminClipStore {
     return window && file && path.extname(file).toLowerCase() === '.srt'
       ? sourceWindowSubtitles(readText(file), Math.max(0, window.start - context), window.end + context) : '';
   }
-  private presentation(clip: any, metadata: any): ClipSummary {
+  private presentation(clip: any, metadata: any, triggers = keywordTriggers(metadata, this.sourceWindow(clip, metadata))): ClipSummary {
     const summary = this.summary(clip);
+    if (triggers) summary.keywordTriggerSummary = keywordTriggerSummary(triggers);
     if (!['uploaded', 'queued', 'uploading', 'cancelled'].includes(clip.status)) {
       if (metadata.editorialStyle?.status === 'kept_original') summary.issues.push('精切未完成，普通版可预览并人工选择投稿');
       if (metadata.publication?.selected === false || metadata.curation && metadata.curation.status !== 'original') {
@@ -135,6 +157,7 @@ export class AdminClipStore {
     const partSubtitlesPath = this.resolveAsset(clip, metadata, 'media-subtitles', part);
     const partSubtitles = partSubtitlesPath ? readText(partSubtitlesPath, 2 * 1024 * 1024) : '';
     const window = this.sourceWindow(clip, metadata);
+    const triggers = keywordTriggers(metadata, window);
     const source = { available: !!window && !!this.resolveAsset(clip, metadata, 'source'), start: window?.start || 0, end: window?.end || 0,
       subtitles: this.sourceSubtitles(clip, metadata) };
     const subtitleFingerprints = [metadata.output?.srtPath, clip.srtPath, ...parts.map((next: any) => next.srtPath)].filter(Boolean)
@@ -145,7 +168,9 @@ export class AdminClipStore {
     const revisionClip = { ...clip };
     delete revisionClip.updatedAt;
     return {
-      clip: this.presentation(clip, metadata), revision: digest(JSON.stringify({ clip: revisionClip, metadata, subtitles, source, fingerprints, subtitleFingerprints })),
+      clip: this.presentation(clip, metadata, triggers), keywordTriggers: triggers,
+      revision: digest(JSON.stringify({ clip: revisionClip, metadata, subtitles, source, fingerprints, subtitleFingerprints })),
+      sourceBroadcast: sourceBroadcast(metadata),
       uploadJob: this.activeUploadJob(id),
       mediaRevision: digest(JSON.stringify({ media: fingerprints.filter(entry => [clip.mediaPath, metadata.output?.mediaPath,
         ...parts.map((part: any) => part.mediaPath)].includes(entry.file)), subtitleFingerprints })),
@@ -159,6 +184,7 @@ export class AdminClipStore {
         .map((item: any) => ({ timestamp: String(item.timestamp || '').trim(), content: String(item.content).trim(), ...(item.sourceCueId ? { sourceCueId: String(item.sourceCueId) } : {}) })),
       pendingRebuild: !!(clip.pendingRebuild || metadata.rebuildRequired), mediaSubtitles: !!this.resolveAsset(clip, metadata, 'media-subtitles'),
       category: metadata.type === 'stream_activity_submission' ? 'activity' : metadata.type === 'stream_game_submission' ? 'game' : 'clip',
+      songReview: this.songReview(clip, metadata, part)?.review,
       parts: parts.map((part: any) => ({ title: part.title || '', duration: part.duration || part.actualDuration || 0, subtitles: !!part.srtPath })),
       media: !!this.resolveAsset(clip, metadata, 'media'), preview: !!this.resolveAsset(clip, metadata, 'preview'), cover: !!this.resolveAsset(clip, metadata, 'cover'),
       evidence: redact({ speakerCues: (metadata.window?.contextSegments || []).filter((cue: any) =>

@@ -29,6 +29,8 @@ import { AdminQQKnowledge } from '../../services/admin/AdminQQKnowledge';
 import { qqKnowledgeFile } from '../../services/qqbot/QQKnowledgeBase';
 import { AdminPreUploadPeerCoverage } from '../../services/admin/AdminPreUploadPeerCoverage';
 import { AdminAIVideoQueue } from '../../services/admin/AdminAIVideoQueue';
+import { AdminSuiButton } from '../../services/admin/AdminSuiButton';
+import { AdminSuiButtonCatalog } from '../../services/admin/AdminSuiButtonCatalog';
 
 export function startAdminService(): void {
   const root = getProjectRoot(), tokenFile = path.join(root, 'data/runtime/admin/access-token');
@@ -77,7 +79,12 @@ export function startAdminService(): void {
   const clipProgress = new AdminClipProgress(root);
   const videoQueuePath = readJson(path.resolve(root, process.env.ADMIN_QQ_CONFIG || 'config/qqbot.example.json'), {}).videos?.queuePath;
   const aiVideoQueue = typeof videoQueuePath === 'string' && videoQueuePath.trim() ? new AdminAIVideoQueue(path.resolve(root, videoQueuePath)) : undefined;
-  const app = createAdminServer({ configs, clips, jobs, queries, sourceMedia, feedback, covers, titles, bilibiliLogin, commentReplies, commentFeedback, qqRecords, qqChat, qqKnowledge, campaignCandidates, campaignFeedback, asr, clipProgress, aiVideoQueue }, fs.readFileSync(tokenFile, 'utf8').trim());
+  const buttonWorkspace = path.resolve(process.env.SUI_BUTTON_WORKSPACE_ROOT || 'D:/files/videos/DDTV录播/25788785_岁己SUI/_workspaces/sui-buttons');
+  const buttonOutput = path.resolve(process.env.SUI_BUTTON_OUTPUT_ROOT || 'D:/files/videos/剪映输出/岁己按钮音声输出');
+  const suiButtons = new AdminSuiButton(root, buttonWorkspace, buttonOutput);
+  const buttonRepo = path.resolve(process.env.SUI_BUTTON_REPO_ROOT || 'D:/workspace/external/suiji-sui-button');
+  const suiButtonCatalog = new AdminSuiButtonCatalog(buttonRepo, path.join(root, 'data/runtime/admin/sui-button-waveforms'));
+  const app = createAdminServer({ configs, clips, jobs, queries, sourceMedia, feedback, covers, titles, bilibiliLogin, commentReplies, commentFeedback, qqRecords, qqChat, qqKnowledge, campaignCandidates, campaignFeedback, asr, clipProgress, aiVideoQueue, suiButtons, suiButtonCatalog }, fs.readFileSync(tokenFile, 'utf8').trim());
   const port = Number(process.env.ADMIN_PORT || 15127);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('ADMIN_PORT 无效');
   const server = app.listen(port, '127.0.0.1', () => console.log(`管理 API: http://127.0.0.1:${port}`));

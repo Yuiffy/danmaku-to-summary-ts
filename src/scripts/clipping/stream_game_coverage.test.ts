@@ -41,6 +41,15 @@ describe('game clip coverage guard', () => {
     expect(report.droppedSeconds).toBeLessThan(120);
   });
 
+  test('counts consecutive gameplay samples across separate visual verdicts', () => {
+    const visual = timeline([[100, 160]]);
+    visual.ranges = visual.samples.map(({ index, time }) => ({ first: index, last: index,
+      kind: time >= 6000 && time <= 9600 ? 'gameplay' : 'other', gameId: 'g1', note: `Frame ${index}` }));
+    const report = coverage.coverageReport(plan([[100, 160]]), visual);
+    expect(report.alert).toBe(false);
+    expect(report.untouched[0]).toMatchObject({ keptSeconds: 3600, droppedSeconds: 0 });
+  });
+
   test('never raises a fully dropped claim: boundary review already has to justify it', () => {
     const report = coverage.coverageReport(plan([[75, 93], [402, 444]]), timeline([[163, 392]]), {});
     expect(report.alert).toBe(false);

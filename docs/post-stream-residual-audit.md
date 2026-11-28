@@ -78,7 +78,7 @@ node src/scripts/own_stream_clipper.js --media "录播.flv" --srt "录播.srt" -
 其余候选保存在 `PLAN.json.publication.deferred`，不默认压制；`publicationPolicy.mode=all` 可回退。
 其他房间不受此策略影响。模式、离线比较、待选片恢复与可选关联合辑见[发布取舍说明](clip-publication-policy.md)。
 
-- 自动最终清单的 `maxClips` 与残余审计的 `maxCandidates` 分开维护；当前最终数量上限为 50，不要求凑满，也可通过 `--max-clips` 临时覆盖；
+- 自动最终清单的 `maxClips` 与残余审计的 `maxCandidates` 分开维护。生产岁己日常最多细编 8 条，其他房间按各自配置执行，也可通过 `--max-clips` 临时覆盖；
 - 芙娅之魂活动单独采用最多 5 条成片（精切或普通切）及 20 条精选备选：活动配置的
   `maxClips/publicationPolicy.maxStandalone` 为 5，`maxCandidates/ai.maxCandidateLines` 为 25，
   全局排序最多处理 25 项，为成片和备选共同留出范围。备选页再按评分、原片时间窗去重
@@ -168,6 +168,15 @@ worker 内等待该适配器完成，替换此来源的通常关键词/整场/�
 总体召回率；留出其他场次检查标签是否过拟合，并保留失败响应与未采纳原因。
 
 ### 轻量全局排序与并行详细编辑
+
+生产的岁己日常配置位于 `ownStreamClips.roomOverrides.25788785`。每个分块最多接收 8 个
+模型提案，经本地合并去重后最多送 28 张候选卡进入全场排序。最多 8 条进入详细编辑，
+未选项按全场分数保留前 20 条为 R 候选。`recallPool` 仍记录候选池淘汰项，
+`skippedCandidateIds` 仍记录排序中所有未选编号，供排查漏选。已保存的历史计划保留原候选。
+
+全场排序、细编和定点修订固定走大鱼 Responses 的 `gpt-6.2-sol`，推理等级 `high`。
+召回与独立边界审核继续走各自原有路由。排序要求看点能由原话或可核证据具体指出，
+细编和独立边界审核逐组检查起因、回应、结果，遇到可整组移除的开场拖沓或片尾换题时修订边界。
 
 日常 `ownStreamClips.ai.rankThenEdit.enabled=true` 时，分块召回与本地信号仍共同形成同一候选池，
 随后一次 `global-rank` 只返回全局候选 ID、分数与选材理由。候选卡提供标明为摘录的起止/中间原话、

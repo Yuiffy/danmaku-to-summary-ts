@@ -2,12 +2,15 @@ import { createHash } from 'crypto';
 import { QQ_AGENT_LIMITS } from '../../core/admin/qqDiagnostics';
 import { QQ_RECORD_ANSWER_CHARS } from '../../core/admin/qqRecords';
 import { CommentReplyConfig, LIMITS, unsafeComment } from '../bilibili/comment-replies/CommentPolicy';
-import { QQImageConfig, qqGroupImageRequested, validateQQImageConfig } from './QQImagePolicy';
-import { QQImageEnvelope, QQImageInput, qqImageInput } from './QQImageInputPolicy';
+import { QQImageConfig, qqGroupImageRequested, qqMissingImageQuoteReply, validateQQImageConfig } from './QQImagePolicy';
+import { QQImageEnvelope, QQImageInput, qqImageInput, qqImageReferenceId } from './QQImageInputPolicy';
+import { QQBilibiliSource, qqBilibiliImageIntent, qqBilibiliSource } from './QQBilibiliPolicy';
 import { QQVideoInput, qqVideoInput } from './QQVideoInputPolicy';
 import type { QQChatMessage } from './QQChatTypes';
 import { QQMediaAccess, validateQQMediaAccess } from './QQMediaAccess';
 import { QQVideoConfig, validateQQVideoConfig, qqVideoMentioned, qqVideoRequested, qqVideoCollectRequested, qqVideoConfirmRequested, qqVideoStandaloneEdit } from './QQVideoPolicy';
+import { QQVideoFrame, qqVideoFrameSelection } from './QQVideoFramePolicy';
+import { qqImageIntentMode, type QQMediaIntent } from './QQMediaIntent';
 
 export const QQ_MODEL = 'gpt-6-luna';
 export const QQ_PRIVATE_REPLY = '鹿饼现在只在群聊里回答问题，请把我邀请进群，再艾特我来聊天吧～';
@@ -35,6 +38,7 @@ export interface QQConfig extends QQMediaAccess {
 export interface QQInbound extends QQImageEnvelope {
   kind: string; rawEventType: string; senderId: string; senderName?: string; senderIsBot?: boolean;
   content: string; messageId: string; timestamp: string; groupOpenid?: string;
+  msgIdx?: string;
   mentions?: Array<{ is_you?: boolean }>;
   chatContext?: QQChatMessage[];
 }
@@ -46,11 +50,39 @@ export interface QQRequest {
   replyWindowKey?: string;
   text: string; createdAt: number; senderName?: string;
   chatContext?: QQChatMessage[];
+  quoteText?: string;
+  missingImageQuote?: true;
+  mediaIntent?: QQMediaIntent;
   imageInput?: QQImageInput;
   videoInput?: QQVideoInput;
+  videoFrame?: QQVideoFrame;
+  bilibiliInput?: QQBilibiliSource;
 }
 const opaque = (value: unknown): value is string => typeof value === 'string' && /^[\w.-]{1,256}$/u.test(value);
 export const qqDigest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+export const qqBilibiliImageRequest = (request: Pick<QQRequest, 'text' | 'bilibiliInput'>) =>
+  !!request.bilibiliInput && qqBilibiliImageIntent(request.text);
+export const qqVideoConversation = (request: Pick<QQRequest, 'text' | 'bilibiliInput' | 'videoFrame' | 'mediaIntent'>) =>
+  request.mediaIntent !== undefined ? request.mediaIntent === 'video' :
+    request.videoFrame ? qqVideoRequested(request.text) : !qqBilibiliImageRequest(request) && qqVideoMentioned(request.text);
+export const qqRequestImageGeneration = (request: Pick<QQRequest, 'text' | 'imageInput' | 'bilibiliInput' | 'videoFrame' | 'mediaIntent'>) =>
+  request.mediaIntent !== undefined ? !!qqImageIntentMode(request.mediaIntent) :
+    !qqVideoConversation(request) && qqGroupImageRequested(request.text, request.imageInput);
+export const qqFrameDeliveryRequested = (request: QQRequest) => !!request.videoFrame &&
+  !qqVideoConversation(request) && !qqRequestImageGeneration(request);
+
+export function applyQQMediaIntent(request: QQRequest, intent: QQMediaIntent): void {
+  request.mediaIntent = intent;
+  if (!request.bilibiliInput || request.videoFrame) return;
+  if (qqImageIntentMode(intent) && request.videoInput?.bilibili) {
+    request.imageInput = { ...request.imageInput, urls: request.imageInput?.urls || [], videoFrames: true };
+    delete request.videoInput;
+  } else if (intent === 'video' && request.imageInput?.videoFrames && !request.videoInput) {
+    request.videoInput = { urls: [], bilibili: request.bilibiliInput, invalid: !request.bilibiliInput.url };
+    delete request.imageInput.videoFrames;
+    if (!request.imageInput.urls.length && !request.imageInput.reply && !request.imageInput.invalid) delete request.imageInput;
+  }
+}
 
 export function validateQQConfig(config: QQConfig): void {
   const nonempty = (value: unknown) => typeof value === 'string' && !!value.trim();
@@ -114,18 +146,32 @@ export function qqRequest(message: QQInbound, now: number, botId?: string): QQRe
   const createdAt = typeof message.timestamp === 'string' ? Date.parse(message.timestamp) : NaN;
   if (!opaque(targetId) || !Number.isFinite(createdAt) || createdAt > now + 60000 || now - createdAt >= QQ_LIMITS.maxAgeMs) return;
   if (typeof message.content !== 'string' || message.content.length > 20000) return;
-  const text = message.content.normalize('NFKC').replace(/<@!?[\w.-]+>/gu, ' ')
+  let text = message.content.normalize('NFKC').replace(/<@!?[\w.-]+>/gu, ' ')
     .replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/gu, ' ').trim();
   if (Array.from(text).length > LIMITS.inputChars) return;
   const senderName = typeof message.senderName === 'string' ? Array.from(message.senderName.normalize('NFC')
     .replace(/[\p{Cc}\p{Cf}]/gu, '').trim()).slice(0, 80).join('') : '';
-  const videoInput = scope === 'group' ? qqVideoInput(message) : undefined;
-  const image = scope === 'group' ? qqImageInput(message) : undefined;
+  const elements = scope === 'group' && Array.isArray(message.msgElements) ? message.msgElements : [];
+  const quoted = qqImageReferenceId(message.refMsgIdx) ? elements.find(item => item?.msg_idx === message.refMsgIdx) : undefined;
+  const quote = (quoted ?? (message.msgType === 103 ? elements[0] : undefined))?.content;
+  const bili = scope === 'group' ? qqBilibiliSource(text, quote) : { text };
+  const quoteText = !bili.source && typeof quote === 'string' ? quote.slice(0, 1500).replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() : '';
+  text = bili.text;
+  const biliImage = qqBilibiliImageIntent(text);
+  const attachedVideo = scope === 'group' ? qqVideoInput(message) : undefined;
+  const image = scope === 'group' ? qqImageInput(message, { excludeAnimated: !!attachedVideo && qqVideoRequested(text) }) : undefined;
+  const videoFrame = scope === 'group' && (attachedVideo || !bili.source && !image?.urls.length) ? qqVideoFrameSelection(text).frame : undefined;
+  const videoInput = attachedVideo || (bili.source && !biliImage ? { urls: [], bilibili: bili.source, invalid: !bili.source.url } : undefined);
   // A video quote is not a missing own-image receipt. Keep actual image attachments alongside it.
-  const imageInput = videoInput && !image?.urls.length && !image?.invalid ? undefined : image;
+  const imageInput = videoFrame ? { urls: [], videoFrames: true } : bili.source && biliImage && !attachedVideo ? {
+    ...(image?.urls.length || image?.invalid ? image : { urls: [] }), videoFrames: true
+  } :
+    videoInput && !image?.urls.length && !image?.invalid ? undefined : image;
   return { key: qqDigest(JSON.stringify([scope, targetId, message.messageId])),
     user: qqDigest(JSON.stringify([scope, message.senderId])), scope, targetId, msgId: message.messageId, text, createdAt,
-    ...(senderName ? { senderName } : {}), ...(imageInput ? { imageInput } : {}), ...(videoInput ? { videoInput } : {}),
+    ...(senderName ? { senderName } : {}), ...(quoteText ? { quoteText } : {}),
+    ...(imageInput ? { imageInput } : {}), ...(videoInput ? { videoInput } : {}), ...(videoFrame ? { videoFrame } : {}),
+    ...(bili.source ? { bilibiliInput: bili.source } : {}),
     ...(Array.isArray(message.chatContext) ? { chatContext: message.chatContext.slice(-80) } : {}) };
 }
 
@@ -135,11 +181,21 @@ export function qqImageReplyTrigger(message: QQInbound, now: number, botId?: str
   return qqRequest({ ...message, rawEventType: 'GROUP_AT_MESSAGE_CREATE' }, now, botId);
 }
 
-export function qqFixedReply(request: QQRequest, config: QQConfig): string | undefined {
+export function qqFixedReply(request: QQRequest, config: QQConfig, awaitingMediaIntent = false): string | undefined {
   if (request.scope === 'c2c') return config.privateReply;
-  if (!request.text) return '我在～在艾特后面写上想聊的话，或者带上主播、原话和日期来提问吧。';
-  if ((qqVideoRequested(request.text) || qqVideoCollectRequested(request.text) || qqVideoConfirmRequested(request.text) ||
-    qqVideoStandaloneEdit(request.text, !!request.videoInput)) && !config.videos?.enabled) return '视频功能暂未开启，可以先在群里艾特我聊天或生图。';
-  if (!qqVideoMentioned(request.text) && qqGroupImageRequested(request.text, request.imageInput) && !config.images?.enabled) return QQ_IMAGE_REPLY;
+  if (!request.text) return request.bilibiliInput ? 'B站素材已收到。可以说“读取字幕”“参考这段视频画一张图”或“截取5到12秒，再生成……的视频”。' :
+    '我在～在艾特后面写上想聊的话，或者带上主播、原话和日期来提问吧。';
+  if (request.bilibiliInput && !request.bilibiliInput.url) return '请附上一个B站视频链接或BV号。QQ分享卡片需要带有可读取的原视频链接。';
+  if (config.images?.enabled && !request.videoInput && !request.bilibiliInput && !qqVideoConversation(request)) {
+    const missingImage = qqMissingImageQuoteReply(request);
+    if (missingImage) return missingImage;
+  }
+  if (awaitingMediaIntent) return;
+  const videoRequest = request.mediaIntent === undefined ? !qqBilibiliImageRequest(request) && qqVideoRequested(request.text) :
+    request.mediaIntent === 'video';
+  if ((videoRequest || !qqRequestImageGeneration(request) && !request.videoFrame && !qqBilibiliImageRequest(request) &&
+    (qqVideoCollectRequested(request.text) || qqVideoConfirmRequested(request.text) || qqVideoStandaloneEdit(request.text, !!request.videoInput))) &&
+    !config.videos?.enabled) return '视频功能暂未开启，可以先在群里艾特我聊天或生图。';
+  if (qqRequestImageGeneration(request) && !config.images?.enabled) return QQ_IMAGE_REPLY;
   return undefined;
 }
