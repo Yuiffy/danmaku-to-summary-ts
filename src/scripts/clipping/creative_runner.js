@@ -752,7 +752,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                 let repair;
                 try {
                     repair = await request('qa-repair', 'repairs',
-                        '依据独立成片审核意见做最小修复，只允许移除造成问题的可选filter、sticker、zoom、faceInset或focusInset。'
+                        '依据独立成片审核意见做最小修复，只允许移除造成问题的可选filter、sticker、zoom、faceInset、focusInset或danmaku。'
                         + (options.creativeChatInset === true
                             ? '本次运营明确要求保留人脸窗与真实聊天行放大；只有聊天行截断、遮住人脸或底部对白字幕时才删除focusInset，不能仅因聊天列被放大而删除。'
                             : '放大框错位、挡住关键物体或裁切错误时，删除相应放大字段以恢复该节点原画面；')

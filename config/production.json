@@ -2235,6 +2235,7 @@
     }
   },
   "ownStreamClips": {
+    "includeGameplayHighlights": true,
     "editorialStyles": {
       "enabled": true,
       "mode": "precision",
@@ -2608,7 +2609,8 @@
       "excludedCategories": [],
       "priorityCategories": [
         "有辨识度的短台词与语气",
-        "角色相遇、起昵称和求助互动"
+        "角色相遇、起昵称和求助互动",
+        "完整游戏录播之外，游戏实机中的主播反应、操作事故、解谜卡关和角色互动仍可作为普通小切片"
       ]
     },
     "residualAudit": {

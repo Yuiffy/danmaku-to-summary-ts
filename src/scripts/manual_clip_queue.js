@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const topicClipper = require('./topic_clipper');
+const { buildSubtitleEvidence } = require('./clipping/subtitle_evidence');
 const { normalizeTagList } = require('./content_tags');
 const configLoader = require('./config-loader');
 const { createClipResourceAdaptiveScheduler } = require('./clipping/resource_scheduler');
@@ -349,6 +350,7 @@ async function cutTask(task, rootConfig, resourceSchedulerOverride = null) {
     if (!(task.end > task.start)) throw new Error('end must be greater than start');
     fs.mkdirSync(task.outputDir, { recursive: true });
     const sourceSrt = topicClipper.parseTopicSrt(task.srtPath);
+    const sourceEvidence = buildSubtitleEvidence(sourceSrt.segments);
     const outputVideo = path.join(task.outputDir, `${task.outputStem}.mp4`);
     const outputSrt = path.join(task.outputDir, `${task.outputStem}.srt`);
     const metadataPath = path.join(task.outputDir, `${task.outputStem}.json`);
@@ -441,6 +443,14 @@ async function cutTask(task, rootConfig, resourceSchedulerOverride = null) {
         uploadSource: task.upload?.source || buildUploadSource(task),
         window,
         copy: { title: task.title, coverText: task.coverText, description: task.description, tags: profileWithTags.tags },
+        grounding: {
+            version: 1,
+            status: 'linked',
+            sourceSha256: sourceEvidence.sourceSha256,
+            sourceKind: task.sourceMetadata?.grounding?.sourceKind || 'live_speech',
+            cueIds: sourceEvidence.cues.filter(cue => cue.end > window.start && cue.start < window.end).map(cue => cue.id),
+            danmakuIds: []
+        },
         upload: task.upload ? { ...task.upload, tags: profileWithTags.tags } : {
             source: buildUploadSource(task),
             prefix: profile.titlePrefix,

@@ -5,6 +5,8 @@
 
 手工找到题材后，不需要再写一次构建脚本。把录播源、时间点和文案放入队列，worker 会使用统一的大字幕两段式压制方法生成成片、SRT、封面、JSON、投稿文案并追加 REVIEW。
 
+手工成片的 metadata 同时绑定原始字幕证据哈希。Web 反馈修改、重切和精切会先核对这份绑定，避免把同一份源字幕误判为已变化。
+
 队列文件是 `data/runtime/manual_clip_queue.json`，已被 `.gitignore` 忽略。
 
 已上传成功满 3 天的岁己派生视频按[保留与重切规则](clip-media-retention.md)清理，

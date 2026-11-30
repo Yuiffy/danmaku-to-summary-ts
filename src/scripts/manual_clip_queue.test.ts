@@ -42,6 +42,8 @@ describe('manual_clip_queue', () => {
       expect(rendered.copy.title).toBe(title);
       const metadata = JSON.parse(fs.readFileSync(rendered.output.metadataPath, 'utf8'));
       expect(metadata).toMatchObject({ streamTitle: '杂谈', recordedAt: '2026-10-01 20:00:00' });
+      expect(metadata.grounding).toMatchObject({ status: 'linked', sourceKind: 'live_speech' });
+      expect(metadata.grounding.sourceSha256).toMatch(/^[a-f0-9]{64}$/);
     } finally {
       cut.mockRestore();
       cover.mockRestore();

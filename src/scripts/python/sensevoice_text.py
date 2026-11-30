@@ -328,7 +328,13 @@ def _correct_text_with_protections(pc, text, hotword_config=None):
 
 
 def clean_text(text):
-    return TAG_RE.sub("", str(text or "")).strip()
+    # Some Paraformer checkpoints occasionally emit a separator between every
+    # Chinese character. Keep spaces that separate Latin words, while removing
+    # the disposable CJK token separators before the text reaches sentence or
+    # subtitle fallback paths.
+    cleaned = TAG_RE.sub("", str(text or "")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return re.sub(r"(?<=[\u3400-\u9fff]) (?=[\u3400-\u9fff])", "", cleaned)
 
 
 def extract_sensevoice_metadata(text):

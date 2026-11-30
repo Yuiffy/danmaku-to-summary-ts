@@ -17,7 +17,7 @@ from sensevoice_paraformer import (
     select_paraformer_speaker_intervals,
 )
 from paraformer_segments import SUBTITLE_PAD_TAIL, SUBTITLE_TAIL_HOLD
-from sensevoice_text import extract_sensevoice_metadata, normalize_segments
+from sensevoice_text import clean_text, extract_sensevoice_metadata, normalize_segments
 
 # A cue stays on screen after its last syllable, so every expected end carries
 # the tail hold on top of the speech padding.
@@ -26,6 +26,10 @@ PAD = SUBTITLE_PAD_TAIL
 
 
 class SenseVoiceMetadataTests(unittest.TestCase):
+    def test_clean_text_removes_occasional_cjk_token_separators(self):
+        self.assertEqual(clean_text("偷 偷 啊 啊"), "偷偷啊啊")
+        self.assertEqual(clean_text("你 好，I want to make a call"), "你好，I want to make a call")
+
     def test_extracts_emotion_and_audio_events_without_control_tags(self):
         metadata = extract_sensevoice_metadata(
             "<|zh|><|HAPPY|><|Speech|><|Laughter|><|woitn|>你好"
@@ -77,6 +81,14 @@ class SenseVoiceMetadataTests(unittest.TestCase):
         self.assertEqual(segments[0]["text"], "不要这样")
         self.assertEqual(segments[0]["emotion"], "ANGRY")
         self.assertEqual(segments[0]["events"], ["Speech"])
+
+    def test_normalizes_spaced_cjk_in_timed_segments(self):
+        segments = normalize_segments([{
+            "start": 0,
+            "end": 1200,
+            "text": "我 看 一 个 切 片",
+        }])
+        self.assertEqual(segments[0]["text"], "我看一个切片")
 
     def test_second_normalization_keeps_existing_emotion_metadata(self):
         segments = normalize_segments([{

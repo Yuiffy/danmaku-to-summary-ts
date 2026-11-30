@@ -367,7 +367,7 @@ async function planClipsWithAIChunks(parsed, danmaku, info, totalDuration, confi
             OWN_STREAM_SOURCE_ATTRIBUTION_RULE,
             ...participantPromptLines(parsed.participantContext),
             `请直接找这个分段里所有可能值得本地 review 的切片：有趣、弹幕很多、弹幕很在意、体现${hostName}想法与众不同、${hostName}傻事，或弹幕觉得她傻/特别/有趣/可爱。`,
-            '不要只看关键词；弹幕密度、弹幕反应和上下文都要考虑。没有独立看点的片段降低优先级，但不要按内容类型一刀切排除。',
+            '不要只看关键词；弹幕密度、弹幕反应和上下文都要考虑。没有独立看点的片段降低优先级，但不要按内容类型一刀切排除。', ...(config.includeGameplayHighlights ? ['完整游戏录播与普通小切片并行：游戏实机中的主播反应、操作事故、解谜/卡关、角色互动和游戏内观点都可以作为普通小切片候选；不要因为 streamGameClips 会保留完整游戏录播而排除这些片段。'] : []),
             ...buildSelectionPolicyPromptLines(config.selectionPolicy, info?.roomId),
             'SenseVoice 情感和声音事件只能作为寻找反差、爆笑、惊讶、委屈等时刻的辅助线索；必须结合字幕确认具体内容，不能仅凭标签下结论。',
             `时长由内容完整性决定，不设固定最短或最长秒数；保留必要铺垫、发展、反应和收尾，不为凑时长截断或灌水，也不把无关话题拼成长片。一个分段最多返回${recallLimit}段，不要求填满，没有就返回空数组。`,
