@@ -107,9 +107,12 @@ async function resolveUncertainSamples(timeline, plan, options, config, files, s
             (Number.isFinite(lastGameTime) && sample.time > lastGameTime + 180
                 || Number.isFinite(firstGameTime) && sample.time < firstGameTime - 180);
         if (outsideDetectedWindow && !sceneCuts.has(index) && !deathSamples.has(index)) {
-            reviews.push({ version, index, time: sample.time, kind: 'other', gameId: null,
+            const review = { version, index, time: sample.time, kind: 'other', gameId: null,
                 note: '该样本位于文字检测到的全部游戏窗口外，且本地画面无转场或疑似死亡信号，按保守的非游戏活动处理。',
-                heardWords: '', frameObservations: [] });
+                heardWords: '', frameObservations: [] };
+            const previous = reviews.findIndex(row => row.index === index);
+            if (previous >= 0) reviews[previous] = review;
+            else reviews.push(review);
         }
     }
     for (const span of uncertain) for (let index = span.first; index <= span.last; index++) {
