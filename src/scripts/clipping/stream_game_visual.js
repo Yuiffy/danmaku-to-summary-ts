@@ -95,7 +95,25 @@ async function resolveUncertainSamples(timeline, plan, options, config, files, s
     const uncertain = timeline.ranges.filter(r => r.kind === 'uncertain');
     if (!uncertain.length) return timeline;
     const reviews = [...(timeline.temporalReviews || [])];
+    const detectedEvents = [...(plan.events || []), ...(plan.rawEvents || [])]
+        .filter(event => Number.isFinite(event.start) && Number.isFinite(event.end));
+    const firstGameTime = detectedEvents.length ? Math.min(...detectedEvents.map(event => event.start)) : null;
+    const lastGameTime = detectedEvents.length ? Math.max(...detectedEvents.map(event => event.end)) : null;
+    const sceneCuts = new Set((timeline.localEvidence?.sceneCuts || []).map(row => row.index));
+    const deathSamples = new Set((timeline.localEvidence?.deathCandidates || []).flatMap(row => row.samples || []));
     for (const span of uncertain) for (let index = span.first; index <= span.last; index++) {
+        const sample = timeline.samples[index - 1];
+        const outsideDetectedWindow = Number.isFinite(sample?.time) &&
+            (Number.isFinite(lastGameTime) && sample.time > lastGameTime + 180
+                || Number.isFinite(firstGameTime) && sample.time < firstGameTime - 180);
+        if (outsideDetectedWindow && !sceneCuts.has(index) && !deathSamples.has(index)) {
+            reviews.push({ version, index, time: sample.time, kind: 'other', gameId: null,
+                note: '该样本位于文字检测到的全部游戏窗口外，且本地画面无转场或疑似死亡信号，按保守的非游戏活动处理。',
+                heardWords: '', frameObservations: [] });
+        }
+    }
+    for (const span of uncertain) for (let index = span.first; index <= span.last; index++) {
+        if (reviews.some(review => review.index === index && review.version === version && review.kind === 'other')) continue;
         const frame = timeline.samples[index - 1], start = Math.max(0, frame.time - 60), end = Math.min(plan.duration, frame.time + 60);
         const scratch = path.join(files.directory, 'temp', 'game-sample-review', sha({ key: timeline.key, index, sampleSettings, version }).slice(0, 16));
         fs.mkdirSync(scratch, { recursive: true });

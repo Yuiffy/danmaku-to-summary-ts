@@ -21,8 +21,7 @@ function readJson(file, fallback) {
     }
 }
 
-function failureReason(output) {
-    const lines = String(output || '').split(/\r?\n/u).map(line => line.replace(/\s+/gu, ' ').trim()).filter(Boolean);
+function failureReason(lines) {
     const preferred = lines.filter(line => /失败|未完成|暂停投稿|未入队|错误|不可用/u.test(line));
     return (preferred.at(-1) || lines.at(-1) || '反馈处理失败').slice(0, 180);
 }
@@ -44,10 +43,13 @@ function readFeedbackFailures(options = {}) {
         if (!job || !['feedback-publish', 'campaign-feedback-publish'].includes(job.action) || job.status !== 'failed') continue;
         const failedAt = job.updatedAt || job.createdAt;
         if (shanghaiDay(failedAt) !== day) continue;
+        const lines = String(job.output || '').split(/\r?\n/u).map(line => line.replace(/\s+/gu, ' ').trim()).filter(Boolean);
+        // Admin feedback records this intentional publication hold as a failed job.
+        if (lines.at(-1)?.startsWith('已确认 B 站存在同题成片，已执行支持并暂停投稿：')) continue;
         const id = targetId(job);
         const clip = registry.clips?.[id];
         jobs.push({ id, action: job.action, failedAt, title: String(clip?.title || job.plan?.title || '').trim(),
-            reason: failureReason(job.output), note: String(job.note || '').trim() });
+            reason: failureReason(lines), note: String(job.note || '').trim() });
     }
     const latest = new Map();
     for (const item of jobs) {

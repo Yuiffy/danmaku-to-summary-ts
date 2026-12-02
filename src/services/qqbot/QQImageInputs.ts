@@ -225,14 +225,20 @@ export class QQImageInputs {
     return result;
   }
 
-  /** Check own-image receipts before looking up an attachment-free quote in the group archive. */
+  /** Check own-image receipts before loading any separately attached images. */
   async resolveQuote(request: QQRequest): Promise<string | undefined> {
     const input = request.imageInput;
-    if (request.scope !== 'group' || !input?.reply || input.urls.length || input.invalid || input.videoFrames) return undefined;
+    if (request.scope !== 'group' || !input?.reply || input.invalid || input.videoFrames) return undefined;
     try { await fs.stat(this.indexFile(request, input.reply)); }
     catch (error) {
       // Keep existing receipts and let the usual source loader report corrupt or unreadable data.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+      if (input.urls.length) {
+        // A missing quote may accompany a valid new attachment. Keep the
+        // attachment usable and let the normal loader process it.
+        delete input.reply;
+        return undefined;
+      }
       delete request.imageInput;
       request.missingImageQuote = true;
       return input.reply;
@@ -301,16 +307,25 @@ export class QQImageInputs {
       }
       return images;
     }
+    const images: Buffer[] = [];
+    const append = (image: Buffer) => { images.push(image); };
+    let totalBytes = 0;
     if (input.reply) {
       read.step = 'receipt'; read.source = 'receipt';
       const local = await this.readReply(request, input.reply);
-      if (local) { read.step = 'receipt_decode'; read.bytes = local.length; return [await this.normalizeSource(request, 0, local, signal)]; }
+      if (local) {
+        read.step = 'receipt_decode'; read.bytes = local.length;
+        const normalized = await this.normalizeSource(request, 0, local, signal);
+        append(normalized); totalBytes += normalized.length;
+        if (totalBytes > QQ_IMAGE_TOTAL_BYTES) throw qqFailure('image_prepare', 'image_size');
+      }
+    }
+    // An exact, group-bound own-image receipt is authoritative even when QQ supplies an unusable URL.
+    if (input.invalid || !input.urls.length) {
+      if (images.length) return images;
+      throw qqFailure('image_prepare', 'image_unavailable');
     }
     read.step = 'attachment'; read.source = 'attachment';
-    // An exact, group-bound own-image receipt is authoritative even when QQ supplies an unusable URL.
-    if (input.invalid || !input.urls.length) throw qqFailure('image_prepare', 'image_unavailable');
-    const images: Buffer[] = [];
-    let totalBytes = 0;
     for (const source of input.urls) {
       signal.throwIfAborted();
       const url = qqImageAttachmentUrl(source);
@@ -348,9 +363,8 @@ export class QQImageInputs {
       read.step = 'decode';
       const normalized = await this.normalizeSource(request, images.length, bytes, signal);
       read.normalizedBytes = normalized.length;
-      totalBytes += Math.max(bytes.length, normalized.length);
+      append(normalized); totalBytes += Math.max(bytes.length, normalized.length);
       if (totalBytes > QQ_IMAGE_TOTAL_BYTES) throw qqFailure('image_prepare', 'image_size');
-      images.push(normalized);
     }
     signal.throwIfAborted();
     return images;

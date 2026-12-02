@@ -41,14 +41,19 @@ export function qqImageInput(message: QQImageEnvelope, options: QQImageInputOpti
     !(options.excludeAnimated && /^image\/gif(?:;|$)/iu.test(item.content_type.trim()));
   const element = (qqImageReferenceId(message.refMsgIdx) ? elements.find(item => item?.msg_idx === message.refMsgIdx) : undefined) ||
     elements.find(item => Array.isArray(item?.attachments) && item.attachments.some(isImage)) || elements[0];
-  const reference = message.msgType === 103 ? element?.msg_idx || message.refMsgIdx : message.refMsgIdx;
+  // Preserve the native quote index when a new attachment is present too.
+  // The attachment-bearing element may have its own msg_idx.
+  const reference = qqImageReferenceId(message.refMsgIdx) ? message.refMsgIdx :
+    message.msgType === 103 ? element?.msg_idx : undefined;
   const reply = qqImageReferenceId(reference) ? reference : undefined;
   // These are authenticated attachment fields; optional quote indices/type are not prerequisites for image bytes.
   // A merged-forward quote can expose one attachment-bearing element per forwarded
   // message. Keep all such elements in their received order instead of using only
   // the first one.
   const elementAttachments = elements.flatMap(item => Array.isArray(item?.attachments) ? item.attachments : []);
-  const attachments = elementAttachments.some(isImage) ? elementAttachments : message.attachments;
+  const attachments = qqImageReferenceId(message.refMsgIdx)
+    ? [...elementAttachments, ...(Array.isArray(message.attachments) ? message.attachments : [])]
+    : elementAttachments.some(isImage) ? elementAttachments : message.attachments;
   const images = Array.isArray(attachments) ? attachments.filter(isImage) : [];
   if (!images.length && !reply) return;
   const urls = images.slice(0, QQ_IMAGE_SOURCE_LIMIT).map(item => qqImageAttachmentUrl(item.url));

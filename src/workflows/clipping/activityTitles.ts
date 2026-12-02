@@ -34,11 +34,13 @@ export function bindTranscriptTitles(items: Data[], events: Data[], rows: Data[]
     }
     if (item.method === 'catalog_lyric_match' || item.method === 'catalog_title_context_match') {
       if (!event || !Array.isArray(item.segments) || !item.segments.length) throw new Error('Invalid catalog title evidence');
-      // A boundary edit may discard old citations. Check their original content before
-      // rematching the same catalog work using only the newly retained performance.
-      const previousSpan = { ...event, start: Math.min(event.start, ...item.segments.map((r: Data) => r.start)),
+      // Title-context citations intentionally sit just before the performance and must
+      // remain outside the current window. Lyric citations can span a repaired boundary,
+      // so retain the wider span used by the original evidence for that method.
+      const validationEvent = item.method === 'catalog_title_context_match' ? event : {
+        ...event, start: Math.min(event.start, ...item.segments.map((r: Data) => r.start)),
         end: Math.max(event.end, ...item.segments.map((r: Data) => r.end)) };
-      validateCatalogTitle(item, previousSpan as any, rows as any, transcript as any);
+      validateCatalogTitle(item, validationEvent as any, rows as any, transcript as any);
       const refreshed = identifySongFromCatalog(event as any, rows as any, [item.catalog], transcript as any,
         { hints: item.titleAlias?.value ? [item.titleAlias.value] : [] });
       if (refreshed.status !== 'identified' || refreshed.item.name !== item.name) throw new Error('Current performance no longer supports its catalog title');

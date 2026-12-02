@@ -58,6 +58,39 @@ test('pro media refuses raw audio and stops after an aborted request', async () 
     fetch.mockReset();
 });
 
+test('media safety refusal falls back to the configured tuZi image route', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'media-safety-fallback-'));
+    const frame = path.join(directory, 'frame.jpg');
+    fs.writeFileSync(frame, 'frame');
+    fetch.mockReset();
+    try {
+        fetch.mockResolvedValueOnce({ ok: false, status: 400,
+            json: async () => ({ error: { message: '系统检测到输入或生成内容可能包含不安全或敏感内容' } }) })
+            .mockResolvedValueOnce({ ok: false, status: 400,
+                json: async () => ({ error: { message: '系统检测到输入或生成内容可能包含不安全或敏感内容' } }) })
+            .mockResolvedValueOnce({ ok: false, status: 400,
+                json: async () => ({ error: { message: '系统检测到输入或生成内容可能包含不安全或敏感内容' } }) })
+            .mockResolvedValueOnce({ ok: true, status: 200,
+                json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: '{"kind":"other","reason":"outro"}' } }], usage: {} }) });
+        const root = { ai: { text: {
+            daiYu: { apiKey: 'daiyu-fixture', baseUrl: 'http://localhost:8080' },
+            zai: { apiKey: 'zai-fixture', baseUrl: 'https://example.invalid/api/paas/v4' },
+            deepSeek: { apiKey: 'deepseek-fixture', baseUrl: 'https://example.invalid/v1' },
+            tuZi: { apiKey: 'tuzi-fixture', baseUrl: 'https://tuzi.example' }
+        } } };
+        const result = await v.requestMediaVerification('Review this original image.', [{ path: frame, mimeType: 'image/jpeg' }], root,
+            { modelProfile: 'pro', timeoutMs: 5000 });
+        expect(fetch.mock.calls.map(call => call[0])).toEqual([
+            'http://localhost:8080/v1/chat/completions',
+            'https://example.invalid/api/paas/v4/chat/completions',
+            'https://example.invalid/v1/chat/completions',
+            'https://tuzi.example/v1/chat/completions'
+        ]);
+        expect(result.meta.safetyFallback).toBe(true);
+        expect(result.meta.provider).toBe('tuZi');
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); fetch.mockReset(); }
+});
+
 test('a daiYu verifier without its endpoint never sends its key to the tuZi default URL', async () => {
     fetch.mockClear();
     await expect(v.requestMediaVerification('Review', [],

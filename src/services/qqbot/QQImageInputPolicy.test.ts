@@ -19,6 +19,16 @@ test('collects every image attachment exposed by a merged-forward quote', () => 
   });
 });
 
+test('keeps a quoted image reference together with a newly attached image', () => {
+  const quoted = { content_type: 'image/png', url: 'https://gchat.qpic.cn/quoted-image' };
+  const current = { content_type: 'image/png', url: 'https://gchat.qpic.cn/current-image' };
+  expect(qqImageInput({ msgType: 103, refMsgIdx: 'quoted-message', msgElements: [
+    { msg_idx: 'attachment-element', attachments: [quoted] }
+  ], attachments: [current] })).toEqual({
+    reply: 'quoted-message', urls: [quoted.url, current.url]
+  });
+});
+
 test('marks merged-forward quotes invalid when the aggregate image count exceeds the source limit', () => {
   const elements = Array.from({ length: 25 }, (_, index) => ({
     attachments: [{ content_type: 'image/png', url: `https://gchat.qpic.cn/forward-${index + 1}` }]

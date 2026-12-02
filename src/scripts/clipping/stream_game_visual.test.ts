@@ -92,6 +92,23 @@ describe('independent full gameplay timeline', () => {
       expect(visualRequest).toHaveBeenCalledTimes(1);
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });
+  test('resolves an uncertain sample well outside detected game windows without another media request', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'game-sample-outside-window-'));
+    try {
+      const config = getGameConfig({}), source = { mediaPath: 'original.flv' };
+      const timeline = { key: 'outside-window', samples: [{ index: 1, time: 400 }],
+        ranges: [{ first: 1, last: 1, kind: 'uncertain', note: 'No neighbouring visual verdict' }],
+        localEvidence: { sceneCuts: [], deathCandidates: [] } };
+      const visualRequest = jest.fn();
+      const result = await visual.resolveUncertainSamples(timeline,
+        { source, duration: 600, streamerName: 'Host', events: [{ start: 0, end: 100 }] },
+        { config: {}, mediaPath: source.mediaPath, visualRequest, extract: jest.fn() }, config,
+        { directory }, mediaSettings({}, config, 'visual'), path.join(directory, 'TIMELINE.json'));
+      expect(result.ranges[0]).toMatchObject({ kind: 'other', gameId: null });
+      expect(result.temporalReviews[0]).toMatchObject({ kind: 'other', index: 1 });
+      expect(visualRequest).not.toHaveBeenCalled();
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
   test('revises a temporal gameplay verdict contradicted by all five frame observations', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'game-sample-contradiction-'));
     try {
