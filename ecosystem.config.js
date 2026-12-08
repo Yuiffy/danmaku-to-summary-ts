@@ -279,7 +279,10 @@ module.exports = {
       exec_mode: 'fork',
       autorestart: true,
       watch: false,
-      max_memory_restart: '256M',
+      // PM2 6 on this Windows host cannot invoke the removed `wmic` binary.
+      // A memory threshold causes the runner to be killed on failed pidusage
+      // probes even though its actual heap stays small.
+      max_memory_restart: 0,
       env: { NODE_ENV: 'production', PYTHONIOENCODING: 'utf-8' },
       error_file: path.join(__dirname, 'logs/game-subtitle-error.log'),
       out_file: path.join(__dirname, 'logs/game-subtitle-out.log'),
