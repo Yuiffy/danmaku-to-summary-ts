@@ -35,28 +35,29 @@ function readFeedbackFailures(options = {}) {
     const day = options.day || shanghaiDay(options.now || new Date());
     const jobsDir = options.jobsDir || path.join(root, 'data/runtime/admin/jobs');
     const registry = readJson(options.registryPath || path.join(root, 'data/runtime/clip_upload_registry.json'), { clips: {} });
-    const jobs = [];
-    if (!fs.existsSync(jobsDir)) return jobs;
+    const latest = new Map();
+    if (!fs.existsSync(jobsDir)) return [];
     for (const name of fs.readdirSync(jobsDir)) {
         if (!name.endsWith('.json')) continue;
         const job = readJson(path.join(jobsDir, name), null);
-        if (!job || !['feedback-publish', 'campaign-feedback-publish'].includes(job.action) || job.status !== 'failed') continue;
+        if (!job || !['feedback-publish', 'campaign-feedback-publish'].includes(job.action)
+            || !['failed', 'succeeded'].includes(job.status)) continue;
         const failedAt = job.updatedAt || job.createdAt;
         if (shanghaiDay(failedAt) !== day) continue;
-        const lines = String(job.output || '').split(/\r?\n/u).map(line => line.replace(/\s+/gu, ' ').trim()).filter(Boolean);
-        // Admin feedback records this intentional publication hold as a failed job.
-        if (lines.at(-1)?.startsWith('已确认 B 站存在同题成片，已执行支持并暂停投稿：')) continue;
         const id = targetId(job);
-        const clip = registry.clips?.[id];
-        jobs.push({ id, action: job.action, failedAt, title: String(clip?.title || job.plan?.title || '').trim(),
+        const old = latest.get(id);
+        if (!old || Date.parse(failedAt) > Date.parse(old.updatedAt || old.createdAt)) latest.set(id, job);
+    }
+    const failures = [];
+    for (const [id, job] of latest) {
+        if (job.status !== 'failed') continue;
+        const lines = String(job.output || '').split(/\r?\n/u).map(line => line.replace(/\s+/gu, ' ').trim()).filter(Boolean);
+        if (lines.at(-1)?.startsWith('已确认 B 站存在同题成片，已执行支持并暂停投稿：')) continue;
+        failures.push({ id, action: job.action, failedAt: job.updatedAt || job.createdAt,
+            title: String(registry.clips?.[id]?.title || job.plan?.title || '').trim(),
             reason: failureReason(lines), note: String(job.note || '').trim() });
     }
-    const latest = new Map();
-    for (const item of jobs) {
-        const old = latest.get(item.id);
-        if (!old || String(item.failedAt).localeCompare(String(old.failedAt)) > 0) latest.set(item.id, item);
-    }
-    return [...latest.values()].sort((a, b) => String(a.failedAt).localeCompare(String(b.failedAt)) || a.id.localeCompare(b.id));
+    return failures.sort((a, b) => String(a.failedAt).localeCompare(String(b.failedAt)) || a.id.localeCompare(b.id));
 }
 
 function formatFeedbackFailures(failures, day) {

@@ -12,6 +12,7 @@ import { CoverEditor } from './CoverEditor';
 import { CancelUpload } from './CancelUpload';
 import { SongReviewControl } from './SongReviewControl';
 import { TitleChoiceRef, TitlePicker, TitleStatistics } from './TitlePicker';
+import { coverReviewSummary } from '../../core/admin/coverReview';
 import type { ClipList } from '../../core/admin/contracts';
 const feedbackActive = (job?: AdminJob) => !!job && ['queued', 'running'].includes(job.status);
 const feedbackFinished = (job?: AdminJob) => !!job && ['succeeded', 'failed', 'interrupted'].includes(job.status);
@@ -196,6 +197,7 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
   }, [isSource, tab, keywordSeek, detail?.source.subtitles]);
   const triggers = detail?.keywordTriggers;
   const triggersByCue = new Map(triggers?.map(trigger => [keywordSubtitleKey(trigger.start, trigger.end, trigger.text), trigger]));
+  const coverReview = detail ? coverReviewSummary(detail.evidence) : undefined;
   function seekKeyword(trigger: KeywordTrigger) {
     if (!isSource) setSourceOrigin(undefined);
     setKeywordSeek({ start: trigger.start, key: keywordSubtitleKey(trigger.start, trigger.end, trigger.text) });
@@ -231,6 +233,19 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
       <div className="muted">{detail.clip.streamerName || detail.clip.roomId} · 源起点 {detail.clip.start || '—'} · {detail.clip.duration || '时长待确认'}</div>
       {detail.category === 'clip' && <TitlePicker id={id} clipRevision={detail.revision} baseTitle={detail.title}
         disabled={busy || feedbackActive(job) || publicationComplete} onTitle={setTitle} onChoice={setTitleChoice} onBusy={setTitleBusy} />}
+      {coverReview && <section className="cover-review-card" aria-label="封面与封面文字审核">
+        <div className="cover-review-media">{detail.cover
+          ? <Image className="cover-review-image" src={asset('cover')} alt="当前视频封面" width={480} height={300} unoptimized />
+          : <div className="cover-review-empty">{detail.media ? '封面素材缺失' : '成片制作后生成封面'}</div>}</div>
+        <div className="cover-review-body"><div className="section-heading"><h3>封面与封面文字</h3>
+          <button onClick={() => setTab('copy')}>查看 / 修改封面</button></div>
+          <p className="cover-review-text">{coverText.trim() || '封面文字未填写'}</p>
+          <p className="muted">AI 审核：{coverReview.label}
+            {coverReview.checks.finalVisuals === undefined ? ' · 终审未覆盖封面' : ''}
+            {coverReview.issues.length ? ` · ${coverReview.issues.length} 条待核原因` : ''}</p>
+          {coverReview.issues.map((issue, index) => <p key={index} className="cover-review-issue" role="status">{issue}</p>)}
+        </div>
+      </section>}
       {detail.clip.subtitleExcerpt && <p className="candidate-excerpt">字幕：{detail.clip.subtitleExcerpt}</p>}
       <div className="media-heading"><div className="segmented"><button className={mode === 'media' ? 'selected' : ''} onClick={() => { setKeywordSeek(undefined); setMode('media'); }} disabled={!detail.media && !detail.subtitles}>{detail.media ? '成片' : '候选字幕'}</button><button className={mode === 'preview' ? 'selected' : ''} onClick={() => { setKeywordSeek(undefined); setMode('preview'); }} disabled={!detail.preview}>粗剪预览</button><button className={isSource ? 'selected' : ''} onClick={() => { if (!isSource) setSourceOrigin(undefined); setMode('source'); }} disabled={!detail.source.available}>原片定位</button></div>
         {detail.category === 'clip' && <button disabled={processing} onClick={() => void act('preview')}>生成 / 更新粗剪</button>}</div>

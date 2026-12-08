@@ -215,6 +215,8 @@ AI 可建议原词的局部人名 patch，但仅限该已确认出现位置，�
 
 前置审核或 AI 文案失败时使用的默认标题也从主播配置的 `aiClipName` 生成，例如“小岁”或
 “小栞”，不会再硬编码或回退到“岁己”等正式名。
+礼墨 Sumi（`23222837`）显式使用“生姜龙”，与花礼 Harei（`1820703922`）的
+“小礼”区分。配置来源前缀时以直播间 ID 核对归属。
 
 `clipTopics.automaticPublication` 将关键词切片的最终审核与现有上传队列连接起来：
 `mode: "auto"`、`scope: "configured_keywords"`、`policyVersion: "topic-v1"` 表示

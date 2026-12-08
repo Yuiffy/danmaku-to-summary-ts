@@ -2,6 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
 import { qqRequest, publishableQQAnswer, publishableQQVideoReview } from './QQPolicy';
+import { QQ_MEDIA_OPERATOR_LIMITS } from './QQMediaAccess';
 import type { QQImageCharacter } from './QQImagePolicy';
 import { qqVideoPlan, qqVideoRequested, qqVideoStandaloneEdit, QQVideoCommand, QQVideoConfig } from './QQVideoPolicy';
 import { qqVideoSelection, qqVideoSpans } from './QQVideoCutPolicy';
@@ -168,8 +169,9 @@ test('server-bound operator limits reach both direct admission and approval; ref
   const { io } = fixture(), req = request('直接生成雨落池塘的视频');
   const queue = new QQVideoQueue(root, '900000001', config, [base, jk], io, { mediaOperators: [req.user] });
   await queue.enqueue(req, command, signal());
-  expect(io.bridge.mock.calls.at(-1)![0].admission).toEqual({ dailyLimit: 300, userDailyLimit: 150,
-    userWindowLimit: 50, intervalSeconds: 10, maxActive: 4, independentInterval: true });
+  expect(io.bridge.mock.calls.at(-1)![0].admission).toEqual({ dailyLimit: 300,
+    userDailyLimit: QQ_MEDIA_OPERATOR_LIMITS.userDailyLimit,
+    userWindowLimit: QQ_MEDIA_OPERATOR_LIMITS.userWindowImages, intervalSeconds: 10, maxActive: 4, independentInterval: true });
   io.bridge.mockResolvedValueOnce({ status: 'limited', limitReason: 'interval', retryAt: at + 60000 });
   const result = await queue.approve(request('确认生成视频'), signal());
   expect(io.bridge.mock.calls.at(-1)![0].admission.maxActive).toBe(4);

@@ -986,7 +986,7 @@
       }
     },
     "text": {
-      "enabled": true,
+      "enabled": false,
       "provider": "daiYu",
       "defaultProfile": "flash",
       "profiles": {
@@ -1083,7 +1083,7 @@
       }
     },
     "comic": {
-      "enabled": true,
+      "enabled": false,
       "provider": "python",
       "outputLockEnabled": false,
       "overlapClips": false,
@@ -1166,7 +1166,7 @@
         "proxy": ""
       },
       "imageGeneration": {
-        "enabled": true,
+        "enabled": false,
         "routes": [
           {
             "provider": "daiYu",
@@ -1590,6 +1590,17 @@
         ],
         "characterDescription": "米汀Nagisa，银发灰瞳，戴帽子的女性推理社社员。粉丝“旁汀生”是白色猫头鹰形象。"
       },
+      "sumi": {
+        "displayName": "礼墨Sumi",
+        "roomIds": [
+          "23222837"
+        ],
+        "searchTags": [
+          "礼墨Sumi",
+          "礼墨"
+        ],
+        "aiClipName": "生姜龙"
+      },
       "harei": {
         "displayName": "花礼Harei",
         "agency": "VirtuaReal",
@@ -1912,13 +1923,16 @@
         "audioOnly": false,
         "anchorName": "带鱼",
         "fanName": "带鱼饭",
-        "enableTextGeneration": true,
-        "enableComicGeneration": true,
-        "enableDelayedReply": true
+        "enableTextGeneration": false,
+        "enableComicGeneration": false,
+        "enableDelayedReply": false
       },
       "25034104": {
         "anchorName": "明前奶绿",
-        "audioOnly": false
+        "audioOnly": false,
+        "enableTextGeneration": false,
+        "enableComicGeneration": false,
+        "enableDelayedReply": false
       },
       "25788785": {
         "audioOnly": false,
@@ -2008,34 +2022,52 @@
           "Shiori"
         ],
         "fanName": "獭獭栞",
-        "enableTextGeneration": true,
-        "enableComicGeneration": true,
-        "enableDelayedReply": true,
+        "enableTextGeneration": false,
+        "enableComicGeneration": false,
+        "enableDelayedReply": false,
         "wordLimit": 250
       },
       "30655190": {
         "anchorName": "弥月Mizuki",
-        "audioOnly": false
+        "audioOnly": false,
+        "enableTextGeneration": false,
+        "enableComicGeneration": false,
+        "enableDelayedReply": false
       },
       "1713546334": {
         "anchorName": "灰泽满Hazel",
-        "audioOnly": false
+        "audioOnly": false,
+        "enableTextGeneration": false,
+        "enableComicGeneration": false,
+        "enableDelayedReply": false
       },
       "1727071052": {
         "anchorName": "小松绿Viridis",
-        "audioOnly": false
+        "audioOnly": false,
+        "enableTextGeneration": false,
+        "enableComicGeneration": false,
+        "enableDelayedReply": false
       },
       "1727074031": {
         "anchorName": "羽啾chu2u",
-        "audioOnly": false
+        "audioOnly": false,
+        "enableTextGeneration": false,
+        "enableComicGeneration": false,
+        "enableDelayedReply": false
       },
       "1791260716": {
         "anchorName": "犬绒Mofu",
-        "audioOnly": false
+        "audioOnly": false,
+        "enableTextGeneration": false,
+        "enableComicGeneration": false,
+        "enableDelayedReply": false
       },
       "1967216004": {
         "anchorName": "三理Mit3uri",
-        "audioOnly": false
+        "audioOnly": false,
+        "enableTextGeneration": false,
+        "enableComicGeneration": false,
+        "enableDelayedReply": false
       }
     }
   },
@@ -2728,7 +2760,7 @@
         "name": "飞天狙想要努力变胖",
         "roomId": "23197314",
         "enabled": true,
-        "delayedReplyEnabled": true
+        "delayedReplyEnabled": false
       }
     },
     "upload": {

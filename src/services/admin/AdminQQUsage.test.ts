@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { QQ_IMAGE_LIMITS } from '../qqbot/QQImagePolicy';
 import { QQ_LIMITS } from '../qqbot/QQPolicy';
 import { newQQState } from '../qqbot/QQState';
 import { qqAccountUsage, qqUserQuota, readQQUsage } from './AdminQQUsage';
@@ -48,12 +49,13 @@ test('image daily counts reset independently of the rolling one-minute image coo
 test('image window projects independent five-hour usage across midnight and at exact expiry', () => {
   const snapshot = fixture(); snapshot.state.day = '2026-10-27';
   snapshot.state.users[userId].images = 30;
-  snapshot.state.users[userId].imageStarts = Array(10).fill(now - 3600000);
+  const windowImages = QQ_IMAGE_LIMITS.userWindowImages;
+  snapshot.state.users[userId].imageStarts = Array(windowImages).fill(now - 3600000);
   expect(qqUserQuota(snapshot, userId, 'group', now).image).toMatchObject({ status: 'limited', used: 0, limit: 30, remaining: 30,
-    window: { used: 10, limit: 10, remaining: 0, windowMs: 5 * 3600000 },
-    reasons: [{ code: 'user_image_window', until: now + 4 * 3600000 }] });
-  expect(qqUserQuota(snapshot, userId, 'group', now + 4 * 3600000).image).toMatchObject({ status: 'available',
-    window: { used: 0, limit: 10, remaining: 10 }, reasons: [] });
+    window: { used: windowImages, limit: windowImages, remaining: 0, windowMs: QQ_IMAGE_LIMITS.userWindowMs },
+    reasons: [{ code: 'user_image_window', until: now + QQ_IMAGE_LIMITS.userWindowMs - 3600000 }] });
+  expect(qqUserQuota(snapshot, userId, 'group', now + QQ_IMAGE_LIMITS.userWindowMs - 3600000).image).toMatchObject({ status: 'available',
+    window: { used: 0, limit: windowImages, remaining: windowImages }, reasons: [] });
 });
 
 test('private guidance cooldown, pause and missing data are never shown as unrestricted text chat', () => {

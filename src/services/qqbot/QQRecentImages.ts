@@ -49,8 +49,9 @@ export class QQRecentImages {
       !['GROUP_MESSAGE_CREATE', 'GROUP_AT_MESSAGE_CREATE'].includes(message.rawEventType)) return;
     const createdAt = Date.parse(message.timestamp);
     if (!Number.isSafeInteger(createdAt) || createdAt > this.now() + 60000 || this.now() - createdAt > QQ_RECENT_IMAGE_WINDOW_MS) return;
-    // Quotes are not new images. Save only actual top-level image attachments.
-    const input = qqImageInput({ attachments: message.attachments });
+    // Quotes are not new images. A standalone merged-forward event is a new
+    // image source even when QQ serializes its child attachments into content.
+    const input = qqImageInput({ content: message.content, attachments: message.attachments });
     if (!input?.urls.length || input.invalid) return;
     await this.append({ version: 1, id: this.referenceKey(message.groupOpenid, message.messageId),
       ...(qqImageReferenceId(message.msgIdx) ? { quoteIndex: this.referenceKey(message.groupOpenid, message.msgIdx) } : {}),

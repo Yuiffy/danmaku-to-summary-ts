@@ -32,19 +32,20 @@ test('tampered frozen references fail before reaching generation', async () => {
   await expect(queue.load(input)).rejects.toThrow('changed');
 });
 
-test('twelve frozen originals preserve order and reference count across restart without another download', async () => {
-  const buffers = Array.from({ length: 12 }, (_, index) => Buffer.from(`original ${index + 1}`));
+test('40 frozen originals and 12 character references survive restart without another download', async () => {
+  const buffers = Array.from({ length: 40 }, (_, index) => Buffer.from(`original ${index + 1}`));
   const loadForGeneration = jest.fn(async () => buffers);
+  const names = Array.from({ length: 12 }, (_, index) => `角色${index + 1}`);
   const config = { enabled: true, model: 'test', dailyLimit: 300, userDailyLimit: 30, timeoutMs: 180000,
-    characters: ['角色甲', '角色乙'].map(name => ({ name, aliases: [name], description: name, referenceImage: 'public/reference_images/test.png' })) };
+    characters: names.map(name => ({ name, aliases: [name], description: name, referenceImage: 'public/reference_images/test.png' })) };
   const queue = new QQImageQueueInputs(root, '900000001', { loadForGeneration } as unknown as QQImageInputs, config);
-  const input = await queue.prepare(request(), { ...command, characters: ['角色甲', '角色乙'] }, new AbortController().signal);
-  expect(input.referenceCount).toBe(2); expect(input.sources).toHaveLength(12);
+  const input = await queue.prepare(request(), { ...command, characters: names }, new AbortController().signal);
+  expect(input.referenceCount).toBe(12); expect(input.sources).toHaveLength(40);
   const download = jest.fn(async () => { throw new Error('expired URL'); });
   const restarted = new QQImageQueueInputs(root, '900000001', { loadForGeneration: download } as unknown as QQImageInputs, config);
   expect(await restarted.load(JSON.parse(JSON.stringify(input)))).toEqual(buffers);
   expect(loadForGeneration).toHaveBeenCalledTimes(1); expect(download).not.toHaveBeenCalled();
-  for (const referenceCount of [-1, 9, 1.5, '2', null]) {
+  for (const referenceCount of [-1, 1.5, '2', null]) {
     expect(validQQImageQueuedInput({ ...input, referenceCount } as typeof input, input.request.key, input.request.user)).toBe(false);
   }
 });

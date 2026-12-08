@@ -1,28 +1,49 @@
 import sharp from 'sharp';
-import { QQ_IMAGE_INPUT_LIMIT, QQ_IMAGE_SOURCE_LIMIT } from './QQImageInputPolicy';
+import { QQ_IMAGE_INPUT_LIMIT, QQ_IMAGE_NORMALIZED_BYTES } from './QQImageInputPolicy';
 
 export interface QQImagePacking { sources: number[][]; references: number[][]; packed: boolean }
 
+function uploadSlots(sourceCount: number, referenceCount: number) {
+  if (![sourceCount, referenceCount].every(count => Number.isSafeInteger(count) && count >= 0)) throw new Error('Invalid QQ image counts');
+  const limit = QQ_IMAGE_INPUT_LIMIT;
+  const sourceBudget = referenceCount > limit && sourceCount > 0
+    ? Math.min(limit - 1, Math.max(1, Math.round(limit * (sourceCount / (sourceCount + referenceCount)))))
+    : Math.max(1, limit - referenceCount);
+  const sources = Math.min(sourceCount, sourceBudget);
+  return { sources, references: Math.min(referenceCount, limit - sources) };
+}
+
 /** Keep sources before identity references and use the minimum necessary merging. Indices are zero-based. */
 export function qqImagePacking(sourceCount: number, referenceCount: number): QQImagePacking {
-  if (!Number.isInteger(sourceCount) || sourceCount < 0 || sourceCount > QQ_IMAGE_SOURCE_LIMIT ||
-    !Number.isInteger(referenceCount) || referenceCount < 0 || referenceCount > QQ_IMAGE_INPUT_LIMIT) throw new Error('Invalid QQ image counts');
+  const slots = uploadSlots(sourceCount, referenceCount);
   const groups = (count: number, slots: number) => {
     const result: number[][] = [];
     for (let index = 0; index < count; index++) {
-      const group = Math.floor(index * Math.min(count, slots) / count);
+      const group = Math.floor(index * slots / count);
       (result[group] ||= []).push(index);
     }
     return result;
   };
-  const sources = groups(sourceCount, Math.max(1, QQ_IMAGE_INPUT_LIMIT - referenceCount));
-  const references = groups(referenceCount, QQ_IMAGE_INPUT_LIMIT - sources.length);
-  return { sources, references, packed: [...sources, ...references].some(group => group.length > 1) };
+  return { sources: groups(sourceCount, slots.sources), references: groups(referenceCount, slots.references),
+    packed: sourceCount + referenceCount > QQ_IMAGE_INPUT_LIMIT };
 }
 
 export function qqImagePackingNotice(sourceCount: number, referenceCount: number): string {
-  const packing = qqImagePacking(sourceCount, referenceCount);
-  return packing.packed ? `这次素材超过单次上传张数上限，将按编号合并为拼图后提交（${sourceCount}张原图、${referenceCount}张角色参考，共${packing.sources.length + packing.references.length}张上传图）；小字和细节可能有所损失。` : '';
+  const slots = uploadSlots(sourceCount, referenceCount);
+  return sourceCount + referenceCount > QQ_IMAGE_INPUT_LIMIT
+    ? `这次素材超过单次上传张数上限，将按编号合并为拼图后提交（${sourceCount}张原图、${referenceCount}张角色参考，共${slots.sources + slots.references}张上传图）；小字和细节可能有所损失。` : '';
+}
+
+/** Scale the grid before decoding tiles so growing source counts do not grow the output canvas. */
+export function qqImageGrid(count: number, columns: number, cellWidth: number, cellHeight: number, label: number, maxEdge: number) {
+  const rows = Math.ceil(count / columns);
+  const scale = Math.min(1, maxEdge / Math.max(columns * cellWidth, rows * (cellHeight + label)));
+  const width = Math.max(1, Math.floor(cellWidth * scale));
+  const height = Math.max(1, Math.floor(cellHeight * scale));
+  const labelHeight = Math.max(1, Math.floor(label * scale));
+  const tileHeight = height + labelHeight;
+  if (columns * width > maxEdge || rows * tileHeight > maxEdge) throw new Error('QQ image sheet exceeds pixel budget');
+  return { width, height, labelHeight, tileHeight, sheetWidth: columns * width, sheetHeight: rows * tileHeight };
 }
 
 /** High-resolution numbered input sheets, independent of the smaller planning overview. */
@@ -32,22 +53,25 @@ export async function qqImagePackedBuffers(buffers: readonly Buffer[], groups: r
   for (const group of groups) {
     signal.throwIfAborted();
     if (group.length === 1) { result.push(buffers[group[0]]); continue; }
-    const columns = Math.ceil(Math.sqrt(group.length)), width = 768, height = 1024, labelHeight = 40;
-    const tiles = [];
+    const columns = Math.ceil(Math.sqrt(group.length));
+    const { width, height, labelHeight, tileHeight, sheetWidth, sheetHeight } = qqImageGrid(group.length, columns, 768, 1024, 40, 6144);
+    const tiles: sharp.OverlayOptions[] = [];
     for (const [position, index] of group.entries()) {
       signal.throwIfAborted();
       const label = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${labelHeight}">` +
-        `<rect width="100%" height="100%" fill="#202124"/><text x="16" y="29" fill="white" font-family="Arial" font-size="26">${kind} ${index + 1}</text></svg>`);
+        `<rect width="100%" height="100%" fill="#202124"/><text x="${Math.floor(width / 48)}" y="${Math.max(1, Math.floor(labelHeight * .725))}" fill="white" font-family="Arial" font-size="${Math.max(1, Math.floor(labelHeight * .65))}">${kind} ${index + 1}</text></svg>`);
       const tile = await sharp(buffers[index], { limitInputPixels: 25_000_000 }).rotate()
         .resize(width, height, { fit: 'contain', background: '#ffffff' }).flatten({ background: '#ffffff' })
         .extend({ top: labelHeight, bottom: 0, left: 0, right: 0, background: '#202124' })
         .composite([{ input: label, left: 0, top: 0 }]).png().toBuffer();
-      tiles.push({ input: tile, left: position % columns * width, top: Math.floor(position / columns) * (height + labelHeight) });
+      tiles.push({ input: tile, left: position % columns * width, top: Math.floor(position / columns) * tileHeight });
     }
-    const sheet = await sharp({ create: { width: columns * width, height: Math.ceil(group.length / columns) * (height + labelHeight),
-      channels: 3, background: '#202124' } }).composite(tiles).jpeg({ quality: 92 }).toBuffer();
+    const encode = (quality: number) => sharp({ create: { width: sheetWidth, height: sheetHeight, channels: 3,
+      background: '#202124' } }).composite(tiles).jpeg({ quality }).toBuffer();
+    let sheet = await encode(92);
+    if (sheet.length > QQ_IMAGE_NORMALIZED_BYTES) sheet = await encode(75);
     signal.throwIfAborted();
-    if (sheet.length > 10 * 1024 * 1024) throw new Error('QQ input collage too large');
+    if (sheet.length > QQ_IMAGE_NORMALIZED_BYTES) throw new Error('QQ input collage too large');
     result.push(sheet);
   }
   return result;

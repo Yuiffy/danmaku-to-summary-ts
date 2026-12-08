@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { QQ_AGENT_LIMITS } from '../../core/admin/qqDiagnostics';
 import { QQ_RECORD_ANSWER_CHARS } from '../../core/admin/qqRecords';
 import { CommentReplyConfig, LIMITS, unsafeComment } from '../bilibili/comment-replies/CommentPolicy';
-import { QQImageConfig, qqGroupImageRequested, qqMissingImageQuoteReply, validateQQImageConfig } from './QQImagePolicy';
+import { QQImageConfig, qqGroupImageRequested, qqImageReferenceRequested, qqMissingImageQuoteReply, validateQQImageConfig } from './QQImagePolicy';
 import { QQImageEnvelope, QQImageInput, qqImageInput, qqImageReferenceId } from './QQImageInputPolicy';
 import { QQBilibiliSource, qqBilibiliImageIntent, qqBilibiliSource } from './QQBilibiliPolicy';
 import { QQVideoInput, qqVideoInput } from './QQVideoInputPolicy';
@@ -66,6 +66,7 @@ export const qqVideoConversation = (request: Pick<QQRequest, 'text' | 'bilibiliI
   request.mediaIntent !== undefined ? request.mediaIntent === 'video' :
     request.videoFrame ? qqVideoRequested(request.text) : !qqBilibiliImageRequest(request) && qqVideoMentioned(request.text);
 export const qqRequestImageGeneration = (request: Pick<QQRequest, 'text' | 'imageInput' | 'bilibiliInput' | 'videoFrame' | 'mediaIntent'>) =>
+  qqImageReferenceRequested(request.text) ? false :
   request.mediaIntent !== undefined ? !!qqImageIntentMode(request.mediaIntent) :
     !qqVideoConversation(request) && qqGroupImageRequested(request.text, request.imageInput);
 export const qqFrameDeliveryRequested = (request: QQRequest) => !!request.videoFrame &&
@@ -148,7 +149,13 @@ export function qqRequest(message: QQInbound, now: number, botId?: string): QQRe
   if (typeof message.content !== 'string' || message.content.length > 20000) return;
   let text = message.content.normalize('NFKC').replace(/<@!?[\w.-]+>/gu, ' ')
     .replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/gu, ' ').trim();
-  if (Array.from(text).length > LIMITS.inputChars) return;
+  const mergedForwardMarker = '[群聊的聊天记录]';
+  if (text.includes(mergedForwardMarker)) {
+    const marker = text.indexOf(mergedForwardMarker);
+    const prefix = text.slice(0, marker).trim();
+    text = `${prefix}${prefix ? ' ' : ''}${mergedForwardMarker}`;
+    text = Array.from(text).slice(0, LIMITS.inputChars).join('').trim();
+  } else if (Array.from(text).length > LIMITS.inputChars) return;
   const senderName = typeof message.senderName === 'string' ? Array.from(message.senderName.normalize('NFC')
     .replace(/[\p{Cc}\p{Cf}]/gu, '').trim()).slice(0, 80).join('') : '';
   const elements = scope === 'group' && Array.isArray(message.msgElements) ? message.msgElements : [];

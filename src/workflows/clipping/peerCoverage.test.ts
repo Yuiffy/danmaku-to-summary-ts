@@ -78,6 +78,20 @@ test('missing subtitles and unsupported positive matches remain unknown, not cov
     expect((await curateCandidates([candidate], {}, io))[0].status).toBe('needs_review');
     expect(io.support).not.toHaveBeenCalled();
 });
+test('a long dated broadcast archive cannot substitute for a clip; a separate unverified edit still blocks', async () => {
+    const io = adapters();
+    const archive = { ...peer, title: '【主播】欢乐游戏（2026.12.03_2100）', description: '直播间：https://live.bilibili.com/123',
+        duration: 11493, cues: [], complete: false };
+    io.search.mockResolvedValue([archive]);
+    io.read.mockResolvedValue(archive);
+    expect((await curateCandidates([candidate], {}, io))[0]).toMatchObject({ status: 'original', matches: [{ status: 'irrelevant' }] });
+    const edit = { ...archive, bvid: 'BV9876543210', title: archive.title + ' 高光合集' };
+    io.search.mockResolvedValue([archive, edit]);
+    io.read.mockImplementation(async video => video);
+    expect((await curateCandidates([candidate], {}, io))[0]).toMatchObject({ status: 'needs_review',
+        matches: [{ status: 'irrelevant' }, { status: 'subtitle_unavailable' }] });
+    expect(io.support).not.toHaveBeenCalled();
+});
 test('a platform failure stops the batch and never becomes no matching clips', async () => {
     const io = adapters(); io.search.mockRejectedValue(new Error('blocked'));
     const results = await curateCandidates([candidate, { ...candidate, id: '2' }], {}, io);

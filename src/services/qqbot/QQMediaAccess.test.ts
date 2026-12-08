@@ -1,4 +1,4 @@
-import { qqMediaOperator, validateQQMediaAccess } from './QQMediaAccess';
+import { qqMediaOperator, QQ_MEDIA_OPERATOR_LIMITS, validateQQMediaAccess } from './QQMediaAccess';
 import { qqImageQuota } from './QQImagePolicy';
 import { newQQState, validateQQState } from './QQState';
 
@@ -25,10 +25,11 @@ test('another user recent start explains the screenshot but does not throttle an
 
 test('operator window, day, global day and durable state are still bounded', () => {
   const state = newQQState('900000001');
-  state.users['a'.repeat(64)] = { count: 0, starts: [], images: 49, imageStarts: Array(49).fill(now - 60000) };
+  const { userWindowImages, userDailyLimit } = QQ_MEDIA_OPERATOR_LIMITS;
+  state.users['a'.repeat(64)] = { count: 0, starts: [], images: userWindowImages - 1, imageStarts: Array(userWindowImages - 1).fill(now - 60000) };
   expect(() => validateQQState(state, '900000001')).not.toThrow();
   expect(qqImageQuota(now, config, state.users['a'.repeat(64)], {}, true)).toBeUndefined();
-  expect(qqImageQuota(now, config, { imageStarts: Array(50).fill(now - 60000) }, {}, true)?.reason).toBe('user_window');
-  expect(qqImageQuota(now, config, { images: 150 }, {}, true)?.reason).toBe('user_daily');
+  expect(qqImageQuota(now, config, { imageStarts: Array(userWindowImages).fill(now - 60000) }, {}, true)?.reason).toBe('user_window');
+  expect(qqImageQuota(now, config, { images: userDailyLimit }, {}, true)?.reason).toBe('user_daily');
   expect(qqImageQuota(now, config, {}, { images: 300 }, true)?.reason).toBe('global_daily');
 });

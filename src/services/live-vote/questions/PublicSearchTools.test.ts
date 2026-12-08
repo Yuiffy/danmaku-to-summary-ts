@@ -86,3 +86,22 @@ test('keeps public evidence citable and rejects arbitrary public origins through
   expect(result).toMatchObject({ evidenceId: 'pub1', data: { matches: [{ symbol: 'sh600519', name: '贵州茅台' }] } });
   expect(evidence.citation('pub1')).toMatchObject({ kind: 'public-search', provider: '腾讯财经' });
 });
+
+test('forecast_stock keeps the fixed symbol, source times and empirical sample count citable', async () => {
+  const fields = Array(63).fill('0');
+  Object.assign(fields, { 1: 'MINIMAX-W', 2: '00100', 3: '110', 4: '100', 5: '101', 30: '20261104110000', 31: '10', 32: '10', 33: '112', 34: '99' });
+  const rows = ['2026-11-04 10:55,109,110,112,108,1000', ...Array.from({ length: 6 }, (_, index) => {
+    const day = String(index + 1).padStart(2, '0');
+    return [`2026-10-${day} 10:55,100,100,100,99,100`, `2026-10-${day} 11:00,100,101,102,99,100`];
+  }).flat()];
+  const read = jest.fn(async (url: URL) => url.hostname === 'push2his.eastmoney.com'
+    ? url.searchParams.get('secid') === '100.HSI' ? JSON.stringify({ data: { name: '恒生指数', klines: ['2026-11-04 10:55,22000,22010,22020,21990,100', '2026-11-04 11:00,22010,22020,22030,22000,100'] } }) : JSON.stringify({ data: { klines: rows } })
+    : `v_hk00100="${fields.join('~')}";`);
+  const web = { search: jest.fn(async (query: string) => [{ title: query, url: `https://news.example.com/${encodeURIComponent(query)}`, snippet: '公开资料摘要', summary: '公开资料', siteName: 'News', publishedAt: '2026-12-07T01:00:00Z' }]), read: jest.fn() };
+  const evidence = new PublicSearchEvidence(read, undefined, web);
+  const result = await evidence.run('forecast_stock', { symbol: 'hk00100', target: 'intraday-high' });
+  expect(result).toMatchObject({ data: { symbol: 'hk00100', sampleDays: 6, quantiles: { p50: expect.any(Number), }, benchmark: { status: 'ok', name: '恒生指数' }, webContext: { status: 'ok', hits: expect.any(Array) } } });
+  expect(web.search).toHaveBeenCalledTimes(3);
+  expect(evidence.citation(result.evidenceId)).toMatchObject({ provider: '东方财富/腾讯财经/DeepSeek' });
+  expect(read.mock.calls.map(([url]) => url.hostname)).toEqual(['push2his.eastmoney.com', 'qt.gtimg.cn', 'push2his.eastmoney.com']);
+});

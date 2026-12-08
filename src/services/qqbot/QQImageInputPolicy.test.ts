@@ -1,11 +1,10 @@
 import { qqImageAttachmentUrl, qqImageInput, qqImageInputDiagnostic } from './QQImageInputPolicy';
 
-test('all original URLs survive up to 24 inputs and larger requests remain invalid rather than silently dropping pages', () => {
-  const attachments = Array.from({ length: 24 }, (_, index) => ({ content_type: 'image/png', url: `https://gchat.qpic.cn/page-${index}` }));
+test('all original URLs survive beyond the previous source limit', () => {
+  const attachments = Array.from({ length: 40 }, (_, index) => ({ content_type: 'image/png', url: `https://gchat.qpic.cn/page-${index}` }));
   const input = qqImageInput({ attachments });
   expect(input?.urls).toEqual(attachments.map(item => item.url));
   expect(input?.invalid).toBeUndefined();
-  expect(qqImageInput({ attachments: [...attachments, attachments[0]] })?.invalid).toBe(true);
 });
 
 test('collects every image attachment exposed by a merged-forward quote', () => {
@@ -19,6 +18,17 @@ test('collects every image attachment exposed by a merged-forward quote', () => 
   });
 });
 
+test('extracts image URLs from QQ merged-forward transcript content when child elements omit attachments', () => {
+  const content = '[群聊的聊天记录] === 消息 1 === [发送者] 焪琦 [附件1] 类型:图片 文件名:a.jpg 尺寸:10x10 URL:https://multimedia.nt.qq.com.cn/a?rkey=one === 消息 2 === [发送者] 焪琦 [附件1] 类型:图片 文件名:b.jpg URL:https://gchat.qpic.cn/b?rkey=two';
+  expect(qqImageInput({ msgType: 103, refMsgIdx: 'forward-root', content, msgElements: [{ msg_idx: 'forward-root' }] })).toEqual({
+    reply: 'forward-root', urls: ['https://multimedia.nt.qq.com.cn/a?rkey=one', 'https://gchat.qpic.cn/b?rkey=two']
+  });
+});
+
+test('does not treat ordinary text URLs as image inputs', () => {
+  expect(qqImageInput({ content: '请看看 https://gchat.qpic.cn/user-typed-url' })).toBeUndefined();
+});
+
 test('keeps a quoted image reference together with a newly attached image', () => {
   const quoted = { content_type: 'image/png', url: 'https://gchat.qpic.cn/quoted-image' };
   const current = { content_type: 'image/png', url: 'https://gchat.qpic.cn/current-image' };
@@ -29,12 +39,13 @@ test('keeps a quoted image reference together with a newly attached image', () =
   });
 });
 
-test('marks merged-forward quotes invalid when the aggregate image count exceeds the source limit', () => {
+test('checks every merged-forward image URL even beyond the former count limit', () => {
   const elements = Array.from({ length: 25 }, (_, index) => ({
     attachments: [{ content_type: 'image/png', url: `https://gchat.qpic.cn/forward-${index + 1}` }]
   }));
+  elements.push({ attachments: [{ content_type: 'image/png', url: 'https://example.com/unsafe' }] });
   expect(qqImageInput({ msgType: 103, refMsgIdx: 'forward-root', msgElements: elements })).toMatchObject({
-    reply: 'forward-root', invalid: true
+    reply: 'forward-root', invalid: true, urls: elements.slice(0, -1).map(element => element.attachments[0].url)
   });
 });
 

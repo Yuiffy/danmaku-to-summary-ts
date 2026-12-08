@@ -316,6 +316,24 @@ it('repairs malformed review once without exposing raw text, accepting only vali
   expect(JSON.stringify(observe.mock.calls)).not.toContain('raw-private-response');
 });
 
+it('compresses an overlong answer when the provider ignores the repair length contract', async () => {
+  const signal = new AbortController().signal, observe = jest.fn();
+  const evidence = new RecordingEvidence([fixture], signal);
+  const oversized = JSON.stringify({ action: 'answer', certainty: 'supported', rankedEvidenceIds: ['ev1'],
+    answer: `${'牛轧糖含有碳水、脂肪和蛋白质。'.repeat(30)}具体比例取决于配方。`,
+    shortAnswer: '牛轧糖主要含碳水、脂肪和蛋白质，比例因配方而异。', evidenceIds: ['ev1'] });
+  const complete = jest.fn<ReturnType<AgentComplete>, Parameters<AgentComplete>>()
+    .mockResolvedValueOnce({ content: null, tool_calls: [tool()] })
+    .mockResolvedValueOnce({ content: oversized })
+    .mockResolvedValueOnce({ content: oversized });
+  const result = await runQuestionAgent(request, signal, evidence, complete, observe);
+  expect(Array.from(result.answer).length).toBeLessThanOrEqual(300);
+  expect(Array.from(result.shortAnswer || '').length).toBeLessThanOrEqual(40);
+  expect(result.answer).toContain('牛轧糖');
+  expect(complete).toHaveBeenCalledTimes(3);
+  expect(observe).toHaveBeenCalledWith(expect.objectContaining({ validationIssue: 'answer_compressed', status: 'ok' }));
+});
+
 it('shares one repair allowance across all review rounds and distinguishes failure from no evidence', async () => {
   const signal = new AbortController().signal;
   const complete = jest.fn().mockResolvedValueOnce({ content: null, tool_calls: [tool()] })
@@ -457,7 +475,7 @@ it('pins daiYu/gpt-6-luna, keeps credentials outside context, prevents redirects
   expect(body).toMatchObject({ model: 'gpt-6-luna', tool_choice: 'required', parallel_tool_calls: false, max_tokens: 2048 });
   expect(options.body).not.toContain('provider-secret');
   expect(body.tools.map((item: any) => item.function.name)).toEqual(['search_recordings', 'read_context', 'read_recent', 'read_live_overview', 'read_recording_calendar', 'read_recording_openings', 'list_recordings', 'read_recordings', 'aggregate_evidence',
-    'lookup_stock_quotes', 'search_web', 'read_web_page', 'search_stocks', 'get_stock_quotes', 'search_places', 'get_weather', 'search_encyclopedia']);
+    'lookup_stock_quotes', 'search_web', 'read_web_page', 'search_stocks', 'get_stock_quotes', 'forecast_stock', 'search_places', 'get_weather', 'search_encyclopedia']);
   await complete({ ...input, toolChoice: 'none', phase: 'review' }, new AbortController().signal);
   expect(JSON.parse(transport.mock.calls[1][1].body).response_format).toEqual({ type: 'json_object' });
   transport.mockRejectedValue(new Error('provider-secret raw private response'));

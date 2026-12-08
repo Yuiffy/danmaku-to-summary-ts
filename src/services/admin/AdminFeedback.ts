@@ -34,8 +34,8 @@ export class AdminFeedback {
     if (body.tags !== undefined) {
       if (this.clips.detail(id).category !== 'clip') throw new AdminError('完整包标签请使用专用包装流程');
       if (typeof body.tags !== 'string' || body.tags.length > 1000 || body.tags.includes('\0')) throw new AdminError('修改后的 tags 无效');
-      const tags: string[] = Array.from(new Set<string>(body.tags.split(/[,，、;；\s]+/u).map((value: string) => value.trim()).filter(Boolean)));
-      if (!tags.length || tags.some(tag => tag.length > 100) || tags.length > 20) throw new AdminError('请至少填写一个有效标签（最多 20 个）');
+      const tags: string[] = Array.from(new Set<string>(body.tags.split(/[,，、;；\r\n]+/u).map((value: string) => value.trim()).filter(Boolean)));
+      if (!tags.length || tags.some(tag => tag.length > 100) || tags.length > 10) throw new AdminError('请填写 1 至 10 个有效标签，多个标签用逗号分隔');
       edits.tags = tags;
     }
     if (body.sourceKind) {

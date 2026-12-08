@@ -32,6 +32,7 @@ export const workflowEntries: Record<string, string> = {
   'clipping/reviewSelectionHistory': 'workflows/clipping/reviewSelectionHistory.js',
   'clipping/ownSourceReview': 'workflows/clipping/ownSourceReview.js',
   'clipping/ownCampaign': 'workflows/clipping/ownCampaign.js',
+  'clipping/longRecordingSelection': 'workflows/clipping/longRecordingSelection.js',
   'clipping/ownTimingRecovery': 'workflows/clipping/ownTimingRecovery.js',
   'clipping/ownPublicationRepair': 'workflows/clipping/ownPublicationRepair.js',
   'clipping/ownBoundaryRepair': 'workflows/clipping/ownBoundaryRepair.js',

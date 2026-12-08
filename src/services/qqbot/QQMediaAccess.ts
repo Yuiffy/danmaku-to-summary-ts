@@ -1,6 +1,6 @@
 /** Server configuration contains authenticated user digests, never mutable nicknames. */
 export interface QQMediaAccess { mediaOperators?: string[] }
-export const QQ_MEDIA_OPERATOR_LIMITS = { intervalMs: 10000, userWindowImages: 50, userDailyLimit: 150,
+export const QQ_MEDIA_OPERATOR_LIMITS = { intervalMs: 10000, userWindowImages: 25, userDailyLimit: 75,
   maxConcurrent: 4, maxUserQueue: 8 } as const;
 export const qqMediaOperator = (access: QQMediaAccess, user: string) => access.mediaOperators?.includes(user) === true;
 export function validateQQMediaAccess(access: QQMediaAccess): void {

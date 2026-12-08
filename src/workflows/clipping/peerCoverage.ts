@@ -65,6 +65,16 @@ function matchSummary(video: PeerVideo, status: CoverageMatchStatus, reason?: st
         publishedAt: video.publishedAt, url: `https://www.bilibili.com/video/${video.bvid}/`, status, ...(reason ? { reason } : {}) };
 }
 
+/** Whole broadcasts can contain the source moment without being an edited substitute. */
+export function isFullBroadcast(peer: PeerVideo, candidate: CoverageCandidate): boolean {
+    if (!Number.isFinite(peer.duration) || peer.duration < Math.max(3600, 10 * (candidate.end - candidate.start))) return false;
+    if (/剪辑|精[剪切选华]|高光|名场面|合集|切片|highlight/iu.test(peer.title)) return false;
+    if (/直播(?:录像|录播|回放)|全[场程]录播/u.test(peer.title)) return true;
+    const hasSessionDate = /\d{1,2}月\d{1,2}日|20\d{2}[.\-/]\d{1,2}[.\-/]\d{1,2}/u.test(peer.title);
+    return hasSessionDate && /live\.bilibili\.com\/\d+/iu.test(peer.description)
+        && /\d{1,2}点场|[_ ]\d{4}[)）]|带弹幕版/u.test(peer.title);
+}
+
 function reviewReason(matches: CoverageMatch[]): string {
     const candidates = matches.filter(match => !['different_event', 'own_account', 'irrelevant'].includes(match.status));
     if (!candidates.length) return '存在检索结果，但尚未从完整字幕确认同一事件，待核后决定是否自制';
@@ -174,7 +184,7 @@ export async function curateCandidates(candidates: CoverageCandidate[], raw: Cov
                         const found = await io.search(query, limit, searchOptions);
                         const search = { query, limit, ...searchOptions, bvids: found.map(v => v.bvid), results: [] as CoverageMatch[] };
                         decision.searches!.push(search);
-                        const unseen = found.filter(hit => hit.ownerId !== io.accountId && !seen.has(hit.bvid));
+                        const unseen = found.filter(hit => hit.ownerId !== io.accountId && !seen.has(hit.bvid) && !isFullBroadcast(hit, candidate));
                         let relevance: Map<string, { relevant: boolean; score: number; reason: string }> | undefined;
                         if (options.rerankPeers && unseen.length) relevance = await options.rerankPeers(candidate, unseen);
                         for (const hit of found) {
@@ -190,9 +200,13 @@ export async function curateCandidates(candidates: CoverageCandidate[], raw: Cov
                                 search.results!.push(irrelevant); decision.matches!.push(irrelevant); continue;
                             }
                             let peer: PeerVideo;
-                            try { peer = await io.read(hit); }
+                            try { peer = isFullBroadcast(hit, candidate) ? hit : await io.read(hit); }
                             catch { unverified = true; const failed = matchSummary(hit, 'read_failed', '读取对方视频字幕失败');
                                 search.results!.push(failed); decision.matches!.push(failed); continue; }
+                            if (isFullBroadcast(peer, candidate)) {
+                                const archive = matchSummary(peer, 'irrelevant', `整场直播录播（${peer.duration} 秒），单独切片仍有独立观看价值`);
+                                search.results!.push(archive); decision.matches!.push(archive); continue;
+                            }
                             if (!peer.complete || !peer.cues.length || JSON.stringify(peer).length > 65000) {
                                 unverified = true; const missing = matchSummary(peer, 'subtitle_unavailable', '没有可核验的完整平台字幕');
                                 search.results!.push(missing); decision.matches!.push(missing); continue;

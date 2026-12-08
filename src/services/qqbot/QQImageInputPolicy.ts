@@ -1,4 +1,4 @@
-/** Only authenticated SDK attachment fields supply image URLs; message text is never a source. */
+/** Only authenticated SDK attachments or QQ's marked merged-forward transcript supply image URLs. */
 export const QQ_IMAGE_DOWNLOAD_BYTES = 32 * 1024 * 1024;
 export const QQ_IMAGE_NORMALIZED_BYTES = 10 * 1024 * 1024;
 export const QQ_IMAGE_TOTAL_BYTES = 64 * 1024 * 1024;
@@ -7,6 +7,8 @@ export interface QQImageEnvelope {
   attachments?: QQImageAttachment[];
   refMsgIdx?: string;
   msgType?: number;
+  /** QQ serializes merged-forward attachment metadata into the authenticated message content. */
+  content?: string;
   msgElements?: Array<{ msg_idx?: string; content?: string; attachments?: QQImageAttachment[] }>;
 }
 export interface QQImageInput { urls: string[]; reply?: string; invalid?: boolean; videoFrames?: boolean }
@@ -20,7 +22,6 @@ export interface QQImageInputDiagnostic {
   unclassifiedAttachments?: Array<{ source: 'attachment' | 'element'; contentType: 'missing' | 'image_noncanonical' | 'video' | 'octet_stream' | 'other'; url: 'missing' | 'allowed' | 'rejected' }>;
 }
 export const QQ_IMAGE_INPUT_LIMIT = 8;
-export const QQ_IMAGE_SOURCE_LIMIT = 24;
 export const qqImageReferenceId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\s\p{Cc}\p{Cf}]/u.test(value);
 
@@ -33,6 +34,20 @@ export function qqImageAttachmentUrl(value: unknown): string | undefined {
     url.protocol = 'https:';
     return url.href;
   } catch { return; }
+}
+
+/**
+ * QQ group merged-forward messages expose their child image URLs in a platform
+ * generated transcript when `msg_elements` omits the child attachments. Keep
+ * this narrowly bound to the transcript/attachment shape so ordinary user text
+ * can never turn an arbitrary URL into an image source.
+ */
+function qqMergedForwardImageAttachments(content: unknown): QQImageAttachment[] {
+  if (typeof content !== 'string' || !content.includes('[群聊的聊天记录]')) return [];
+  const images: QQImageAttachment[] = [];
+  const attachmentPattern = /\[附件\d+\]\s*类型\s*[:：]\s*图片(?:\s|$)[\s\S]{0,2048}?\bURL\s*[:：]\s*(https?:\/\/[^\s]+)/gu;
+  for (const match of content.matchAll(attachmentPattern)) images.push({ content_type: 'image/*', url: match[1] });
+  return images;
 }
 
 export function qqImageInput(message: QQImageEnvelope, options: QQImageInputOptions = {}): QQImageInput | undefined {
@@ -51,13 +66,15 @@ export function qqImageInput(message: QQImageEnvelope, options: QQImageInputOpti
   // message. Keep all such elements in their received order instead of using only
   // the first one.
   const elementAttachments = elements.flatMap(item => Array.isArray(item?.attachments) ? item.attachments : []);
+  const mergedForwardAttachments = qqMergedForwardImageAttachments(message.content);
   const attachments = qqImageReferenceId(message.refMsgIdx)
-    ? [...elementAttachments, ...(Array.isArray(message.attachments) ? message.attachments : [])]
-    : elementAttachments.some(isImage) ? elementAttachments : message.attachments;
+    ? [...elementAttachments, ...(Array.isArray(message.attachments) ? message.attachments : []), ...mergedForwardAttachments]
+    : elementAttachments.some(isImage) ? [...elementAttachments, ...mergedForwardAttachments] :
+      [...(Array.isArray(message.attachments) ? message.attachments : []), ...mergedForwardAttachments];
   const images = Array.isArray(attachments) ? attachments.filter(isImage) : [];
   if (!images.length && !reply) return;
-  const urls = images.slice(0, QQ_IMAGE_SOURCE_LIMIT).map(item => qqImageAttachmentUrl(item.url));
-  const invalid = images.length > QQ_IMAGE_SOURCE_LIMIT || urls.some(url => !url);
+  const urls = images.map(item => qqImageAttachmentUrl(item.url));
+  const invalid = urls.some(url => !url);
   return { urls: urls.filter((url): url is string => !!url), ...(reply ? { reply } : {}), ...(invalid ? { invalid } : {}) };
 }
 

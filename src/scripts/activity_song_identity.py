@@ -15,19 +15,22 @@ def normalized(text):
 
 def lyric_lines(lyrics):
     return set(line for raw in lyrics.splitlines() if (line := re.sub(r'\[[^\]]*\]', '', raw).strip())
-               and len(normalized(line)) >= 6 and not re.match(r'^(作词|作曲|编曲|制作|演唱|词|曲|lyricist|composer)\s*[:：]', line, re.I))
+               and len(normalized(line)) >= 4 and not re.match(r'^(作词|作曲|编曲|制作|演唱|词|曲|lyricist|composer)\s*[:：]', line, re.I))
 
 
 def match_length(quote, lyric):
     left, right = normalized(quote), normalized(lyric)
-    if min(len(left), len(right)) < 6 or max(len(left), len(right)) > 500:
+    if min(len(left), len(right)) < 4 or max(len(left), len(right)) > 500:
         return 0
-    previous, best = [0] * (len(right) + 1), 0
+    if len(right) < 6:
+        return len(right) if right in left else 0
+    previous, current = [0] * (len(right) + 1), [0] * (len(right) + 1)
     for char in left:
-        for i in range(len(right), 0, -1):
-            previous[i] = previous[i - 1] + 1 if char == right[i - 1] else 0
-            best = max(best, previous[i])
-    return best if best >= 6 and best / min(len(left), len(right)) >= .85 else 0
+        for i in range(1, len(right) + 1):
+            current[i] = previous[i - 1] + 1 if char == right[i - 1] else max(previous[i], current[i - 1])
+        previous, current = current, previous
+    common = previous[-1]
+    return common if common >= 6 and common / min(len(left), len(right)) >= .85 else 0
 
 
 def check_independent_song_title(item, event, source):

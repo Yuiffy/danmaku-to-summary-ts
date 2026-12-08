@@ -5,7 +5,8 @@ import sharp from 'sharp';
 import { Response } from 'node-fetch';
 import { Readable } from 'stream';
 import { createQQImageGenerator } from './QQImage';
-import { QQImageConfig, QQ_IMAGE_CONFIRM_PREFIX, QQ_IMAGE_SOURCE_REPLY, qqImageCommandForRequest, qqImageCommandPlan, qqImageCommandReply, qqImageConfirmationReply, qqImagePlan, qqImageReferenceCreationRequested, qqImageRecoveryRequested, qqImageRequested, validateQQImageConfig } from './QQImagePolicy';
+import { createQQImageTools } from './QQImageTools';
+import { QQImageConfig, QQ_IMAGE_CONFIRM_PREFIX, QQ_IMAGE_SOURCE_REPLY, qqImageCommandForRequest, qqImageCommandPlan, qqImageCommandReply, qqImageConfirmationReply, qqImagePlan, qqImageReferenceCreationRequested, qqImageReferenceRequested, qqImageRecoveryRequested, qqImageRequested, validateQQImageConfig } from './QQImagePolicy';
 import { qqImageCharacters } from './QQImageCatalog';
 import { qqImageLongComicRequested, qqImagePickupRequested } from './QQImagePolicy';
 import { qqDigest, qqRequest } from './QQPolicy';
@@ -85,6 +86,12 @@ test('agent creation cannot omit known references explicitly named by the user',
 test('accepts common drawing requests without treating ordinary chat as image creation', () => {
   for (const text of ['画一个星汐', '给我画小岁', '画张七海', '生成三理穿宇航服的图片']) expect(qqImageRequested(text)).toBe(true);
   for (const text of ['今天聊什么', '三理昨天画画了吗']) expect(qqImageRequested(text)).toBe(false);
+});
+test.each(['发我一张小花帽立绘', '请把岁己的参考原图发我', '给我小蓝帽的设定图', '来个岁己jk玩手机立绘'])('catalogue image delivery does not enter image generation: %s', text => {
+  expect(qqImageReferenceRequested(text)).toBe(true);
+  expect(qqImageRequested(text)).toBe(false);
+  const tools = createQQImageTools({ ...request(text), mediaIntent: 'image_create' }, options, jest.fn(), jest.fn()).tools;
+  expect(tools.some(tool => tool.name === 'generate_image')).toBe(false);
 });
 test('recognizes explicit previous-image recovery without treating refusal as a resend request', () => {
   for (const text of ['收图', '取图', '领取上一张图片', '那你把上一张结果发我呀', '发我上次的图']) expect(qqImageRecoveryRequested(text)).toBe(true);

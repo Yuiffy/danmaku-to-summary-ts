@@ -15,8 +15,8 @@
     "gifModel": "gpt-image-2.6-sunburst",
     "quality": "high",
     "background": true,
-    "dailyLimit": 300,
-    "userDailyLimit": 16,
+    "dailyLimit": 150,
+    "userDailyLimit": 8,
     "timeoutMs": 900000,
     "registryConfigPath": "config/production.json",
     "characters": [

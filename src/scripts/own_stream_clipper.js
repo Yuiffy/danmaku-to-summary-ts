@@ -823,56 +823,9 @@ async function refineCandidatesWithAI(candidates, parsed, danmaku, info, config,
     }
 }
 
-async function planClipsWithStagedAI(
-    localCandidates,
-    parsed,
-    danmaku,
-    info,
-    totalDuration,
-    config,
-    rootConfig = {},
-    diagnostics = null,
-    emotionAnalysis = null,
-    streamerName = '岁己SUI'
-) {
-    const candidateLimit = Math.max(
-        Number(config.maxClips) || 50,
-        Number(config.ai?.maxCandidateLines) || 100
-    );
-    const chunkConfig = {
-        ...config,
-        recallOnly: true,
-        maxClips: candidateLimit
-    };
-    const modelCandidates = await planClipsWithAIChunks(
-        parsed,
-        danmaku,
-        info,
-        totalDuration,
-        chunkConfig,
-        rootConfig,
-        diagnostics,
-        emotionAnalysis,
-        streamerName
-    );
-    const pool = buildRecallCandidatePool(localCandidates, modelCandidates, config, diagnostics);
-    if (config.ai?.rankThenEdit?.enabled) {
-        const localDiagnostics = diagnostics || { requests: [], errors: [] };
-        const clips = await require('./clipping/ranked_editorial').rankThenEdit(pool, parsed, danmaku, info, config,
-            rootConfig, localDiagnostics, streamerName, refineCandidatesWithAI);
-        return { clips, pool, modelCandidates };
-    }
-    const clips = await refineCandidatesWithAI(
-        pool,
-        parsed,
-        danmaku,
-        info,
-        config,
-        rootConfig,
-        diagnostics,
-        streamerName
-    );
-    return { clips, pool, modelCandidates };
+function planClipsWithStagedAI(...args) {
+    const { planClipsWithStagedAI: plan, rankThenEdit } = require('./clipping/ranked_editorial');
+    return plan({ recall: planClipsWithAIChunks, refine: refineCandidatesWithAI, rank: rankThenEdit }, ...args);
 }
 
 function fallbackClipsFromCandidates(candidates, config, streamerLabel = '小岁') {

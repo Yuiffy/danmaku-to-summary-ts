@@ -144,7 +144,7 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
       host: String(record.streamerName || ''), source, start: window.start, end: window.end,
       title: String(detail.title || record.title || ''), cues };
     const sourceSrtSha256 = createHash('sha256').update(text).digest('hex');
-    const policyVersion = 'pre-upload-peer-v2';
+    const policyVersion = 'pre-upload-peer-v3';
     const key = digest(JSON.stringify({ policyVersion, sourceSrtSha256,
       sourceWindow: window, roomId: candidate.roomId, host: candidate.host,
       title: candidate.title, description: String(detail.description || '').slice(0, 1000),
@@ -200,7 +200,7 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
     const limitedApi: PeerApi = { ...baseApi,
       read: async video => {
         const cachedState = this.state(), cached = cachedState.peerDetails?.[video.bvid], at = this.now();
-        if (cached && at - cached.fetchedAt < PEER_DETAIL_TTL_MS) return clone(cached.video) as any;
+        if (cached && cached.video.duration > 0 && at - cached.fetchedAt < PEER_DETAIL_TTL_MS) return clone(cached.video) as any;
         const detail = await baseApi.read(video);
         if (!detail) return detail;
         const latest = this.state();

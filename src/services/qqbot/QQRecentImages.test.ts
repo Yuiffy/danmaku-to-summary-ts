@@ -61,6 +61,16 @@ test('ordinary authenticated image events survive restart and bind exact origina
   await expect(session.select('invented')).rejects.toThrow();
 });
 
+test('archives image URLs from a standalone merged-forward transcript for later recent-image selection', async () => {
+  const f = fixture();
+  const content = '[群聊的聊天记录] === 消息 1 === [发送者] 焪琦 [附件1] 类型:图片 文件名:a.jpg URL:https://multimedia.nt.qq.com.cn/a?rkey=one';
+  await f.recent.capture(message('merged', { attachments: undefined, content }));
+  const found = await f.recent.forRequest(question(), signal()).read();
+  expect(found.images).toHaveLength(1);
+  expect(found.images[0]).toMatchObject({ available: true, imageCount: 1 });
+  expect(f.download).toHaveBeenCalledWith('https://multimedia.nt.qq.com.cn/a?rkey=one', expect.anything());
+});
+
 test('group, application, future and expiry boundaries also hold across Shanghai midnight', async () => {
   const f = fixture();
   await f.recent.capture(message('older', { timestamp: new Date(at - QQ_RECENT_IMAGE_WINDOW_MS).toISOString() }));

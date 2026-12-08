@@ -20,22 +20,30 @@ export function songWorkName(name: string, artists: string[] = []): string {
 }
 export function catalogLines(lyrics: string): string[] {
   return [...new Set(lyrics.split(/\r?\n/u).map(line => line.replace(/\[[^\]]*\]/gu, '').trim())
-    .filter(line => lyricText(line).length >= 6 && !/^(?:作词|作曲|编曲|制作|演唱|词|曲|lyricist|composer)\s*[:：]/iu.test(line)))];
+    .filter(line => lyricText(line).length >= 4 && !/^(?:作词|作曲|编曲|制作|演唱|词|曲|lyricist|composer)\s*[:：]/iu.test(line)))];
 }
 function commonLength(left: string, right: string): number {
-  const previous = new Uint16Array(right.length + 1); let best = 0;
+  let previous = new Uint16Array(right.length + 1), current = new Uint16Array(right.length + 1);
   for (const char of left) {
-    for (let i = right.length; i > 0; i--) {
-      previous[i] = char === right[i - 1] ? previous[i - 1] + 1 : 0;
-      best = Math.max(best, previous[i]);
+    for (let i = 1; i <= right.length; i++) {
+      current[i] = char === right[i - 1] ? previous[i - 1] + 1 : Math.max(previous[i], current[i - 1]);
     }
+    [previous, current] = [current, previous];
   }
-  return best;
+  return previous[right.length];
 }
 export function lyricMatchLength(quote: string, lyric: string): number {
   const left = lyricText(quote), right = lyricText(lyric);
-  if (left.length < 6 || right.length < 6 || left.length > 500 || right.length > 500) return 0;
+  if (left.length < 4 || right.length < 4 || left.length > 500 || right.length > 500) return 0;
+  // Short chorus lines are useful only when the catalog text appears verbatim.
+  // Fuzzy matching them would let an unrelated phrase such as "想念你的微笑"
+  // stand in for "想念你的笑".
+  if (right.length < 6) return left.includes(right) ? right.length : 0;
   const common = commonLength(left, right);
+  // Catalog lines often include both the sung language and a translation, or a
+  // longer line around a short repeated phrase. The aggregate thresholds below
+  // still require three independent lyric/citation groups before identifying a
+  // work, so compare the quoted span with the shorter normalized side here.
   return common >= 6 && common / Math.min(left.length, right.length) >= .85 ? common : 0;
 }
 
@@ -59,8 +67,14 @@ export function sufficientLyricMatches(event: SongEvent, matches: LyricMatch[], 
   const unique = new Map(matches.map(match => [lyricText(match.lyric), match]));
   const indices = new Set([...unique.values()].flatMap(match => match.segmentIndices));
   const cited = rows.filter(row => indices.has(row.index));
+  const matchedCharacters = [...unique.values()].reduce((total, match) => total + match.matchedCharacters, 0);
+  const shortFragment = event.end - event.start <= 180;
   return unique.size >= 3 && new Set(matches.map(match => lyricText(match.quote))).size >= 3 && indices.size >= 3
-    && [...unique.values()].reduce((total, match) => total + match.matchedCharacters, 0) >= 30
+    // A short performance may preserve only three chorus lines, but still needs
+    // at least two non-short lines (18 characters total here) rather than three
+    // generic four-character phrases.
+    && matchedCharacters >= (shortFragment ? 18 : 30)
+    && (!shortFragment || [...unique.values()].filter(match => match.matchedCharacters >= 6).length >= 2)
     && cited.length > 0 && Math.max(...cited.map(row => row.end)) - Math.min(...cited.map(row => row.start)) >= Math.min(15, (event.end - event.start) / 3);
 }
 function titleContextRows(event: SongEvent, rows: SongRow[], hint: string): SongRow[] {
@@ -72,12 +86,10 @@ function titleContextRows(event: SongEvent, rows: SongRow[], hint: string): Song
     && /歌|唱|听|首|这首|点/u.test(row.text));
 }
 export interface SongIdentityOptions { hints?: string[] }
+export interface CatalogTitleValidationOptions { allowLegacyMatchScores?: boolean }
 export function identifySongFromCatalog(event: SongEvent, rows: SongRow[], songs: CatalogSong[], transcript: { path: string; sha256: string }, options: SongIdentityOptions = {}) {
   const candidates = songs.map(song => ({ song, matches: matchSongLyrics(event, rows, song.lyrics) }));
   const supported = candidates.filter(item => sufficientLyricMatches(event, item.matches, rows));
-  const workName = (item: { song: CatalogSong }) => lyricText(songWorkName(item.song.name, item.song.artists));
-  // Versions of the same work (e.g. "Love Story" vs "Love Story (Taylor's Version)") only need the shared work title.
-  const normalizeWorkTitle = (value: string) => value.replace(/\s*[(（\[【][^)）\]】]*[)）\]】]\s*$/u, '').trim() || value;
   const matchedCharacters = (item: { matches: LyricMatch[] }) => item.matches.reduce((total, match) => total + match.matchedCharacters, 0);
   if (!supported.length) {
     const hinted = (options.hints || []).map(value => String(value).trim()).filter(Boolean).flatMap(hint => {
@@ -100,24 +112,44 @@ export function identifySongFromCatalog(event: SongEvent, rows: SongRow[], songs
     reason: '尚无三句独立歌词支持同一首歌',
     candidates: candidates.map(({ song, matches }) => ({ id: song.id, name: song.name, artists: song.artists, matchedLines: matches.length })) };
   }
-  const groupChars = (items: Array<{ matches: LyricMatch[] }>) => items.reduce((total, item) => total + matchedCharacters(item), 0);
-  const groups = new Map<string, Array<{ song: CatalogSong; matches: LyricMatch[] }>>();
-  for (const item of supported) {
-    const title = normalizeWorkTitle(songWorkKey(item.song.name));
+  const knownArtists = new Set(songs.flatMap(song => song.artists.map(songWorkKey)).filter(key => key.length >= 2));
+  const artistPrefixedBase = (name: string) => {
+    const match = name.match(/^(.*?)\s*[-－—:：]\s*(.+)$/u);
+    if (!match || !knownArtists.has(songWorkKey(match[1]))) return '';
+    const base = songWorkKey(match[2]);
+    return base.length >= 2 ? base : '';
+  };
+  const editions = supported.map(item => {
+    const name = songWorkName(item.song.name, item.song.artists);
+    const base = name.replace(/\s*(?:\([^()]+\)|（[^（）]+）|\[[^\[\]]+\]|【[^【】]+】|⌈[^⌈⌋]+⌋)$/u, '').trim();
+    const citations = JSON.stringify(item.matches.map(match => [lyricText(match.lyric), match.segmentIndices]).sort());
+    return { ...item, title: songWorkKey(name), base: artistPrefixedBase(name) || songWorkKey(base), citations };
+  });
+  const groups = new Map<string, typeof editions>();
+  for (const item of editions) {
+    // A suffix can be part of a distinct work. Fold it only when the base title
+    // has a catalog entry supported by the same lines of this recording.
+    const title = editions.some(entry => entry.title === item.base && entry.citations === item.citations) ? item.base : item.title;
     const group = groups.get(title);
     if (group) group.push(item); else groups.set(title, [item]);
   }
-  const ranked = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || groupChars(b[1]) - groupChars(a[1]));
-  const [, group] = ranked[0];
-  // One shared work title resolves directly; a competing medley/cover loses when the
-  // same-title family holds a strict majority of candidates and lyric evidence.
+  const ranked = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+  const [title, group] = ranked[0];
+  // A stray catalog label may quote the same lyrics. A competing work with its
+  // own source lines stays unresolved. Multiple editions of the majority title
+  // can absorb a relabeled catalog upload only when they cover every line it cites;
+  // this avoids letting one alternate title outrank several versions of the work.
+  const sourceRows = (items: typeof editions) => new Set(items.flatMap(item => item.matches.flatMap(match => match.segmentIndices)));
+  const groupRows = sourceRows(group);
   const majority = ranked.length === 1
-    || (group.length > supported.length / 2 && groupChars(group) > groupChars(ranked.slice(1).flatMap(([, items]) => items)));
+    || (group.length > supported.length / 2 && ranked.slice(1).every(([, items]) =>
+      items.every(item => item.matches.every(match => match.segmentIndices.every(index => groupRows.has(index))))));
   if (!majority) return { status: 'unresolved' as const, ambiguous: true,
     reason: '多首不同歌曲均有歌词支持，需继续排查串歌或边界',
     candidates: candidates.map(({ song, matches }) => ({ id: song.id, name: song.name, artists: song.artists, matchedLines: matches.length })) };
   // Prefer the plainest catalog entry (no version suffix) so publication binds to the canonical work title.
-  const best = [...group].sort((a, b) => workName(a).length - workName(b).length || matchedCharacters(b) - matchedCharacters(a))[0];
+  const best = [...group].sort((a, b) => Number(b.title === title) - Number(a.title === title)
+    || a.song.name.length - b.song.name.length || matchedCharacters(b) - matchedCharacters(a))[0];
   const indices = new Set(best.matches.flatMap(match => match.segmentIndices));
   const catalogName = songWorkName(best.song.name, best.song.artists);
   const hint = (options.hints || []).map(value => String(value).trim()).filter(Boolean)
@@ -130,7 +162,8 @@ export function identifySongFromCatalog(event: SongEvent, rows: SongRow[], songs
 }
 
 /** Revalidate cached research against current transcript rows before packaging or publication. */
-export function validateCatalogTitle(item: any, event: SongEvent, rows: SongRow[], transcript: { path: string; sha256: string }): void {
+export function validateCatalogTitle(item: any, event: SongEvent, rows: SongRow[], transcript: { path: string; sha256: string },
+  options: CatalogTitleValidationOptions = {}): void {
   const catalog = item?.catalog;
   if (!event || item.activityId !== event.id || !['catalog_lyric_match', 'catalog_title_context_match'].includes(item.method) || !item.note?.trim()
     || item.transcriptPath !== transcript.path || item.transcriptSha256 !== transcript.sha256
@@ -155,10 +188,13 @@ export function validateCatalogTitle(item: any, event: SongEvent, rows: SongRow[
     if (!Array.isArray(match.segmentIndices) || !match.segmentIndices.length || match.segmentIndices.length > 3
       || !lines.has(match.lyric)) throw new Error('Invalid catalog lyric citation');
     const selected = match.segmentIndices.map(index => rows[index - 1]);
+    const currentMatch = selected.every(Boolean) ? lyricMatchLength(match.quote, match.lyric) : 0;
+    const legacyScore = options.allowLegacyMatchScores && Number.isInteger(match.matchedCharacters)
+      && match.matchedCharacters > 0 && match.matchedCharacters <= currentMatch;
     if (selected.some((row, i) => !row || row.index !== match.segmentIndices[i] || row.start < event.start || row.end > event.end
       || i > 0 && (row.index !== selected[i - 1].index + 1 || row.start - selected[i - 1].end > 3))
       || selected.at(-1)!.end - selected[0].start > 25 || selected.map(row => row.text).join(' ') !== match.quote
-      || lyricMatchLength(match.quote, match.lyric) !== match.matchedCharacters || !match.matchedCharacters) throw new Error('Catalog lyric match differs from current source');
+      || !currentMatch || (!legacyScore && currentMatch !== match.matchedCharacters)) throw new Error('Catalog lyric match differs from current source');
     match.segmentIndices.forEach(index => indices.add(index));
   }
   if (JSON.stringify(item.segments) !== JSON.stringify(rows.filter(row => indices.has(row.index)))

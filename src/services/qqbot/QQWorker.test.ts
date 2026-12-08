@@ -287,6 +287,7 @@ test('stopping aborts a running generation and suppresses any reply', async () =
   expect(io.send).not.toHaveBeenCalled();
 });
 const images = { enabled: true, model: 'gpt-image-2.5-sunburst', quality: 'high' as const, dailyLimit: 300, userDailyLimit: 30, timeoutMs: 180000, characters: [] };
+const windowImages = QQ_IMAGE_LIMITS.userWindowImages;
 function imageAgent(mode: 'create' | 'edit' = 'create', overrides: Partial<QQConfig> = {}) {
   const fixture = setup({ images, ...overrides });
   fixture.io.answer.mockImplementation(async (request, _signal, execute) => {
@@ -379,20 +380,24 @@ test('image quota is durable before the paid tool and the artifact is archived b
   expect(state.images).toBe(1); expect(io.send).toHaveBeenCalledTimes(1);
 });
 
-test('personal image window admits eight and refuses the next tool call', async () => {
+test('personal image window admits the configured count and refuses the next tool call', async () => {
   const { worker, message, io, state, advance } = imageAgent();
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i <= windowImages; i++) {
     advance(60001); worker.receive(message(`image-${i}`, { content: `${QQ_IMAGE_CONFIRM_PREFIX}生成星空图片` })); await worker.idle();
   }
-  expect(io.image).toHaveBeenCalledTimes(8); expect(state.images).toBe(8);
-  expect(state.paused).toBe(false); expect(io.send.mock.calls[8][1]).toBe('你生太多了，请在15:02后再尝试吧～');
+  const user = qqRequest(message(), io.now())!.user;
+  const firstStart = state.users[user].imageStarts[0];
+  const retryAt = Math.ceil((firstStart + QQ_IMAGE_LIMITS.userWindowMs) / 60000) * 60000;
+  const clock = new Date(retryAt + 8 * 3600000).toISOString().slice(11, 16);
+  expect(io.image).toHaveBeenCalledTimes(windowImages); expect(state.images).toBe(windowImages);
+  expect(state.paused).toBe(false); expect(io.send.mock.calls[windowImages][1]).toBe(`你生太多了，请在${clock}后再尝试吧～`);
 });
 
 test.each([-1, 0])('image window expires exactly at five hours (offset %i ms)', async offset => {
   const { worker, message, io, state } = imageAgent();
   const user = qqRequest(message(), epoch)!.user;
   state.day = '2026-10-28'; state.images = 10;
-  state.users[user] = { count: 0, starts: [], images: 10, imageStarts: Array(8).fill(epoch - QQ_IMAGE_LIMITS.userWindowMs - offset) };
+  state.users[user] = { count: 0, starts: [], images: 10, imageStarts: Array(windowImages).fill(epoch - QQ_IMAGE_LIMITS.userWindowMs - offset) };
   worker.receive(message('boundary', { content: `${QQ_IMAGE_CONFIRM_PREFIX}生成星空图片` })); await worker.idle();
   expect(io.image).toHaveBeenCalledTimes(offset === 0 ? 1 : 0);
   expect(state.users[user].images).toBe(offset === 0 ? 11 : 10);
@@ -403,10 +408,10 @@ test('daily counts reset at Shanghai midnight while image windows survive cleanu
   const user = qqRequest(message(), epoch)!.user;
   const midnight = Date.parse('2026-10-28T16:00:00Z');
   state.day = '2026-10-28'; state.images = 300;
-  state.users[user] = { count: 0, starts: [], images: 30, imageStarts: Array(8).fill(midnight - 60000) };
+  state.users[user] = { count: 0, starts: [], images: 30, imageStarts: Array(windowImages).fill(midnight - 60000) };
   advance(midnight - epoch);
   worker.receive(message('midnight', { content: `${QQ_IMAGE_CONFIRM_PREFIX}生成星空图片` })); await worker.idle();
-  expect(io.image).not.toHaveBeenCalled(); expect(state.images).toBe(0); expect(state.users[user].imageStarts).toHaveLength(8);
+  expect(io.image).not.toHaveBeenCalled(); expect(state.images).toBe(0); expect(state.users[user].imageStarts).toHaveLength(windowImages);
   advance(QQ_IMAGE_LIMITS.userWindowMs);
   worker.receive(message('expired', { content: `${QQ_IMAGE_CONFIRM_PREFIX}生成星空图片` })); await worker.idle();
   expect(io.image).toHaveBeenCalledTimes(1); expect(state.users[user].images).toBe(1);
@@ -434,7 +439,7 @@ test.each(['rewrite', 'failure'] as const)('personal image limit reached during 
   const { worker, message, io, state } = imageAgent();
   const user = qqRequest(message(), epoch)!.user;
   state.day = '2026-10-28'; state.images = 10;
-  const imageStarts = Array(8).fill(epoch - 60000);
+  const imageStarts = Array(windowImages).fill(epoch - 60000);
   state.users[user] = { count: 0, starts: [], images: 10, imageStarts: [] };
   io.answer.mockImplementation(async (request, _signal, execute) => {
     state.users[user].imageStarts = [...imageStarts];
@@ -458,7 +463,7 @@ test('personal image quotas apply across groups and remain independent between m
   const { worker, message, io, state } = imageAgent();
   const user = qqRequest(message(), epoch)!.user;
   state.day = '2026-10-28'; state.images = 10;
-  state.users[user] = { count: 0, starts: [], images: 10, imageStarts: Array(8).fill(epoch - 60000) };
+  state.users[user] = { count: 0, starts: [], images: 10, imageStarts: Array(windowImages).fill(epoch - 60000) };
   worker.receive(message('other-group', { groupOpenid: 'group-b', content: `${QQ_IMAGE_CONFIRM_PREFIX}生成星空图片` })); await worker.idle();
   expect(io.image).not.toHaveBeenCalled();
   worker.receive(message('other-member', { senderId: 'member-b', content: `${QQ_IMAGE_CONFIRM_PREFIX}生成星空图片` })); await worker.idle();
@@ -612,7 +617,7 @@ test.each(['user_window', 'user_daily', 'global_daily', 'capacity'] as const)
   const user = qqRequest(f.message(), epoch)!.user;
   f.state.day = '2026-10-28';
   f.state.users[user] = { count: 0, starts: [], images: gate === 'user_daily' ? images.userDailyLimit : 0,
-    imageStarts: gate === 'user_window' ? Array(8).fill(epoch - 60000) : [] };
+    imageStarts: gate === 'user_window' ? Array(windowImages).fill(epoch - 60000) : [] };
   f.state.images = gate === 'global_daily' ? images.dailyLimit : 0;
   if (gate === 'capacity') f.io.imageAdmission.mockReturnValue('后台已有两张图在生成，请稍后再试。');
   const before = structuredClone(f.state);

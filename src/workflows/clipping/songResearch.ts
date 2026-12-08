@@ -55,6 +55,17 @@ export async function researchSong(input: SongResearchInput, io: SongResearchIO)
     queries = [...new Set([0, Math.floor(lyrics.length / 3), Math.floor(lyrics.length * 2 / 3)])]
       .flatMap(index => lyrics[index] ? [{ kind: 'lyrics' as const, query: lyrics[index].text, segmentIndices: [lyrics[index].index], danmakuIndices: [] }] : []);
   }
+  if (queries.length) {
+    // A model query plan can omit the lyric that actually identifies the work.
+    // Reserve one of the four bounded catalog searches for a literal local line.
+    const literal = (audioRows.length ? audioRows : rows.filter(row => row.start >= event.start && row.end <= event.end))
+      .filter(row => lyricText(row.text).length >= 6 && row.text.length <= 100)
+      .sort((a, b) => lyricText(b.text).length - lyricText(a.text).length)[0];
+    if (literal && !queries.some(query => query.kind === 'lyrics' && lyricText(query.query) === lyricText(literal.text))) {
+      const literalQuery: SearchQuery = { kind: 'lyrics', query: literal.text, segmentIndices: [literal.index], danmakuIndices: [] };
+      queries = queries.length < 4 ? [...queries, literalQuery] : [...queries.slice(0, 3), literalQuery];
+    }
+  }
   for (const name of summaryHints) if (!queries.some(query => query.kind === 'name' && lyricText(query.query) === lyricText(name))) {
     queries.push({ kind: 'name', query: name, segmentIndices: [], danmakuIndices: [] });
   }

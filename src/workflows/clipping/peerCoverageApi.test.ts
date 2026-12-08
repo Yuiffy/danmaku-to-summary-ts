@@ -9,7 +9,7 @@ function fixture(options: { subtitleUrl?: string; wrongCid?: boolean } = {}) {
         if (path.endsWith('/nav')) data = { isLogin: true, mid: 33, wbi_img: {
             img_url: 'https://i0.hdslb.com/bfs/wbi/0123456789abcdef0123456789abcdef.png',
             sub_url: 'https://i0.hdslb.com/bfs/wbi/abcdef0123456789abcdef0123456789.png' } };
-        else if (path.endsWith('/search/type')) data = { result: [{ ...peer, mid: peer.ownerId, title: '<em>岁己</em>片段' }] };
+        else if (path.endsWith('/search/type')) data = { result: [{ ...peer, duration: '163:09', mid: peer.ownerId, title: '<em>岁己</em>片段' }] };
         else if (path.endsWith('/view')) data = { ...peer, aid: 11, owner: { mid: 22 }, duration: 30, pages: [{ cid: 44 }] };
         else if (path.endsWith('/wbi/v2')) data = { aid: 11, cid: options.wrongCid ? 55 : 44, subtitle: { subtitles: [{ lan: 'zh-CN',
             subtitle_url: options.subtitleUrl || '//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/1144/test.json' }] } };
@@ -26,7 +26,7 @@ function fixture(options: { subtitleUrl?: string; wrongCid?: boolean } = {}) {
 test('bounded signed search uses the platform account and strips markup without following search URLs', async () => {
     const { api, transport } = fixture();
     expect(await api.accountId()).toBe('33');
-    expect((await api.search('岁己 完整故事', 3))[0].title).toBe('岁己片段');
+    expect((await api.search('岁己 完整故事', 3))[0]).toMatchObject({ title: '岁己片段', duration: 9789 });
     const target = new URL(transport.mock.calls[1][0]);
     expect(target.hostname).toBe('api.bilibili.com'); expect(target.searchParams.get('page_size')).toBe('3');
     expect(target.searchParams.get('w_rid')).toMatch(/^[a-f0-9]{32}$/);

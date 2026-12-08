@@ -178,10 +178,12 @@ test('source images precede character references and excess references use numbe
   const form = (paid.mock.calls[0] as unknown as [string, any])[1].body.getBuffer().toString('latin1');
   expect(form.indexOf('source-1.png')).toBeLessThan(form.indexOf('character-1.png'));
   const packed = createQQImageGenerator(root, '900000001', { ...options,
-    characters: Array.from({ length: 8 }, (_, index) => ({ ...character, name: `岁己${index}` })) }, settings, paid as any);
-  const packedResult = await packed(qqRequest({ ...inbound, content: '把岁己改成坐在前面' }, at)!, signal());
+    characters: Array.from({ length: 11 }, (_, index) => ({ ...character, name: `岁己${index}` })) }, settings, paid as any);
+  const packedRequest = qqRequest({ ...inbound, content: '把岁己改成坐在前面' }, at)!;
+  const packedResult = await packed(packedRequest, signal(), { mode: 'edit', instruction: packedRequest.text,
+    characters: Array.from({ length: 11 }, (_, index) => `岁己${index}`) });
   expect(packedResult.collageNotice).toContain('拼图后提交');
-  expect(packedResult.prompt).toContain('CHARACTER 8');
+  expect(packedResult.prompt).toContain('CHARACTER 11');
   const packedForm = (paid.mock.calls[1] as unknown as [string, any])[1].body.getBuffer().toString('latin1');
   expect(packedForm.split('name="image[]"')).toHaveLength(9);
   expect(packedForm).toContain('Content-Type: image/jpeg');

@@ -77,8 +77,8 @@ export class QQImageJobs {
           job.status === 'ready' && !job.image || job.image && (!HASH.test(job.image.sha256) ||
             !validQQImageFormat(job.image.format) ||
             typeof job.image.model !== 'string' || job.image.model.length > 80 || typeof job.image.prompt !== 'string' || job.image.prompt.length > 24000 ||
-            job.image.sourceHashes !== undefined && (!Array.isArray(job.image.sourceHashes) || job.image.sourceHashes.length > 8 ||
-              job.image.sourceHashes.some(hash => !HASH.test(hash))))) {
+            job.image.sourceHashes !== undefined && (!Array.isArray(job.image.sourceHashes) ||
+              job.image.sourceHashes.some(hash => typeof hash !== 'string' || !HASH.test(hash))))) {
           throw new Error('Invalid QQ image job');
         }
       }

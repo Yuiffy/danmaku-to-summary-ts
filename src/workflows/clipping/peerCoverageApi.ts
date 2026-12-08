@@ -10,6 +10,11 @@ const ORDER = [46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,1
 const id = (value: unknown): string => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? String(value)
     : typeof value === 'string' && /^[1-9]\d*$/u.test(value) ? value : '';
 const clean = (value: unknown, max: number) => typeof value === 'string' ? value.replace(/<[^>]*>/gu, '').slice(0, max) : '';
+function searchDuration(value: unknown): number {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+    if (typeof value !== 'string' || !/^\d+(?::[0-5]\d){1,2}$/u.test(value)) return 0;
+    return value.split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0);
+}
 export class PeerPlatformUnavailable extends Error {
     constructor(readonly blocked = false, readonly reason = blocked ? 'peer_platform_blocked' : 'peer_platform_unavailable') {
         super(blocked ? `peer_platform_blocked:${reason}` : reason);
@@ -109,15 +114,16 @@ export function createPeerApi(cookie: string, transport: (url: string, init: Req
                 if (!/^BV[a-zA-Z0-9]{10}$/u.test(row.bvid) || !id(row.aid) || !id(row.mid)) return [];
                 return [{ bvid: row.bvid, aid: id(row.aid), ownerId: id(row.mid), title: clean(row.title, 200),
                     description: clean(row.description, 3000), publishedAt: Number(row.pubdate) || 0,
-                    duration: 0, cues: [], complete: false }];
+                    duration: searchDuration(row.duration), cues: [], complete: false }];
             });
         },
         read: async video => {
             target(video);
             const detail = await readJson(`${API}/x/web-interface/view?bvid=${video.bvid}`);
             if (detail?.bvid !== video.bvid || id(detail.aid) !== video.aid || id(detail.owner?.mid) !== video.ownerId
-                || !Array.isArray(detail.pages) || detail.pages.length !== 1 || !id(detail.pages[0].cid)
                 || !Number.isFinite(detail.duration) || detail.duration <= 0) return { ...video, complete: false };
+            video = { ...video, duration: detail.duration, title: clean(detail.title, 200), description: clean(detail.desc, 3000) };
+            if (!Array.isArray(detail.pages) || detail.pages.length !== 1 || !id(detail.pages[0].cid)) return { ...video, complete: false };
             const cid = id(detail.pages[0].cid);
             const player = await signed({ aid: video.aid, cid, isGaiaAvoided: 'false', web_location: '1315873' });
             const directory = await readJson(`${API}/x/player/wbi/v2?${player}`);

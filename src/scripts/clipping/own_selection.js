@@ -429,7 +429,7 @@ function mergeRecallCandidateEvidence(first, second) {
     };
 }
 
-function buildRecallCandidatePool(localCandidates = [], modelCandidates = [], config = {}, diagnostics = null) {
+function buildRecallCandidatePool(localCandidates = [], modelCandidates = [], config = {}, diagnostics = null, longRecordingBudget = null) {
     const normalized = [
         ...localCandidates.map((candidate, index) => normalizeRecallCandidate(candidate, 'local_signals', index)),
         ...modelCandidates.map((candidate, index) => normalizeRecallCandidate(candidate, 'model_chunked', index))
@@ -471,10 +471,13 @@ function buildRecallCandidatePool(localCandidates = [], modelCandidates = [], co
         candidate.score = candidate.recallScore;
     });
 
-    const limit = Math.max(1, Math.floor(Number(config.ai?.maxCandidateLines) || 100));
+    const limit = longRecordingBudget?.candidateLimit ?? Math.max(1, Math.floor(Number(config.ai?.maxCandidateLines) || 100));
     const ranked = deduped
         .sort((a, b) => Number(b.recallScore || 0) - Number(a.recallScore || 0) || Number(a.start) - Number(b.start));
-    const pool = ranked.slice(0, limit)
+    const longRecording = longRecordingBudget
+        ? require('../workflow-runtime').loadWorkflow('clipping/longRecordingSelection').selectLongRecordingCandidates(ranked, longRecordingBudget)
+        : null;
+    const pool = (longRecording?.candidates ?? ranked.slice(0, limit))
         .map((candidate, index) => ({
             ...candidate,
             index: index + 1,
@@ -491,6 +494,7 @@ function buildRecallCandidatePool(localCandidates = [], modelCandidates = [], co
             }
         }));
     if (diagnostics) diagnostics.recallPool = { version: 1, limit, beforeMerge: normalized.length, afterMerge: ranked.length,
+        ...(longRecording ? { timeCoverage: { ...longRecordingBudget, segments: longRecording.segments } } : {}),
         candidates: normalized.map(candidate => {
             const merged = ranked.find(row => candidate.sourceCandidateIndices.some(id => row.sourceCandidateIndices.includes(id)));
             const kept = pool.find(row => merged && row.sourceCandidateIndices.some(id => merged.sourceCandidateIndices.includes(id)));

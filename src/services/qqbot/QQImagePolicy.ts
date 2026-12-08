@@ -1,4 +1,4 @@
-import { QQImageInput, QQ_IMAGE_SOURCE_LIMIT } from './QQImageInputPolicy';
+import { QQImageInput } from './QQImageInputPolicy';
 import { qqImagePacking, qqImagePackingPrompt } from './QQImagePacking';
 import type { QQDiagnostic } from '../../core/admin/qqDiagnostics';
 import type { QQImageFormat } from '../../core/qqImageFormat';
@@ -34,7 +34,7 @@ export interface QQImageCommand { mode: 'create' | 'edit'; instruction: string; 
 export interface QQImageToolResult { status: 'generated' | 'pending' | 'blocked' | 'failed'; message: string; queued?: boolean; background?: boolean; collageNotice?: string; duplicate?: QQImageResult }
 export interface QQImageDelivery { text: string; image?: QQImageResult }
 export type QQExecuteImage = (command: QQImageCommand) => Promise<QQImageToolResult>;
-export const QQ_IMAGE_LIMITS = { userWindowMs: 5 * 3600000, userWindowImages: 8, intervalMs: 60000 } as const;
+export const QQ_IMAGE_LIMITS = { userWindowMs: 5 * 3600000, userWindowImages: 4, intervalMs: 60000 } as const;
 export const QQ_IMAGE_CONFIRM_PREFIX = '确认按描述生图：';
 export const QQ_IMAGE_DUPLICATE_CONFIRM_PREFIX = '确认重生成';
 export const qqImageDuplicateConfirmed = (text: string) => text.normalize('NFKC').trim().startsWith(QQ_IMAGE_DUPLICATE_CONFIRM_PREFIX);
@@ -154,6 +154,14 @@ export const qqImageReferenceCreationRequested = (text: string) => {
     !!qqVideoFrameSelection(value).frame && /(?:参考|照着|参照|按).{0,40}(?:绘制|画|生成.{0,16}(?:图片|照片|插画))/u.test(value) ||
     /(?:扣出来|抠出来|提取出来|单独(?:画|生成|做)|做(?:一个|成)|画(?:一个|成)).{0,40}(?:正视图|立视图|立绘|单独图|新图)/u.test(value);
 };
+/** Requests for an existing catalogue asset are passive delivery, never image creation. */
+export const qqImageReferenceRequested = (text: string): boolean => {
+  const value = text.normalize('NFKC').trim();
+  if (!value || /(?:生成|绘制|画|制作|重画|重绘|改成|换成|变成)/u.test(value)) return false;
+  return /^(?:(?:请|麻烦|帮我|给我|能不能|可以|直接)\s*)*(?:发|发送|给|传)(?:我|给我)?\s*(?:一?[张幅个])?\s*[^。！？!?]{1,100}(?:立绘|参考(?:原图|图)|设定图|角色图|原图)[。！？!?]*(?:吧|呀|啦|哦|～|~)*$/u.test(value) ||
+    /^(?:来|给)(?:我)?\s*(?:一?[张幅个])?\s*[^。！？!?]{1,100}(?:立绘|参考(?:原图|图)|设定图|角色图|原图)[。！？!?]*(?:吧|呀|啦|哦|～|~)*$/u.test(value) ||
+    /^.{1,100}(?:立绘|参考(?:原图|图)|设定图|角色图|原图)\s*(?:发|发送|给|传)(?:我|给我)[。！？!?]*(?:吧|呀|啦|哦|～|~)*$/u.test(value);
+};
 export const qqImageEditRequested = (text: string) => /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*(?:改(?:成|为|图|一下)|修改(?:这|原|图|照片)|编辑(?:这|原|图|照片)|(?:把|将).{1,80}(?:改|换|变|去掉|移除|删|加|做成)|让.{1,80}动起来|(?:去掉|移除|删除|加上|添加|换成|变成|调整|替换|重画|重绘).+)/u.test(instruction(text)) ||
   /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*(?:加入|添加|新增|增添|增加|补上|补充|补(?:一个|个|一名|位)|放入|放进|塞进|插入).+/u.test(instruction(text)) ||
   /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*变\s*[^\s，,。！？!?]{1,80}(?:[，,。！!].*|\s+(?:保持|保留|维持).+)?$/u.test(instruction(text)) &&
@@ -208,16 +216,16 @@ export const qqImagePickupRequested = (text: string) => {
   return /^(?:(?:我|刚才|之前|上次)的|上一张|上张|这张|那张)?(?:图(?:片)?|生图|绘图|画图|漫画|长漫|长图)(?:任务)?(?:的)?(?:进度|状态|结果)(?:怎么样|如何|呢|吗)?$/u.test(value) ||
     /^(?:(?:我|刚才|之前|上次)的|上一张|上张|这张|那张)?(?:图(?:片)?|生图|绘图|画图|漫画|长漫|长图)(?:任务)?(?:画好|画完|生成好|生成完|生成完成|做好|做完|完成|出图|好|还在生成|还在排队|什么时候好|什么时候完成)(?:了)?(?:吗|没|没有)?$/u.test(value);
 };
-export const qqImageRequested = (text: string, input?: QQImageInput) => confirmed(text) ||
+export const qqImageRequested = (text: string, input?: QQImageInput) => !qqImageReferenceRequested(text) && (confirmed(text) ||
   qqImageDialogueCreationRequested(text) ||
   !!input?.videoFrames && qqImageReferenceCreationRequested(text) ||
   qqImageOutputFormat(text) === 'gif' && qqImageCreationConfirmed(text) ||
   qqImageEditRequested(text) && (!!input || /(?:图片|照片|这张图|改图|重绘|重画)/u.test(text)) ||
-  /(?:生图|画(?:一?[张个幅]|一下)|生成.{0,80}(?:图|照片)|(?:帮我|给我)画|绘制|(?:参考|照着|按这个).{0,100}(?:画|生成|创作|绘制))/u.test(text);
+  /(?:生图|画(?:一?[张个幅]|一下)|生成.{0,80}(?:图|照片)|(?:帮我|给我)画|绘制|(?:参考|照着|按这个).{0,100}(?:画|生成|创作|绘制))/u.test(text));
 
 /** QQ group routing distinguishes creation from conversation about an image. */
 export const qqGroupImageRequested = (text: string, input?: QQImageInput) =>
-  qqImageRequested(text, input) && qqImageActionRequested(text);
+  !qqImageReferenceRequested(text) && qqImageRequested(text, input) && qqImageActionRequested(text);
 export function validateQQImageConfig(config: QQImageConfig): void {
   if (!config || typeof config.enabled !== 'boolean' || !/^gpt-image-[\w.-]{1,60}$/u.test(config.model) ||
     config.gifModel !== undefined && !/^gpt-image-2\.6-[\w.-]{1,60}$/u.test(config.gifModel) ||
@@ -281,7 +289,7 @@ export function qqImageConfirmationReply(request: ImageRequest, config: QQImageC
 export function qqImagePlan(request: ImageRequest, config: QQImageConfig, sourceCount = 0, selected?: QQImageCharacter[], mode?: QQImageCommand['mode']) {
   if (qqImageConfirmationReply(request, config)) throw new Error('QQ image confirmation required');
   const editing = mode ? mode === 'edit' : !!request.imageInput;
-  if ((editing || request.imageInput) && (!Number.isInteger(sourceCount) || sourceCount < 1 || sourceCount > QQ_IMAGE_SOURCE_LIMIT)) throw new Error('QQ source image required');
+  if ((editing || request.imageInput) && sourceCount < 1) throw new Error('QQ source image required');
   request = { text: instruction(request.text) };
   const characters = referenceCharacters(selected || qqMatchedImageCharacters(request, config));
   const packing = qqImagePacking(sourceCount, characters.length);
@@ -319,7 +327,7 @@ export function qqImagePlan(request: ImageRequest, config: QQImageConfig, source
 export function qqImageCommandReply(request: ImageRequest, command: QQImageCommand, config: QQImageConfig): string | undefined {
   if (!command || !['create', 'edit'].includes(command.mode) || typeof command.instruction !== 'string' ||
     !command.instruction.trim() || command.instruction.length > 1500 || !Array.isArray(command.characters) ||
-    command.characters.length > 8 || command.characters.some(name => typeof name !== 'string' || name.length > 80)) return '图片参数不合法，请修正。';
+    command.characters.some(name => typeof name !== 'string' || name.length > 80)) return '图片参数不合法，请修正。';
   // With a bound source, the agent selects edit versus reference-based creation by meaning.
   // Both modes must load and upload that source; mode is never permission to discard it.
   if (!request.imageInput && qqImageExplicitReferenceRequested(request.text)) return QQ_IMAGE_SOURCE_REPLY;

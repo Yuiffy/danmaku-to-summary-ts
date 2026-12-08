@@ -5,7 +5,7 @@ export type PublicDataRead = (url: URL, encoding?: 'utf-8' | 'gb18030') => Promi
 
 /** Only fixed public data origins; no model supplied URLs, cookies or provider credentials. */
 export function createPublicDataRead(signal: AbortSignal, proxy?: string, transport = fetch): PublicDataRead {
-  const hosts = new Set(['qt.gtimg.cn', 'smartbox.gtimg.cn', 'geocoding-api.open-meteo.com',
+  const hosts = new Set(['qt.gtimg.cn', 'smartbox.gtimg.cn', 'push2his.eastmoney.com', 'geocoding-api.open-meteo.com',
     'api.open-meteo.com', 'zh.wikipedia.org']);
   const agent = proxy ? new HttpsProxyAgent(proxy) : undefined;
   return async (url, encoding = 'utf-8') => {

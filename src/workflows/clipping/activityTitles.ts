@@ -40,7 +40,10 @@ export function bindTranscriptTitles(items: Data[], events: Data[], rows: Data[]
       const validationEvent = item.method === 'catalog_title_context_match' ? event : {
         ...event, start: Math.min(event.start, ...item.segments.map((r: Data) => r.start)),
         end: Math.max(event.end, ...item.segments.map((r: Data) => r.end)) };
-      validateCatalogTitle(item, validationEvent as any, rows as any, transcript as any);
+      // Cached match scores are derived data. Re-read the exact source citations,
+      // then replace legacy scores with the current deterministic calculation below.
+      validateCatalogTitle(item, validationEvent as any, rows as any, transcript as any,
+        { allowLegacyMatchScores: true });
       const refreshed = identifySongFromCatalog(event as any, rows as any, [item.catalog], transcript as any,
         { hints: item.titleAlias?.value ? [item.titleAlias.value] : [] });
       if (refreshed.status !== 'identified' || refreshed.item.name !== item.name) throw new Error('Current performance no longer supports its catalog title');

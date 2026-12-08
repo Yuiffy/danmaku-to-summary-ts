@@ -8,7 +8,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/scripts/python'))
 from asr_handoff_model import HandoffModelState
@@ -139,6 +139,17 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(self.errors, [])
         self.assertEqual(sum(e[0] == 'spawn' for e in self.events), 1)
         self.assertIsNone(self.pool.worker)
+
+    def test_pooled_finish_can_receive_a_response_past_the_window_deadline(self):
+        client = PooledModelWorker.__new__(PooledModelWorker)
+        client.timeout = 600
+        client.connection = Mock()
+        client.connection.recv.return_value = b'{"ok":true,"result":{"segments":[]}}\n'
+        client.buffer = b''
+        clock = SimpleNamespace(monotonic=Mock(side_effect=[0, 601, 601]))
+        with patch('asr_handoff_pool_client.time', clock), \
+             patch('asr_handoff_pool_client.select.select', return_value=([client.connection], [], [])):
+            self.assertEqual(client.request({'op': 'finish', 'recording_duration_s': 26865.883}), {'segments': []})
 
     def test_client_disconnect_interrupts_busy_inference_and_releases(self):
         thread = self.serve()

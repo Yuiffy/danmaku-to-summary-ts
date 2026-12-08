@@ -15,6 +15,8 @@ test('uses Shanghai calendar days and reports the latest failed feedback per cli
             updatedAt: '2026-11-24T16:00:00.000Z', output: '旧失败' }));
         fs.writeFileSync(path.join(jobs, 'new.json'), JSON.stringify({ action: 'feedback-publish', target: '42', status: 'failed',
             updatedAt: '2026-11-24T16:30:00.000Z', output: '投稿前 B 站同题核查未完成' }));
+        fs.writeFileSync(path.join(jobs, 'failed-before-retry.json'), JSON.stringify({ action: 'feedback-publish', target: '99', status: 'failed',
+            updatedAt: '2026-11-24T16:00:00.000Z', output: '初次制作失败' }));
         fs.writeFileSync(path.join(jobs, 'success.json'), JSON.stringify({ action: 'feedback-publish', target: '99', status: 'succeeded',
             updatedAt: '2026-11-24T16:30:00.000Z' }));
         fs.writeFileSync(path.join(jobs, 'covered.json'), JSON.stringify({ action: 'feedback-publish', target: '43', status: 'failed',

@@ -157,6 +157,14 @@ body {
 .cover-controls input { max-width: 120px; }
 .cover-crop-controls { display: grid; gap: 10px; }
 .cover-result { width: 100%; height: auto; border-radius: 6px; }
+.cover-review-card { display: flex; gap: 16px; align-items: flex-start; padding: 15px 0; border-top: 1px solid var(--line); }
+.cover-review-media { width: 200px; flex: none; }
+.cover-review-image { width: 100%; height: auto; border-radius: 4px; }
+.cover-review-empty { display: grid; place-items: center; min-height: 112px; padding: 12px; border: 1px dashed var(--line); border-radius: 4px; color: var(--muted); font-size: 11px; text-align: center; }
+.cover-review-body { flex: 1; min-width: 0; }
+.cover-review-text { margin: 0 0 8px; font-size: 12px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cover-review-issue { margin: 4px 0 0; font-size: 11px; color: #a2774d; }
+@media (max-width: 850px) { .cover-review-card { flex-direction: column; } .cover-review-media { width: 100%; max-width: 300px; } }
 
 /* Optional title drafts and evidence-based naming comparisons. */
 .title-picker, .title-statistics { margin: 16px 0; padding: 14px 18px; border: 1px solid var(--border, #d7dce2); border-radius: 10px; }

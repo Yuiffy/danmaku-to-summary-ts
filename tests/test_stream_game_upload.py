@@ -636,6 +636,19 @@ class GameUploadTests(unittest.TestCase):
             save_upload_state(path, stale)
             self.assertNotIn('subtitleStatus', json.loads(path.read_text(encoding='utf-8'))['done']['1'])
 
+    def test_missing_upload_state_directory_does_not_crash_subtitle_worker_sync(self):
+        missing_state = self.root / 'retained-media' / 'upload_state.json'
+        registry = {'clips': {'1': {'uploadState': {'bvid': 'BV1234567890'}, 'statePath': str(missing_state)}}}
+        result = {'subtitleStatus': 'complete', 'subtitlePages': [{'cid': 100}]}
+        with patch('clip_upload_registry.REGISTRY_PATH', self.root / 'registry.json'), \
+                patch('clip_upload_registry.acquire_queue_mutation_lock'), \
+                patch('clip_upload_registry.release_queue_mutation_lock'), \
+                patch('clip_upload_registry.load_json', side_effect=[registry, {}]), \
+                patch('clip_upload_registry.save_json') as save:
+            subtitles.sync_registry_subtitle_result('BV1234567890', result)
+        self.assertEqual(registry['clips']['1']['uploadState']['subtitleStatus'], 'complete')
+        save.assert_called_once()
+
     def test_uncertain_post_is_confirmed_read_only_without_a_second_write(self):
         self.approve()
         task = subtitles.register_task({'metadataPath': str(self.metadata), 'externalSubtitles': True}, {'bvid': 'BV1234567890'}, self.root/'tasks')

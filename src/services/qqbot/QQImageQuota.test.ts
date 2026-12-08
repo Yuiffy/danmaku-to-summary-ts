@@ -4,10 +4,11 @@ const config = { userDailyLimit: 30, dailyLimit: 300 };
 const now = Date.parse('2026-10-30T19:34:29+08:00');
 const minute = 60000;
 const window = QQ_IMAGE_LIMITS.userWindowMs;
+const windowImages = QQ_IMAGE_LIMITS.userWindowImages;
 
 test('personal window uses the earliest releasing attempt regardless of order, rounding the displayed minute up', () => {
   const first = Date.parse('2026-10-30T18:20:55+08:00');
-  const starts = Array.from({ length: 8 }, (_, index) => first + index * minute).reverse();
+  const starts = Array.from({ length: windowImages }, (_, index) => first + index * minute).reverse();
   const original = [...starts];
   expect(qqImageQuota(now, config, { images: 10, imageStarts: starts }, { images: 20 })).toEqual({
     reason: 'user_window', retryAt: first + window,
@@ -17,18 +18,18 @@ test('personal window uses the earliest releasing attempt regardless of order, r
 });
 
 test.each([-1, 0])('window admits at exactly five hours rather than at the rounded display time (%i ms)', offset => {
-  const result = qqImageQuota(now, config, { imageStarts: Array(8).fill(now - window - offset) }, {});
+  const result = qqImageQuota(now, config, { imageStarts: Array(windowImages).fill(now - window - offset) }, {});
   expect(result?.reason).toBe(offset === 0 ? undefined : 'user_window');
 });
 
 test('expired entries and another member do not consume personal window slots', () => {
-  const user = { imageStarts: [now - window, ...Array(7).fill(now - minute)] };
+  const user = { imageStarts: [now - window, ...Array(windowImages - 1).fill(now - minute)] };
   expect(qqImageQuota(now, config, user, { images: 299 })).toBeUndefined();
   expect(qqImageQuota(now, config, {}, { images: 10 })).toBeUndefined();
 });
 
 test('window retry after Shanghai midnight is labelled tomorrow', () => {
-  const starts = Array(8).fill(Date.parse('2026-10-30T19:20:55+08:00'));
+  const starts = Array(windowImages).fill(Date.parse('2026-10-30T19:20:55+08:00'));
   expect(qqImageQuota(now, config, { imageStarts: starts }, {})?.message)
     .toBe('你生太多了，请在明天00:21后再尝试吧～');
 });
@@ -42,13 +43,13 @@ test.each(['user_daily', 'global_daily'] as const)('%s quota explains whose dail
 test('overlapping daily and window quotas never promise midnight if the personal window lasts longer', () => {
   const at = Date.parse('2026-10-31T23:55:00+08:00');
   const first = Date.parse('2026-10-31T23:00:01+08:00');
-  const result = qqImageQuota(at, config, { images: 30, imageStarts: Array(8).fill(first) }, { images: 300, lastImageAt: at });
+  const result = qqImageQuota(at, config, { images: 30, imageStarts: Array(windowImages).fill(first) }, { images: 300, lastImageAt: at });
   expect(result).toEqual({ reason: 'user_daily', retryAt: first + window,
     message: '你今天的生图次数用完了，请在明天04:01后再尝试吧～' });
 });
 
 test('a global daily limit can outlast a personal rolling window', () => {
-  const result = qqImageQuota(now, config, { imageStarts: Array(8).fill(now - window + minute) }, { images: 300 });
+  const result = qqImageQuota(now, config, { imageStarts: Array(windowImages).fill(now - window + minute) }, { images: 300 });
   expect(result?.reason).toBe('user_window');
   expect(result?.retryAt).toBe(Date.parse('2026-10-31T00:00:00+08:00'));
   expect(result?.message).toContain('明天00:00');

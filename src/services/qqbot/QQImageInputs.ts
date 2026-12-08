@@ -6,7 +6,7 @@ import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { QQRequest, qqDigest } from './QQPolicy';
 import { QQImageResult } from './QQImagePolicy';
-import { QQ_IMAGE_SOURCE_LIMIT, QQ_IMAGE_DOWNLOAD_BYTES, QQ_IMAGE_NORMALIZED_BYTES, QQ_IMAGE_TOTAL_BYTES,
+import { QQ_IMAGE_DOWNLOAD_BYTES, QQ_IMAGE_NORMALIZED_BYTES, QQ_IMAGE_TOTAL_BYTES,
   qqImageAttachmentUrl, qqImageReferenceId } from './QQImageInputPolicy';
 import { QQDiagnostic } from '../../core/admin/qqDiagnostics';
 import { QQDiagnosticError, qqDiagnostic, qqFailure } from './QQDiagnostics';
@@ -293,7 +293,7 @@ export class QQImageInputs {
 
   private async readSources(request: QQRequest, signal: AbortSignal, read: QQImageSourceRead): Promise<Buffer[]> {
     const input = request.imageInput;
-    if (request.scope !== 'group' || !input || input.urls.length > QQ_IMAGE_SOURCE_LIMIT) throw new Error('QQ source image unavailable');
+    if (request.scope !== 'group' || !input) throw new Error('QQ source image unavailable');
     signal.throwIfAborted();
     if (input.videoFrames) {
       if (!this.loadVideoFrames || input.invalid) throw qqFailure('image_prepare', 'image_unavailable');
@@ -302,7 +302,7 @@ export class QQImageInputs {
       const attachments = input.urls.length ?
         await this.readSources({ ...request, imageInput: { ...input, videoFrames: false } }, signal, read) : [];
       const images = [...attachments, ...await Promise.all(frames.map(bytes => this.normalize(bytes, signal)))];
-      if (images.length > QQ_IMAGE_SOURCE_LIMIT || images.reduce((total, image) => total + image.length, 0) > QQ_IMAGE_TOTAL_BYTES) {
+      if (images.reduce((total, image) => total + image.length, 0) > QQ_IMAGE_TOTAL_BYTES) {
         throw qqFailure('image_prepare', 'image_size');
       }
       return images;

@@ -17,6 +17,7 @@ export class AdminFeedbackSession {
   private attempts = 0;
   private queued = false;
   private songEvidencePath?: string;
+  private songIdentificationIssue?: string;
   private boundaryAttempts = 0;
   private sourceReads: string[] = [];
   private readonly originalStart: number;
@@ -101,8 +102,11 @@ export class AdminFeedbackSession {
     if (code !== 0) throw new AdminError('歌名检索未完成，原意见和当前成片保留');
     const marker = captured.split(/\r?\n/u).find(line => line.startsWith('ACTIVITY_SONG_IDENTIFICATION_RESULT '));
     if (!marker) throw new AdminError('歌名检索没有返回有效结果');
-    const result = JSON.parse(marker.slice('ACTIVITY_SONG_IDENTIFICATION_RESULT '.length));
+    const result: { identified?: unknown[]; evidencePath: string; unresolved?: Array<{ activityId: string; reason: string }> } =
+      JSON.parse(marker.slice('ACTIVITY_SONG_IDENTIFICATION_RESULT '.length));
     if (result.identified?.length) this.songEvidencePath = this.clips.checkedInput(result.evidencePath, ['.json']);
+    this.songIdentificationIssue = Array.isArray(result.unresolved) ? result.unresolved
+      .slice(0, 12).map(({ activityId, reason }) => `${activityId}：${reason}`).join('；') : undefined;
     const { evidencePath: _privatePath, ...summary } = result;
     return summary;
   }
@@ -117,7 +121,7 @@ export class AdminFeedbackSession {
     this.validate();
     const detail = this.clips.feedbackDetail(this.id), record = this.clips.record(this.id);
     if (detail.category !== 'clip' || !detail.media || !detail.cover || detail.pendingRebuild || record.pendingCut
-      || record.reviewPending || record.editorialExclusion) {
+      || record.reviewPending || record.editorialExclusion || detail.tags.length > 10) {
       this.output('\n上次反馈尚未完成成片，继续按保存的意见制作并复核。\n');
       return false;
     }
@@ -125,7 +129,7 @@ export class AdminFeedbackSession {
     try { this.assertEditorial(); } catch { return false; }
     const expected = { title: savedPlan.title || detail.title, description: savedPlan.description || detail.description,
       coverText: savedPlan.coverText || detail.coverText,
-      tags: Array.isArray((savedPlan as any).tags) ? (savedPlan as any).tags : detail.tags };
+      tags: this.edits.tags ?? (savedPlan as any).tags ?? detail.tags };
     if (detail.title !== expected.title || detail.description !== expected.description || detail.coverText !== expected.coverText
       || JSON.stringify(detail.tags) !== JSON.stringify(expected.tags)) {
       this.output('\n当前成片文案与上次保存的修改计划不一致，按当前版本重新处理反馈。\n');
@@ -198,11 +202,24 @@ export class AdminFeedbackSession {
     this.reviewed = false;
     this.update({ plan: { ...plan, ...(humanReview ? { reviewMode: 'human' } : {}) } });
     if (initial.category === 'clip') {
+      const record = this.clips.record(this.id), metadata = this.clips.metadata(record);
+      const tags: string[] = Array.isArray(this.edits.tags) ? [...this.edits.tags] : [...initial.tags];
+      if (!this.edits.tags && tags.length > 10) {
+        // Older feedback renders split compound game names. Restore only exact adjacent
+        // words supported by the saved selection, preserving order and all other tags.
+        const original = metadata.originalSelectionRejection?.tags;
+        for (const tag of Array.isArray(original) ? original : []) {
+          if (typeof tag !== 'string' || !tag.includes(' ') || tags.includes(tag)) continue;
+          const words = tag.split(/\s+/u);
+          const index = tags.findIndex((_, i) => words.every((word, j) => tags[i + j] === word));
+          if (index >= 0) tags.splice(index, words.length, tag);
+        }
+      }
+      if (tags.length > 10) throw new AdminError('当前投稿标签超过 10 个，请编辑标签后重试');
       const copy = { title: plan.title || initial.title, description: plan.description || initial.description,
         coverText: plan.coverText || initial.coverText,
-        tags: Array.isArray((this.edits as any).tags) ? (this.edits as any).tags : initial.tags };
+        tags };
       this.requestedTitle = copy.title as string;
-      const record = this.clips.record(this.id), metadata = this.clips.metadata(record);
       const sourceKind = plan.sourceKind || initial.evidence.sourceKind || (this.directFeedback ? 'live_speech' : undefined);
       if (!sourceKind && !record.pendingCut) throw new AdminError('需根据现有证据确认发言、转述或播放内容的归属');
       if (humanReview || this.directFeedback && initial.media && !metadata.selectionRejection && !initial.pendingRebuild && !record.pendingCut
@@ -260,7 +277,7 @@ export class AdminFeedbackSession {
           { action: 'restyle', publicName: plan.publicName, note: this.note }, 'activity', metadataPath));
       }
       if (initial.category === 'activity' && plan.useIdentifiedSongNames) {
-        if (!this.songEvidencePath) throw new AdminError('请先用歌名检索工具得到有歌词支持的识别结果');
+        if (!this.songEvidencePath) throw new AdminError(this.songIdentificationIssue || '请先用歌名检索工具得到有歌词支持的识别结果');
         await this.step('正在应用核验后的歌名和包装', bundleCommand(this.id, { action: 'restyle', titleEvidencePath: this.songEvidencePath, note: this.note }, 'activity', metadataPath));
       }
       if (!humanReview && !this.directFeedback && initial.category === 'game') throw new AdminError('游戏包需要专用完整成片审核；不能把自动分析登记为人工审核');

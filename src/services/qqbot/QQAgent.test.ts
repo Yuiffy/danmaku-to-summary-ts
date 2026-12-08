@@ -42,6 +42,16 @@ test('help is an agent decision and can answer without unnecessary tool executio
   const system = JSON.parse((transport.mock.calls as any)[0][1].body).messages[0].content;
   expect(system).not.toMatch(/未启用资料检索|可读当前视频|无工具/u);
 });
+
+test('carries an exchange-qualified stock reference into a prediction follow-up', async () => {
+  const transport = jest.fn(async () => response(final('先刷新港股 hk00100 行情，再按历史样本估计。')));
+  await createQQAnswerer(settings, undefined, transport as any)({ ...request, text: '你预测一下', chatContext: [
+    { version: 1, id: 'prior', appId: 'app', conversation: 'room', user: 'user', text: '港股 MINIMAX-W（00100）参考价 170.7 港元', createdAt: request.createdAt - 1000 }
+  ] }, signal());
+  const system = JSON.parse(transport.mock.calls[0][1].body).messages[0].content;
+  expect(system).toContain('hk00100');
+  expect(system).toContain('forecast_stock');
+});
 test('keeps evidence as untrusted data and honors cancellation before network IO', async () => {
   const read = jest.fn(async () => ({ evidenceId: 'ev1', date: '2026-10-27', time: '00:12:34', text: '明天继续玩' }));
   const close = jest.fn(async () => {});

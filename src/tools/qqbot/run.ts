@@ -29,6 +29,7 @@ import { createQQImageRejections } from '../../services/qqbot/QQImageRejectionRu
 import { qqDiagnostic } from '../../services/qqbot/QQDiagnostics';
 import { QQChatArchive } from '../../services/qqbot/QQChatArchive';
 import { QQKnowledgeBase, qqKnowledgeFile } from '../../services/qqbot/QQKnowledgeBase';
+import { QQStockMemory } from '../../services/qqbot/QQStockMemory';
 import type { QQBot, SendMessageOptions } from '@tencent-connect/qqbot-nodejs';
 import type { MediaFileType, MessageResponse } from '@tencent-connect/qqbot-nodejs';
 import type { QQImageResult } from '../../services/qqbot/QQImagePolicy';
@@ -175,6 +176,7 @@ export async function runQQBot(args: string[]): Promise<void> {
       baseUrl: 'https://api.bot.qq.com', tokenBaseUrl: 'https://api.bot.qq.com',
       userAgent: 'shikamochi-qqbot/0.1', reconnect: { maxAttempts: 10 }, logger: { info: () => {}, error: () => {} } });
     const records = new QQRecords(root, appId);
+    const stockMemory = new QQStockMemory(root, appId);
     const imageRejections = createQQImageRejections(root, appId, config.notificationConfigPath, { report,
       sendNotice: (request, text) => sendQQRejectionNotice(bot!, request, text, state, { now: Date.now,
         sleep, save: value => store.save(value), stopping: () => stopping,
@@ -282,7 +284,7 @@ export async function runQQBot(args: string[]): Promise<void> {
           tokens = Math.min(QQ_LIMITS.reservation, Math.max(1, agent.inputTokens + agent.outputTokens));
           report({ event: 'qq_agent_trace', requestId: question.key, scope: question.scope, agent });
           await records.write(question, { status: 'generating', agent });
-        }, mediaReady || request.videoFrame ? routeMedia : buildMediaTools(), chatArchive, localKnowledge, characters);
+        }, mediaReady || request.videoFrame ? routeMedia : buildMediaTools(), chatArchive, localKnowledge, characters, stockMemory);
         let generatedAnswer: string;
         try { generatedAnswer = await answer(request, signal); }
         catch (error) {

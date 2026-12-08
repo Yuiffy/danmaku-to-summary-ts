@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import { qqImagePackedBuffers, qqImagePacking, qqImagePackingNotice, qqImagePackingPrompt } from './QQImagePacking';
 
 test('packing covers every original and identity once, in order, within eight uploads for every allowed count', () => {
-  for (let sources = 0; sources <= 24; sources++) for (let references = 0; references <= 8; references++) {
+  for (const sources of [0, 1, 8, 12, 24, 40, 90]) for (const references of [0, 1, 8, 9, 18, 40]) {
     const plan = qqImagePacking(sources, references);
     expect(plan.sources.flat()).toEqual(Array.from({ length: sources }, (_, index) => index));
     expect(plan.references.flat()).toEqual(Array.from({ length: references }, (_, index) => index));
@@ -10,8 +10,8 @@ test('packing covers every original and identity once, in order, within eight up
     expect(plan.packed).toBe(sources + references > 8);
     expect(!!qqImagePackingNotice(sources, references)).toBe(plan.packed);
   }
-  expect(() => qqImagePacking(25, 0)).toThrow();
-  expect(() => qqImagePacking(1, 9)).toThrow();
+  expect(() => qqImagePacking(-1, 0)).toThrow();
+  expect(() => qqImagePacking(1, 9.5)).toThrow();
 });
 
 test('collages preserve every cell, singleton bytes, source numbering and reference separation', async () => {

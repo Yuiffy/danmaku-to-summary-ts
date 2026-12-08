@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from pathlib import Path
 import requests
@@ -247,11 +248,24 @@ def sync_registry_subtitle_result(bvid, result):
             if (clip.get("uploadState") or {}).get("bvid") != bvid:
                 continue
             state_path = Path(clip["statePath"])
-            state = registry_api.load_json(state_path, {})
-            for entry in (state.get("done") or {}).values():
-                if entry.get("bvid") == bvid:
-                    entry.update(result)
-            registry_api.save_json(state_path, state)
+            # Retention may remove the media directory after the upload registry
+            # has kept its clip record.  The subtitle task remains durable, while
+            # the old per-directory state file is no longer a writable sink.
+            # Keep the registry summary current and skip only that stale mirror.
+            if state_path.parent.exists():
+                try:
+                    state = registry_api.load_json(state_path, {})
+                    for entry in (state.get("done") or {}).values():
+                        if entry.get("bvid") == bvid:
+                            entry.update(result)
+                    registry_api.save_json(state_path, state)
+                except FileNotFoundError:
+                    # The directory can disappear between the existence check and
+                    # the atomic temporary-file write on Windows.
+                    print(f"[game-subtitle] state mirror disappeared: {state_path}", file=sys.stderr, flush=True)
+            else:
+                print(f"[game-subtitle] state mirror missing, keeping registry summary: {state_path}",
+                      file=sys.stderr, flush=True)
             clip["uploadState"].update(result); changed = True
         if changed:
             registry_api.save_json(registry_api.REGISTRY_PATH, registry)

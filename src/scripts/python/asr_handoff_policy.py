@@ -2,6 +2,18 @@
 import math
 
 
+def request_timeout_s(request, worker_timeout_s):
+    if request.get('op') != 'finish':
+        return worker_timeout_s
+    duration = request.get('recording_duration_s')
+    if type(duration) not in (int, float) or not 0 < duration < math.inf:
+        return worker_timeout_s
+    # Speaker and emotion processing can scan the whole recording. Budget
+    # 6 minutes per hour of audio, with a bounded extension for long jobs.
+    scaled_timeout = math.ceil(min(duration / 10, 3600))
+    return max(worker_timeout_s, scaled_timeout)
+
+
 def batch_settings(payload, device, low_impact=False, ultra_low_impact=False):
     if device == 'cpu':
         raw = payload.get('cpu_fallback') or {}
