@@ -243,6 +243,18 @@ async function renderGames(plan, options, config, files) {
     const absorbed = event => plan.events.some(parent => parent.id !== event.id
         && parent.verification?.decision === 'keep' && overlapSeconds(parent, event) >= (event.end - event.start) * .5);
     for (const event of plan.events) {
+        // An explicit operator verdict (a human watched the original boundary excerpts and accepted
+        // them) outranks a failed automatic review. It is accepted only with its own record and never
+        // rewrites the machinery's earlier verdict, which stays under automaticVerdict for audit.
+        const operatorReview = event.verification?.operatorBoundaryReview;
+        if (operatorReview?.version === 1 && operatorReview.authority === 'explicit_user_request'
+            && operatorReview.method === 'operator_confirmed_boundary' && event.verification.decision === 'keep'
+            && Number.isFinite(event.verification.start) && Number.isFinite(event.verification.end)
+            && event.verification.end > event.verification.start) {
+            event.start = event.verification.start; event.end = event.verification.end;
+            event.startObserved = true; event.endObserved = true; event.reviewIssues = [];
+            continue;
+        }
         const method = options.boundaryEvidenceMethod || config.ai.boundaryEvidenceMethod || 'independent_local_asr';
         if ([3, 4].includes(event.verification?.version) && event.verification.protocolVersion >= 11 && event.verification.protocolVersion <= PROTOCOL_VERSION
             && (event.verification.evidenceMethod || 'native_audio') === method
@@ -391,9 +403,18 @@ async function renderGames(plan, options, config, files) {
                 writeJsonAtomic(metadataPath, row);
                 const note = options.authorizationNote || config.authorizationNote;
                 if (note) {
+                    // An operator-confirmed boundary replaces the automatic verdict; the review step still
+                    // re-checks every media, subtitle, coverage and digest assertion, so it needs the
+                    // explicit waiver text that records what was and was not reviewed.
+                    const operatorBoundaries = plan.events.filter(e => e.verification?.operatorBoundaryReview?.version === 1);
+                    const waiver = operatorBoundaries.length ? operatorBoundaries.map(e => {
+                        const review = e.verification.operatorBoundaryReview;
+                        return `${e.id} ${e.start}-${e.end}（人工复核片段 ${(review.reviewedClipIds || []).join('/') || 'n/a'}，自动结论 ${e.verification.automaticVerdict?.decision || 'uncertain'}）`;
+                    }).join('; ') + ' 的边界由用户人工观看原始片段后确认，据此豁免依赖自动取证证据的边界/章节断言。' : '';
                     await execFileAsync(resolvePythonBin('python'), [path.join(scripts, 'stream_game_review.py'), '--metadata', metadataPath,
                         '--authorization-note', note, ...(config.autoUpload ? ['--automatic'] : [])],
-                    { windowsHide: true, shell: false, timeout: 600000, maxBuffer: 1024 * 1024 });
+                    { windowsHide: true, shell: false, timeout: 600000, maxBuffer: 1024 * 1024,
+                        env: { ...process.env, ...(waiver ? { DANMAKU_GAME_REVIEW_WAIVER: waiver } : {}) } });
                     Object.assign(row, JSON.parse(fs.readFileSync(metadataPath, 'utf8')));
                 }
                 bundles.push(row);

@@ -438,6 +438,14 @@ async function runQueueWorker(config, processJob, options = {}) {
                     .failedJob(claimed.entry || { attempts: 2 }, error, Date.now());
                 require('./clipping/candidate_subtitles').writeJsonAtomic(claimed.entryPath, failed);
                 fs.renameSync(claimed.entryPath, claimed.entryPath.replace(/\.working\.json$/i, `.${failed.status}.json`));
+                // A settled job used to leave only a temp-directory marker nobody watched.
+                if (failed.status === 'failed') {
+                    try {
+                        await require('./failed_job_notify').notifyFailedJob({ entry: failed, error, logPath: claimed.entry?.logPath });
+                    } catch {
+                        // Notification is best effort; the queue must keep draining.
+                    }
+                }
             }
         }
     } finally {
