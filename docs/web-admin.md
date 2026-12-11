@@ -144,6 +144,13 @@ Invoke-RestMethod http://127.0.0.1:3000/api/admin/health
 主配置不是有效配置的完整展开。常驻服务需要单独部署或重启后读取新配置，
 网页保存不会自动重启；源码 CLI 在下次调用时读取配置。
 
+Python 解释器由 `scripts/ecosystem.admin.config.js` 注入 `ADMIN_PYTHON` 与
+`CLIP_PYTHON_PATH`；配置加载时按 `CLIP_PYTHON_PATH`/`PYTHON_PATH` 优先、
+否则探测 PATH 上第一个能 `import requests` 的 `python`。这样即使管理服务由
+工具自带 shell（其 `python` 没有项目依赖）启动，管理任务也不会把整条链路指向
+裸解释器；直接 `pm2 restart danmaku-admin-api` 会丢掉这两个变量，需用
+`pm2 start scripts/ecosystem.admin.config.js --only danmaku-admin-api --update-env` 重启。
+
 ## 视频与手工任务
 
 ### 自动切片进度
