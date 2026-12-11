@@ -91,6 +91,11 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
   const processing = busy || titleBusy || !!subtitleJobId || feedbackActive(job) || !!detail?.uploadJob || detail?.clip.status === 'cancelling';
   const publicationComplete = !!detail && ['uploaded', 'queued', 'uploading'].includes(detail.clip.status);
   const feedbackFailed = !!job && ['failed', 'interrupted'].includes(job.status) && !publicationComplete;
+  const preUploadPeer = detail?.evidence?.preUploadPeerCoverage;
+  const peerCoveragePending = detail?.category === 'clip' && preUploadPeer?.status === 'needs_review'
+    && preUploadPeer?.decision?.failureKind !== 'platform_unavailable';
+  const peerCoverageOverrideNeeded = !publicationComplete && detail?.category === 'clip'
+    && (preUploadPeer?.status === 'covered' || peerCoveragePending);
   const restored = useRef(false);
   const observedJob = useRef<AdminJob>();
   const refreshDetail = resource.refresh;
@@ -301,8 +306,9 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
         : detail.uploadJob.submissionStarted ? <p role="status">已进入最终提交，请核对投稿回执。</p>
         : <CancelUpload clipId={id} onCancelled={resource.refresh} />)}
       <footer className="review-actions"><label>修改意见（可选）<textarea value={note} disabled={processing || publicationComplete} onChange={event => changeNote(event.target.value)} placeholder="没有问题直接点下方投稿。有修改再填写，例如：把字幕“建功”改成“建构”，标题保留。" rows={3} maxLength={1000} /></label>
-        <p className="muted">无需填写确认语。点击即授权投稿；有修改意见则先按意见修改，尚无成片或有待制作修订则先制作。命中同题时会先暂停并执行支持，复核后可勾选二次放行。进度与失败原因会显示在这里。</p>
-        {detail.category === 'clip' && detail.evidence.preUploadPeerCoverage?.status === 'covered' && !publicationComplete && <label className="check-label"><input type="checkbox" checked={peerCoverageOverride} onChange={event => setPeerCoverageOverride(event.target.checked)} />我已复核同题结果，仍要投稿</label>}
+        <p className="muted">无需填写确认语。点击即授权投稿；有修改意见则先按意见修改，尚无成片或有待制作修订则先制作。命中同题或同题证据待核时会先暂停，核对上方命中视频后可勾选二次放行并继续投稿。进度与失败原因会显示在这里。</p>
+        {detail.evidence.peerCoverageOverride && <p className="muted">上次人工放行：{detail.evidence.peerCoverageOverride.at} · {detail.evidence.peerCoverageOverride.note}</p>}
+        {peerCoverageOverrideNeeded && <label className="check-label"><input type="checkbox" checked={peerCoverageOverride} onChange={event => setPeerCoverageOverride(event.target.checked)} />{peerCoveragePending ? '我已人工核对命中视频，确认不构成同题覆盖，仍要投稿' : '我已核对命中视频，确认对方不是可替代的同题成片，仍要投稿'}</label>}
         <button className="primary" disabled={processing || publicationComplete} onClick={() => void act('feedback-publish', {}, note.trim() || '投')}>{detail.clip.status === 'uploaded' ? '已投稿' : publicationComplete ? '已加入投稿队列' : busy ? '正在提交…' : feedbackActive(job) ? '已提交，正在处理' : note.trim() ? feedbackFailed ? '按补充意见重试并投稿' : '按意见修改并投稿' : !detail.media || detail.pendingRebuild ? '按当前内容制作并投稿' : '没问题，直接投稿'}</button>
         <details><summary>高级操作</summary><div className="button-row">{detail.category === 'clip' && <button disabled={processing} onClick={() => void act('cut')}>只制作成片</button>}<button disabled={processing || !detail.media} onClick={() => void act('approve-review')}>只保存审核</button><button disabled={processing || detail.clip.status === 'uploaded'} onClick={() => void act('enqueue')}>只入队投稿</button>{detail.category === 'clip' && <button className="danger-link" disabled={processing || detail.clip.status === 'uploaded'} onClick={() => void act('exclude')}>排除</button>}</div></details>
       </footer>

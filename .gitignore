@@ -46,6 +46,7 @@ __pycache__/
 # local tool/runtime state
 .gemini/
 .claude/
+.workbuddy/
 /.playwright-mcp/
 /artifacts/
 data/runtime/

@@ -301,16 +301,29 @@ export class AdminFeedbackSession {
     if (detail.category === 'clip' && this.peerCoverageGate) {
       const peer = await this.peerCoverageGate.check(this.id, detail, this.output, value => this.update(value));
       if (peer.status === 'covered' && !this.peerCoverageOverride) {
+        this.update({ phase: '投稿前同题核查未通过（已暂停投稿）' });
         throw new AdminError(`已确认 B 站存在同题成片，已执行支持并暂停投稿：${peer.reason}`);
       }
       if (peer.status === 'needs_review') {
         if (this.directFeedback && peer.decision?.failureKind === 'platform_unavailable') {
           this.output(`\n投稿前 B 站同题核查调用失败，按本次反馈投稿授权继续入队：${peer.reason}\n`);
+        } else if (this.peerCoverageOverride && peer.decision?.failureKind !== 'platform_unavailable') {
+          // A human operator already inspected the listed peers and decided they are not a
+          // same-event substitute. Keep the evidence and the decision on an audit trail.
+          this.clips.recordPeerCoverageOverride(this.id, { status: peer.status, reason: peer.reason, note: this.note,
+            bvids: (peer.decision?.matches || []).map((match: any) => String(match?.bvid || '')).filter(Boolean) });
+          this.output(`\n人工已复核同题待核证据，按二次授权继续投稿：${peer.reason}\n`);
+        } else if (this.peerCoverageOverride) {
+          this.update({ phase: '投稿前同题核查不可用（不能人工放行）' });
+          throw new AdminError(`投稿前 B 站同题核查没有可用证据（检索或登录态不可用），不能人工放行，已暂停投稿：${peer.reason}`);
         } else {
+          this.update({ phase: '投稿前同题核查待人工复核（已暂停投稿）' });
           throw new AdminError(`投稿前 B 站同题核查未完成，已暂停投稿：${peer.reason}`);
         }
       }
       if (peer.status === 'covered' && this.peerCoverageOverride) {
+        this.clips.recordPeerCoverageOverride(this.id, { status: peer.status, reason: peer.reason, note: this.note,
+          bvids: (peer.decision?.matches || []).map((match: any) => String(match?.bvid || '')).filter(Boolean) });
         this.output('\n人工已复核同题结果，按二次授权继续投稿。\n');
       }
     }

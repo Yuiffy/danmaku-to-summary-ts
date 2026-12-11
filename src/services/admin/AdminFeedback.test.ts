@@ -397,6 +397,36 @@ it('pauses a direct feedback publication for covered peer content, then allows a
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review', 'enqueue']);
 });
 
+it('allows a reviewed override when pre-upload peer evidence is only pending human review', async () => {
+  const peerCoverageGate: PreUploadPeerCoverageGate = {
+    check: jest.fn(async () => ({ status: 'needs_review' as const, reason: '已发现疑似同题成片 BV1peer00002《矮人联盟合唱poker face》，但对方字幕不可用或不完整，待人工核查后决定是否自制', cached: false,
+      decision: { candidateId: '3354', inputDigest: 'digest', status: 'needs_review' as const,
+        failureKind: 'evidence_incomplete' as const, reason: '对方字幕不可用或不完整',
+        matches: [{ bvid: 'BV1peer00002', status: 'subtitle_unavailable', title: '矮人联盟合唱poker face' }] } }))
+  };
+  const f = fixture({}, undefined, true, peerCoverageGate);
+  f.feedback.submit('3354', f.input('投')); await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('待人工核查') });
+  expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review']);
+
+  f.feedback.submit('3354', { ...f.input('投'), peerCoverageOverride: true }); await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded', output: expect.stringContaining('人工已复核同题待核证据') });
+  expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review', 'enqueue']);
+  expect(f.clips.detail('3354').evidence.peerCoverageOverride).toMatchObject({ id: '3354', bvids: ['BV1peer00002'] });
+});
+
+it('refuses a reviewed override when the coverage lookup itself was unavailable', async () => {
+  const peerCoverageGate: PreUploadPeerCoverageGate = {
+    check: jest.fn(async () => ({ status: 'needs_review' as const, reason: 'B站查询冷却中，请稍后重试', cached: false,
+      decision: { candidateId: '3354', inputDigest: 'digest', status: 'needs_review' as const,
+        failureKind: 'platform_unavailable' as const, reason: 'B站查询冷却中，请稍后重试' } }))
+  };
+  const f = fixture({ title: '美甲建构', description: '讨论建构', coverText: '建构不是贱狗', sourceKind: 'live_speech' }, undefined, false, peerCoverageGate);
+  f.feedback.submit('3354', { ...f.input('按意见修改并投稿'), peerCoverageOverride: true }); await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('不能人工放行') });
+  expect(f.clips.detail('3354').evidence.peerCoverageOverride).toBeUndefined();
+});
+
 it('retries rendering under the same ID when the previous feedback left an unfinished rebuild', async () => {
   const f = fixture({}, undefined, true);
   const run = f.run.getMockImplementation()!;

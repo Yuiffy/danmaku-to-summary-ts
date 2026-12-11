@@ -235,7 +235,7 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
     const decisions = await runPeerCuration({ candidates: [candidate], settings: { ...policy, maxSearchQueries: Math.min(policy.maxSearchQueries, MAX_SEARCHES_PER_CHECK) },
       cookie, evidencePath, statePath: this.supportPath, support: true, skipEditorialAssessment: true,
       searchQueries: () => [query], searchPlan: () => [{ query, limit: 20, order: 'pubdate', page: 1 }], rerankPeers: true },
-      async (phase, prompt) => { update({ phase: `正在${phase}` }); return this.request(prompt); }, limitedApi);
+      async (phase, prompt) => { update({ phase: `投稿前同题核查 · ${phase}` }); return this.request(prompt); }, limitedApi);
     const decision = decisions[0] || { candidateId: candidate.id, inputDigest: digest(JSON.stringify(candidate)),
       status: 'needs_review', reason: 'B站同题核查没有返回有效结果' } as CoverageDecision;
     const evidenceSha256 = fs.existsSync(evidencePath) ? digest(fs.readFileSync(evidencePath, 'utf8')) : undefined;

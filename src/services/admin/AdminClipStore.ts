@@ -198,7 +198,8 @@ export class AdminClipStore {
         humanReview: metadata.humanReview, corrections: metadata.candidateSubtitles?.corrections || metadata.renderedSubtitles?.corrections,
         reviewPreview: metadata.reviewPreview, editorial: metadata.editorial, diagnostics: clip.failureReason,
         activityReview: metadata.activityReview, gameReview: metadata.gameReview, source: metadata.source, kind: metadata.kind, parts,
-        preUploadPeerCoverage: this.preUploadPeerCoverage(String(clip.id)) })
+        preUploadPeerCoverage: this.preUploadPeerCoverage(String(clip.id)),
+        peerCoverageOverride: this.latestPeerCoverageOverride(String(clip.id)) })
     };
   }
   feedbackDetail(id: string): ClipDetail {
@@ -233,6 +234,27 @@ export class AdminClipStore {
   preUploadPeerCoverage(id: string): any {
     const value = readJson(path.join(this.root, 'data/runtime/admin/peer-coverage', `${id}.json`), null);
     return value && typeof value === 'object' ? value : undefined;
+  }
+  /** Append-only audit trail for a human deciding to publish despite pending peer-coverage evidence. */
+  recordPeerCoverageOverride(id: string, record: { status: string; reason: string; note: string; bvids?: string[] }): any {
+    const saved = { at: new Date().toISOString(), id, status: record.status, reason: record.reason.slice(0, 500),
+      note: record.note.slice(0, 1000), bvids: (record.bvids || []).slice(0, 10) };
+    const directory = path.join(this.root, 'data/runtime/admin');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.appendFileSync(path.join(directory, 'peer-coverage-overrides.jsonl'), JSON.stringify(saved) + '\n');
+    return saved;
+  }
+  latestPeerCoverageOverride(id: string): any {
+    const file = path.join(this.root, 'data/runtime/admin/peer-coverage-overrides.jsonl');
+    if (!fs.existsSync(file)) return undefined;
+    const lines = readText(file, 4 * 1024 * 1024).split(/\r?\n/u).filter(Boolean);
+    for (let index = lines.length - 1; index >= 0; index--) {
+      try {
+        const row = JSON.parse(lines[index]);
+        if (row && String(row.id) === id) return row;
+      } catch { /* skip malformed audit rows */ }
+    }
+    return undefined;
   }
   peerCoverageHistory(limit = 80): { items: any[]; total: number } {
     const directory = path.join(this.root, 'data/runtime/peer_coverage/pre-upload');
