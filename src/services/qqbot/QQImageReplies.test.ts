@@ -462,6 +462,8 @@ test('batch pickup shares the five-reply allowance and leaves overflow for the n
   const requests: QQRequest[] = [];
   for (let index = 0; index < 6; index++) {
     const original = await f.submit(`original-${index}`); requests.push(original);
+    // This test covers pickup batching, not the rolling image window.
+    if (f.state.users[original.user]) f.state.users[original.user].imageStarts = [];
     f.advance(QQ_LIMITS.maxAgeMs + 1); await f.complete(original);
   }
   f.send.mockClear();

@@ -367,7 +367,7 @@ async function planClipsWithAIChunks(parsed, danmaku, info, totalDuration, confi
             OWN_STREAM_SOURCE_ATTRIBUTION_RULE,
             ...participantPromptLines(parsed.participantContext),
             `请直接找这个分段里所有可能值得本地 review 的切片：有趣、弹幕很多、弹幕很在意、体现${hostName}想法与众不同、${hostName}傻事，或弹幕觉得她傻/特别/有趣/可爱。`,
-            '不要只看关键词；弹幕密度、弹幕反应和上下文都要考虑。没有独立看点的片段降低优先级，但不要按内容类型一刀切排除。',
+            '不要只看关键词；弹幕密度、弹幕反应和上下文都要考虑。没有独立看点的片段降低优先级，但不要按内容类型一刀切排除。', ...(config.includeGameplayHighlights ? ['完整游戏录播与普通小切片并行：游戏实机中的主播反应、操作事故、解谜/卡关、角色互动和游戏内观点都可以作为普通小切片候选；不要因为 streamGameClips 会保留完整游戏录播而排除这些片段。'] : []),
             ...buildSelectionPolicyPromptLines(config.selectionPolicy, info?.roomId),
             'SenseVoice 情感和声音事件只能作为寻找反差、爆笑、惊讶、委屈等时刻的辅助线索；必须结合字幕确认具体内容，不能仅凭标签下结论。',
             `时长由内容完整性决定，不设固定最短或最长秒数；保留必要铺垫、发展、反应和收尾，不为凑时长截断或灌水，也不把无关话题拼成长片。一个分段最多返回${recallLimit}段，不要求填满，没有就返回空数组。`,
@@ -823,56 +823,9 @@ async function refineCandidatesWithAI(candidates, parsed, danmaku, info, config,
     }
 }
 
-async function planClipsWithStagedAI(
-    localCandidates,
-    parsed,
-    danmaku,
-    info,
-    totalDuration,
-    config,
-    rootConfig = {},
-    diagnostics = null,
-    emotionAnalysis = null,
-    streamerName = '岁己SUI'
-) {
-    const candidateLimit = Math.max(
-        Number(config.maxClips) || 50,
-        Number(config.ai?.maxCandidateLines) || 100
-    );
-    const chunkConfig = {
-        ...config,
-        recallOnly: true,
-        maxClips: candidateLimit
-    };
-    const modelCandidates = await planClipsWithAIChunks(
-        parsed,
-        danmaku,
-        info,
-        totalDuration,
-        chunkConfig,
-        rootConfig,
-        diagnostics,
-        emotionAnalysis,
-        streamerName
-    );
-    const pool = buildRecallCandidatePool(localCandidates, modelCandidates, config, diagnostics);
-    if (config.ai?.rankThenEdit?.enabled) {
-        const localDiagnostics = diagnostics || { requests: [], errors: [] };
-        const clips = await require('./clipping/ranked_editorial').rankThenEdit(pool, parsed, danmaku, info, config,
-            rootConfig, localDiagnostics, streamerName, refineCandidatesWithAI);
-        return { clips, pool, modelCandidates };
-    }
-    const clips = await refineCandidatesWithAI(
-        pool,
-        parsed,
-        danmaku,
-        info,
-        config,
-        rootConfig,
-        diagnostics,
-        streamerName
-    );
-    return { clips, pool, modelCandidates };
+function planClipsWithStagedAI(...args) {
+    const { planClipsWithStagedAI: plan, rankThenEdit } = require('./clipping/ranked_editorial');
+    return plan({ recall: planClipsWithAIChunks, refine: refineCandidatesWithAI, rank: rankThenEdit }, ...args);
 }
 
 function fallbackClipsFromCandidates(candidates, config, streamerLabel = '小岁') {
@@ -1460,7 +1413,7 @@ async function generateOwnStreamClipsInternal(options = {}) {
             topicClipper.loadAsrSpeakerSidecarForMediaPath(options.srtPath));
         parsed.participantContext = buildParticipantContext(rootConfig, info, parsed, danmaku, roster);
     }
-    const outputRoot = resolveClipOutputRoot(options.mediaPath, config);
+    const outputRoot = require('../core/media/OwnClipOutput.ts').resolveOwnClipOutput(resolveClipOutputRoot(options.mediaPath, config), options.mediaPath);
     fs.mkdirSync(outputRoot, { recursive: true });
     const timingRuntime = options.repairTiming ? require('./workflow-runtime').loadWorkflow('clipping/ownTimingRecovery') : null;
     if (timingRuntime) options.timingRecovery = timingRuntime.prepareOwnTimingRecovery(outputRoot, originalSource,
@@ -1701,7 +1654,7 @@ async function generateOwnStreamClipsInternal(options = {}) {
     } catch (error) {
         console.warn(`WeChat Work notification failed, local review kept: ${error.message}`);
     }
-    console.log(`Review list: ${reviewPath}`);
+    console.log(`Review list: ${reviewPath}`, `（${reviewResults.length} 条审核记录）`);
     return results;
 }
 

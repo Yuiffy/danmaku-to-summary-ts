@@ -152,8 +152,7 @@ async function renderCandidate(metadataPath, options, rootConfig = configLoader.
         }
         return result;
     } finally {
-        fs.closeSync(lock);
-        fs.unlinkSync(lockPath);
+        releaseCandidateLock(lock, lockPath);
     }
 }
 
@@ -164,6 +163,15 @@ async function approveHumanCandidate(metadataPath, metadata, options, rootConfig
         sourceKind: metadata.humanReview?.copyGrounding?.sourceKind,
         preparedCover: cover
     }, rootConfig);
+}
+
+function releaseCandidateLock(lock, lockPath) {
+    fs.closeSync(lock);
+    // The next run can reclaim stale locks. Preserve the original result or error.
+    try { fs.unlinkSync(lockPath); }
+    catch (error) {
+        if (error.code !== 'ENOENT') console.warn('Candidate lock cleanup failed:', lockPath, error.message);
+    }
 }
 
 function acquireCandidateLock(metadataPath, candidateId) {
@@ -241,7 +249,7 @@ function updateCandidate(metadataPath, options, rootConfig = configLoader.getCon
             edits: draft.edits, approval: draft.approval || null, copy: metadata.copy,
             uploadTags: metadata.upload.tags,
             cues: draft.cues.map((cue, index) => ({ number: index + 1, start: cue.start, end: cue.end, text: cue.text })) };
-    } finally { fs.closeSync(lock); fs.unlinkSync(lockPath); }
+    } finally { releaseCandidateLock(lock, lockPath); }
 }
 
 async function previewCandidate(metadataPath, options, rootConfig = configLoader.getConfig()) {
@@ -269,7 +277,7 @@ async function previewCandidate(metadataPath, options, rootConfig = configLoader
         return { candidateId: metadata.candidateId, status: metadata.status, copy: metadata.copy,
             candidateSrtPath: draft.path, candidateSrtSha256: draft.sha256, candidateRevision: draft.revision,
             reviewPreview: metadata.reviewPreview };
-    } finally { fs.closeSync(lock); fs.unlinkSync(lockPath); }
+    } finally { releaseCandidateLock(lock, lockPath); }
 }
 
 function refreshSourceReview(registryPath, reviewPath) {
@@ -317,4 +325,4 @@ if (require.main === module) {
     }).catch(error => { console.error(error.message); process.exitCode = 1; });
 }
 
-module.exports = { prepareCandidate, renderCandidate, refreshSourceReview, updateCandidate, previewCandidate, acquireCandidateLock };
+module.exports = { prepareCandidate, renderCandidate, refreshSourceReview, updateCandidate, previewCandidate, acquireCandidateLock, releaseCandidateLock };

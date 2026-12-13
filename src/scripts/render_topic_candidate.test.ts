@@ -234,13 +234,14 @@ describe('render held topic candidate by reserved ID', () => {
     expect(JSON.parse(fs.readFileSync(file)).status).toBe('pending_preflight');
   });
 
-  test('recovers the already rendered artifact without cutting or enqueuing again', async () => {
+  test.each([false, true])('recovers without recutting (lock cleanup blocked: %s)', async blocked => {
     metadata.mode = 'topic_candidate_manual_cut';
     metadata.status = 'success';
     metadata.candidateId = 17;
     metadata.output.mediaPath = path.join(dir, 'rendered.mp4');
     fs.writeFileSync(metadata.output.mediaPath, 'rendered');
     fs.writeFileSync(metadata.output.metadataPath, JSON.stringify(metadata));
+    if (blocked) jest.spyOn(fs, 'unlinkSync').mockImplementationOnce(() => { throw new Error('SAFE_DELETE_BULK_CONFIRM_REQUIRED'); });
     const cut = jest.spyOn(manual, 'cutTask');
     await renderCandidate(metadata.output.metadataPath, options, {});
     expect(cut).not.toHaveBeenCalled();

@@ -9,7 +9,7 @@ import { createQQImageTools } from './QQImageTools';
 import { createQQImageGenerator } from './QQImage';
 import { createQQAnswerer } from './QQAgent';
 import { QQInbound, QQRequest, QQ_PRIVATE_REPLY, qqDigest, qqRequest } from './QQPolicy';
-import { QQImageConfig } from './QQImagePolicy';
+import { QQImageConfig, QQ_IMAGE_QUOTE_MISSING_REPLY } from './QQImagePolicy';
 import { QQWorker } from './QQWorker';
 import { QQImageJobs } from './QQImageJobs';
 import { QQImageQueueInputs } from './QQImageQueueInputs';
@@ -61,6 +61,16 @@ test('ordinary authenticated image events survive restart and bind exact origina
   await expect(session.select('invented')).rejects.toThrow();
 });
 
+test('archives image URLs from a standalone merged-forward transcript for later recent-image selection', async () => {
+  const f = fixture();
+  const content = '[群聊的聊天记录] === 消息 1 === [发送者] 焪琦 [附件1] 类型:图片 文件名:a.jpg URL:https://multimedia.nt.qq.com.cn/a?rkey=one';
+  await f.recent.capture(message('merged', { attachments: undefined, content }));
+  const found = await f.recent.forRequest(question(), signal()).read();
+  expect(found.images).toHaveLength(1);
+  expect(found.images[0]).toMatchObject({ available: true, imageCount: 1 });
+  expect(f.download).toHaveBeenCalledWith('https://multimedia.nt.qq.com.cn/a?rkey=one', expect.anything());
+});
+
 test('group, application, future and expiry boundaries also hold across Shanghai midnight', async () => {
   const f = fixture();
   await f.recent.capture(message('older', { timestamp: new Date(at - QQ_RECENT_IMAGE_WINDOW_MS).toISOString() }));
@@ -108,6 +118,58 @@ test('explicit source images take priority and never fall back to historical can
   expect(tools.some(tool => tool.name === 'read_recent_images')).toBe(false);
   await tools.find(tool => tool.name === 'read_image_sources')!.execute({});
   expect(recent.read).not.toHaveBeenCalled();
+});
+
+test.each(['message-id', 'message-index'])('recovers the exact quoted attachment by %s even when newer images exist', async (reference) => {
+  const f = fixture();
+  await f.recent.capture(message('older', { msgIdx: reference === 'message-index' ? 'message-index' : undefined,
+    timestamp: new Date(at - 10000).toISOString() }));
+  await f.recent.capture(message('newer'));
+  const event = { msgType: 0, refMsgIdx: reference === 'message-id' ? 'older' : reference };
+  const request = question('变岁己', event);
+  await new QQRecentImages(root, appId, f.inputs).resolveQuote(request);
+  expect(await f.inputs.load(request, signal())).toEqual([png]);
+  expect(f.download).toHaveBeenCalledTimes(1);
+  expect(f.download.mock.calls[0][0]).toContain('/older?');
+  const otherGroup = question('变岁己', { ...event, groupOpenid: 'other-group' });
+  await f.recent.resolveQuote(otherGroup);
+  expect(otherGroup.imageInput).toBeUndefined();
+  expect(otherGroup.missingImageQuote).toBe(true);
+});
+
+test.each(['变岁己', '这个表情包画了什么？', '帮我看看这张图', '这是什么表情包？', '参考这个表情包画一张岁己'])
+('an attachment-free sticker quote asks for the image without using an unrelated recent result (%s)', async content => {
+  const f = fixture();
+  const original = question('生成星空图片');
+  const file = path.join(root, 'data/runtime/qqbot/records', appId, '2026-11-09', `${original.key}.png`);
+  await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, png);
+  await f.inputs.remember(original, { file, model: config.model, prompt: 'scene', sha256: qqDigest(png) }, { id: 'recent-bot-result' });
+  await f.recent.remember(original, '图片生成完成。', 'recent-bot-result');
+  const state = newQQState(appId), send = jest.fn(), answer = jest.fn(), acknowledge = jest.fn(), generate = jest.fn();
+  const worker = new QQWorker({ credentialsPath: 'unused', providerConfigPath: 'unused', dailyTokenBudget: 409600,
+    maxQueue: 20, maxUserQueue: 2, privateReply: QQ_PRIVATE_REPLY, images: config }, state, {
+    now: () => at, save: async () => {}, record: async () => {}, send, answer, acknowledge, image: generate,
+    sleep: async () => {}, report: () => {}, semanticMediaRouting: true,
+    resolveImageQuote: request => f.recent.resolveQuote(request)
+  });
+  const event = { msgType: 0, refMsgIdx: 'unavailable-sticker' };
+  expect(worker.receive(message('missing-image', { ...event, rawEventType: 'GROUP_AT_MESSAGE_CREATE', attachments: undefined, content }))).toBe(true);
+  await worker.idle();
+  expect(send).toHaveBeenCalledWith(expect.anything(), '我这边看不到你引用的表情包或图片。请把它作为图片发来，再艾特我。', undefined);
+  expect(answer).not.toHaveBeenCalled();
+  expect(acknowledge).not.toHaveBeenCalled();
+  expect(generate).not.toHaveBeenCalled();
+  expect(state.images).toBe(0);
+
+  const request = question('这个表情包画了什么？', event);
+  await f.recent.resolveQuote(request);
+  const tools = createQQImageTools(request, config, () => f.inputs.load(request, signal()), generate,
+    undefined, undefined, f.recent.forRequest(request, signal())).tools;
+  expect(tools.map(tool => tool.name)).not.toContain('read_recent_images');
+  expect(await tools.find(tool => tool.name === 'read_image_sources')!.execute({})).toEqual({
+    available: false, message: QQ_IMAGE_QUOTE_MISSING_REPLY
+  });
+  expect(f.download).not.toHaveBeenCalled();
 });
 
 test('a late bot image pickup indexes the original job file and can be found by another member', async () => {

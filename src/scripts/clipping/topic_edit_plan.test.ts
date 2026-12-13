@@ -60,6 +60,16 @@ test('plan cannot cite unseen continuation, drop public-copy evidence or survive
     expect(rejected[0].reason).toBe('public_copy_evidence_dropped');
 });
 
+test('copy cannot cite a comment in the gap between kept ranges, even outside an explicit drop', () => {
+    const rejected = [];
+    const clip = { ...bounds, candidateIndex: 7, topicEditPlan: raw, evidenceCueIds: ['G1'], evidenceDanmakuIds: ['D1'] };
+    const select = time => normalizeAiClips([clip], [{ index: 7, start: 10, end: 135 }], 145,
+        { requireTopicEditPlan: true }, '', evidence, [{ time, text: '第二只呢' }], null, null, rejected);
+    expect(select(70)).toHaveLength(0);
+    expect(rejected[0].reason).toBe('public_copy_evidence_dropped');
+    expect(select(92)).toHaveLength(1);
+});
+
 test('overlapping descriptions of kept speech retain it once; contradictory deletion still fails', () => {
     const shared = { ...raw, ranges: [
         { ...raw.ranges[0], endCueId: 'G4' }, { ...raw.ranges[2], startCueId: 'G4' }

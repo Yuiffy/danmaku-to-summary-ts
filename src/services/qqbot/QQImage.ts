@@ -76,7 +76,7 @@ export function createQQImageGenerator(root: string, appId: string, config: QQIm
       const format = qqImageOutputFormat(request.text), model = qqImageModel(request, config);
       const sources = preparedSources ?? (request.imageInput ? await inputs.loadForGeneration(request, signal, format === 'gif') : []);
       const { prompt, references, packing } = command ? qqImageCommandPlan(request, command, options, sources.length) : qqImagePlan(request, options, sources.length);
-      const fields = { model, prompt, n: '1', size: format === 'gif' ? '512x512' : qqImageLongComicRequested(request.text) ? '1024x1536' : '1024x1024', quality: config.quality, output_format: format };
+      const fields = { model, prompt, n: '1', size: format === 'gif' ? '512x512' : qqImageLongComicRequested(request.text) || sources.length > 8 ? '1024x1536' : '1024x1024', quality: config.quality, output_format: format };
       let body: FormData | string, headers: Record<string, string>;
       if (references.length || sources.length) {
         const form = new FormData();
@@ -136,7 +136,8 @@ export function createQQImageGenerator(root: string, appId: string, config: QQIm
       try { await handle.writeFile(output); await handle.sync(); } finally { await handle.close(); }
       await fs.rename(temporary, file);
       const collageNotice = qqImagePackingNotice(sources.length, references.length);
-      return { file, model, sha256: qqDigest(output), prompt, ...(format === 'gif' ? { format } : {}), ...(collageNotice ? { collageNotice } : {}) };
+      return { file, model, sha256: qqDigest(output), prompt, sourceHashes: sources.map(qqDigest),
+        ...(format === 'gif' ? { format } : {}), ...(collageNotice ? { collageNotice } : {}) };
     } catch (error) {
       throw new QQDiagnosticError(qqDiagnostic(error, stage, stage === 'image_decode' ? 'image_bytes' : 'unexpected', signal,
         { ...detail, elapsedMs: Math.max(0, Date.now() - started) }));

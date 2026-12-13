@@ -80,3 +80,12 @@ test('the alien-agent viewing alias binds the evidenced work across cover, publi
     expect(result.parts[0].title).toBe('《墨镜搭档抓外星人》 01/01');
     expect(result.copy.description).not.toContain('黑衣人');
 });
+
+test('gives the evidenced sequel its own public alias', () => {
+    const result = presentationFor({ recordedAt: '2026-10-25', streamerName: '岁己', streamTitle: '陪你看黑衣人2',
+        events: [{ id: 'movie', kind: 'watch', name: '黑衣人2' }] }, 'watch', [{ activityId: 'movie', sha256: 'two' }]);
+    expect(result.publicNames).toEqual([{ activityId: 'movie', name: '黑衣人2', publicName: '墨镜搭档再抓外星人' }]);
+    expect(result.copy.title).toBe('《墨镜搭档再抓外星人》｜2026.10.25');
+    expect(result.parts[0].title).toBe('《墨镜搭档再抓外星人》 01/01');
+    expect(result.copy.description).not.toContain('黑衣人');
+});

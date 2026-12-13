@@ -26,7 +26,8 @@ export const FEEDBACK_TOOLS = [
     coordinateComment: schema({ cue: { type: 'integer' }, content: { type: 'string', maxLength: 200 } }, ['cue', 'content']),
     corrections: { type: 'array', items: schema({ from: { type: 'string' }, to: { type: 'string' }, cue: { type: 'integer' } }, ['from', 'to']) },
     activityTitles: { type: 'array', items: schema({ activityId: { type: 'string' }, name: { type: 'string' }, sourceAlias: { type: 'string' },
-      segmentIndices: { type: 'array', items: { type: 'integer' } }, note: { type: 'string' } }, ['activityId', 'name', 'sourceAlias', 'segmentIndices', 'note']) }
+      segmentIndices: { type: 'array', items: { type: 'integer' } }, note: { type: 'string' } }, ['activityId', 'name', 'sourceAlias', 'segmentIndices', 'note']) },
+    publicName: { type: 'string', maxLength: 48 }
   }) }, ['plan'])),
   tool('enqueue_submission', '仅当本次当前版本复核通过且最终标题与修改计划一致时入队。必须实际调用成功才表示已入队。'),
   tool('report_blocked', '读完 reviewDetails 的具体理由和原文核查点，尝试修复现有证据可解决的问题后仍受阻时使用；保留意见和修改结果。', schema({ reason: { type: 'string', maxLength: 1000 } }, ['reason']))

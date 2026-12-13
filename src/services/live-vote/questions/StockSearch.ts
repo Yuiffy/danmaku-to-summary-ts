@@ -25,6 +25,19 @@ export function stockSymbol(value: unknown): string {
   throw new Error('Invalid stock symbol');
 }
 
+/** Extract only explicit exchange-qualified references from untrusted chat context. */
+export function explicitStockReferences(values: readonly string[]): string[] {
+  const result = new Set<string>();
+  for (const value of values) {
+    for (const match of value.normalize('NFKC').matchAll(/(?:\bhk\s*([0-9]{5})\b|\b([0-9]{5})\.HK\b|港股[^\n]{0,24}?\(([0-9]{5})\))/giu)) {
+      const code = match[1] || match[2] || match[3];
+      if (code) result.add(`hk${code}`);
+    }
+    for (const match of value.normalize('NFKC').matchAll(/\b((?:sh|sz|bj)[0-9]{6})\b/giu)) result.add(match[1].toLowerCase());
+  }
+  return [...result].slice(0, 3);
+}
+
 function numeric(value: string | undefined): number | null {
   if (!value || !/^-?\d+(?:\.\d+)?$/u.test(value)) return null;
   const number = Number(value);

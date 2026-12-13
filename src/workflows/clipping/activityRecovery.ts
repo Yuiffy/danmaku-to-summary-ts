@@ -65,10 +65,24 @@ export async function resumeVerifiedPart<T extends { bytes: number; sha256: stri
   return result;
 }
 
+/**
+ * A review hold means the pipeline reached a decision it refuses to make alone:
+ * the same transcript, frames and model verdicts cannot change on a replay, so
+ * spending two more full ASR+vision passes only delays the human who can settle it.
+ */
+export function reviewHoldFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /Game media review unresolved|remain(?:s)? unresolved|remain(?:s)? uncertain|needs clarification|would omit visible live gameplay|has not been independently verified|is not ready|titles? remain|Activity media verification HTTP 400|unseen source citations/u
+    .test(message);
+}
+
 /** Bounded job retries survive process restart; review holds are successful jobs. */
 export function failedJob(entry: Record<string, any>, error: unknown, now: number): Record<string, any> {
   const attempts = Number(entry.attempts || 0) + 1;
-  return { ...entry, attempts, status: attempts >= 3 ? 'failed' : 'pending',
+  const hold = !transientActivityFailure(error) && reviewHoldFailure(error);
+  const settled = attempts >= 3 || hold;
+  return { ...entry, attempts, status: settled ? 'failed' : 'pending',
+    ...(hold ? { failureKind: 'review_hold' } : {}),
     lastError: error instanceof Error ? error.message : String(error),
     updatedAt: new Date(now).toISOString(), nextAttemptAt: now + (attempts === 1 ? 60_000 : 300_000) };
 }

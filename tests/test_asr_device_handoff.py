@@ -4,16 +4,18 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+from queue import Empty
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/scripts/python'))
 from asr_device_handoff import HandoffInterrupted, ModelWorker, transcribe_handoff
 from asr_handoff_checkpoint import Checkpoint, checkpoint_lock
-from asr_handoff_policy import BoundaryPolicy, batch_settings, settings, supported
+from asr_handoff_policy import BoundaryPolicy, batch_settings, request_timeout_s, settings, supported
 from asr_handoff_resources import ResourceMonitor
 from live_asr_cache import atomic_json, cache_path, model_spec, source_identity
 
@@ -32,6 +34,28 @@ ULTRA_BUSY = {**SHARED, 'memory_pressure': True, 'external_util_pct': 95,
 
 
 class HandoffTests(unittest.TestCase):
+    def test_finish_deadline_has_base_floor_and_bounded_extension(self):
+        for duration, expected in [(None, 600), (float('inf'), 600), (-1, 600),
+                                   (3600, 600), (26865.883, 2687), (86400, 3600)]:
+            with self.subTest(duration=duration):
+                self.assertEqual(request_timeout_s({'op': 'finish', 'recording_duration_s': duration}, 600), expected)
+        self.assertEqual(request_timeout_s({'op': 'finish', 'recording_duration_s': 86400}, 4000), 4000)
+
+    def test_worker_finish_deadline_scales_without_extending_window_deadline(self):
+        worker = ModelWorker.__new__(ModelWorker)
+        worker.timeout = 600
+        worker.process = SimpleNamespace(stdin=Mock())
+        worker.responses = Mock()
+        worker.responses.get.side_effect = [Empty, {'segments': []}]
+        clock = SimpleNamespace(monotonic=Mock(side_effect=[0, 601, 601, 602]))
+        with patch('asr_device_handoff.time', clock):
+            self.assertEqual(worker.request({'op': 'finish', 'recording_duration_s': 26865.883}), {'segments': []})
+
+        worker.responses.get.side_effect = Empty
+        clock.monotonic.side_effect = [0, 601, 601]
+        with patch('asr_device_handoff.time', clock), self.assertRaises(TimeoutError):
+            worker.request({'op': 'window', 'recording_duration_s': 26865.883})
+
     def test_only_explicit_standard_paraformer_can_handoff(self):
         base = {'backend': 'paraformer', 'device_handoff': {'enabled': True}}
         self.assertTrue(supported(base))
@@ -264,6 +288,8 @@ class HandoffTests(unittest.TestCase):
             def abort(self): events.append(('abort', self.device))
             def request(self, value, **_):
                 if value['op'] == 'finish':
+                    if value.get('recording_duration_s') != duration:
+                        raise AssertionError('Finish must carry the full probed duration, including reused audio')
                     events.append(('finish', self.device))
                     return {'chunks': value['chunks'], 'timings': value['timings'],
                             'speaker_policy': value.get('speaker_processing_policy')}

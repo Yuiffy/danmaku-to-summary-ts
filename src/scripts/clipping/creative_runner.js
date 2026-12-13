@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { loadWorkflow } = require('../workflow-runtime');
 const { writeJsonAtomic } = require('./candidate_subtitles');
-const { creativeSettings, speechForCreative, validateMoments, validateCreativePlan, STICKERS, SOUNDS, FILTERS } = require('./creative_plan');
+const { creativeSettings, speechForCreative, validateMoments, STICKERS, SOUNDS, FILTERS } = require('./creative_plan');
 const { loadCreativeAssets, assetChoices, soundId } = require('./creative_assets');
 const { rotateLaughter, isLaughter } = require('./creative_profile');
 
@@ -463,7 +463,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                     ...(sound.followCueEnd !== undefined ? { followCueEnd: sound.followCueEnd } : {}) } } : effect;
             });
             raw = preferredLaugh(raw);
-            plan = validateCreativePlan(raw, moments, sourceId, duration, limits, assets);
+            validateDraft(raw);
         }
         const detailTargets = raw.effects.filter(row => row.zoom?.target === 'detail' && !row.faceInset);
         if (compact && detailTargets.length) {
@@ -498,7 +498,6 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                 adapted = apply(response);
             }
             raw = adapted;
-            plan = validateCreativePlan(raw, moments, sourceId, duration, limits, assets);
             history.push({ stage: 'retained_faces', origin: previousFaces ? 'approved_source_boxes' : 'model', response });
         }
         // A laugh the operator named by quoting its line outranks both the visual pass and
@@ -752,7 +751,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                 let repair;
                 try {
                     repair = await request('qa-repair', 'repairs',
-                        '依据独立成片审核意见做最小修复，只允许移除造成问题的可选filter、sticker、zoom、faceInset或focusInset。'
+                        '依据独立成片审核意见做最小修复，只允许移除造成问题的可选filter、sticker、zoom、faceInset、focusInset或danmaku。'
                         + (options.creativeChatInset === true
                             ? '本次运营明确要求保留人脸窗与真实聊天行放大；只有聊天行截断、遮住人脸或底部对白字幕时才删除focusInset，不能仅因聊天列被放大而删除。'
                             : '放大框错位、挡住关键物体或裁切错误时，删除相应放大字段以恢复该节点原画面；')

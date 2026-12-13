@@ -144,7 +144,7 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
       host: String(record.streamerName || ''), source, start: window.start, end: window.end,
       title: String(detail.title || record.title || ''), cues };
     const sourceSrtSha256 = createHash('sha256').update(text).digest('hex');
-    const policyVersion = 'pre-upload-peer-v2';
+    const policyVersion = 'pre-upload-peer-v3';
     const key = digest(JSON.stringify({ policyVersion, sourceSrtSha256,
       sourceWindow: window, roomId: candidate.roomId, host: candidate.host,
       title: candidate.title, description: String(detail.description || '').slice(0, 1000),
@@ -188,7 +188,7 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
 
     if (!cookie.trim()) {
       const decision: CoverageDecision = { candidateId: candidate.id, inputDigest: digest(JSON.stringify(candidate)),
-        status: 'needs_review', reason: 'B站登录态不可用，不能认定没有同题切片' };
+        status: 'needs_review', failureKind: 'platform_unavailable', reason: 'B站登录态不可用，不能认定没有同题切片' };
       const entry = await this.persistDecision(key, id, candidate, sourceSrtSha256, decision, undefined);
       return this.result(entry, false);
     }
@@ -200,7 +200,7 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
     const limitedApi: PeerApi = { ...baseApi,
       read: async video => {
         const cachedState = this.state(), cached = cachedState.peerDetails?.[video.bvid], at = this.now();
-        if (cached && at - cached.fetchedAt < PEER_DETAIL_TTL_MS) return clone(cached.video) as any;
+        if (cached && cached.video.duration > 0 && at - cached.fetchedAt < PEER_DETAIL_TTL_MS) return clone(cached.video) as any;
         const detail = await baseApi.read(video);
         if (!detail) return detail;
         const latest = this.state();
@@ -235,7 +235,7 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
     const decisions = await runPeerCuration({ candidates: [candidate], settings: { ...policy, maxSearchQueries: Math.min(policy.maxSearchQueries, MAX_SEARCHES_PER_CHECK) },
       cookie, evidencePath, statePath: this.supportPath, support: true, skipEditorialAssessment: true,
       searchQueries: () => [query], searchPlan: () => [{ query, limit: 20, order: 'pubdate', page: 1 }], rerankPeers: true },
-      async (phase, prompt) => { update({ phase: `正在${phase}` }); return this.request(prompt); }, limitedApi);
+      async (phase, prompt) => { update({ phase: `投稿前同题核查 · ${phase}` }); return this.request(prompt); }, limitedApi);
     const decision = decisions[0] || { candidateId: candidate.id, inputDigest: digest(JSON.stringify(candidate)),
       status: 'needs_review', reason: 'B站同题核查没有返回有效结果' } as CoverageDecision;
     const evidenceSha256 = fs.existsSync(evidencePath) ? digest(fs.readFileSync(evidencePath, 'utf8')) : undefined;

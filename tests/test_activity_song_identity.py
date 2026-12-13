@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src' / 'scripts'))
-from activity_song_identity import check_catalog_title
+from activity_song_identity import check_catalog_title, match_length
 
 
 class SongIdentityTest(unittest.TestCase):
@@ -23,6 +23,11 @@ class SongIdentityTest(unittest.TestCase):
         item, event, rows = self.fixture()
         self.assertIsNone(check_catalog_title(item, event, rows))
         self.assertNotIn('approved', item)
+
+    def test_short_lyrics_require_an_exact_phrase_and_longer_lyrics_use_ordered_overlap(self):
+        self.assertEqual(match_length('我想念你的笑', '想念你的笑'), 5)
+        self.assertEqual(match_length('我很想念你的微笑', '想念你的笑'), 0)
+        self.assertEqual(match_length('no further hesitation', 'No Further hesitation,不再继续犹豫'), 19)
 
     def test_rejects_tampered_lyrics_title_reference_or_source(self):
         item, event, rows = self.fixture()

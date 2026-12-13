@@ -5,7 +5,7 @@ import { AdminConfigStore } from './AdminConfigStore';
 import { AdminClipStore, AssetKind } from './AdminClipStore';
 import { AdminJobs } from './AdminJobs';
 import { AdminError, readJson } from './AdminFiles';
-import { clipCommand, queueCommand, manualCommand, bundleCommand } from './AdminCommandPolicy';
+import { clipCommand, queueCommand, manualCommand, bundleCommand, suiButtonCommand } from './AdminCommandPolicy';
 import { initialReminderState, validateReminderState } from '../live-vote/reminders/ReminderPolicy';
 import { ReminderCommandInbox } from '../live-vote/reminders/ReminderCommands';
 import { AdminQueries } from '../live-vote/question-lab/AdminQueries';
@@ -27,6 +27,8 @@ import { AdminAsrStatus } from './AdminAsrStatus';
 import { AdminClipProgress } from './AdminClipProgress';
 import { AdminQQKnowledge } from './AdminQQKnowledge';
 import { AdminAIVideoQueue } from './AdminAIVideoQueue';
+import { AdminSuiButton } from './AdminSuiButton';
+import { AdminSuiButtonCatalog } from './AdminSuiButtonCatalog';
 
 export interface AdminAdapters {
   configs: AdminConfigStore;
@@ -48,6 +50,8 @@ export interface AdminAdapters {
   asr?: AdminAsrStatus;
   clipProgress?: AdminClipProgress;
   aiVideoQueue?: AdminAIVideoQueue;
+  suiButtons?: AdminSuiButton;
+  suiButtonCatalog?: AdminSuiButtonCatalog;
 }
 export function createAdminServer(adapters: AdminAdapters, token: string): Express {
   if (token.length < 32) throw new Error('管理服务需要至少 32 字符的访问令牌');
@@ -180,6 +184,49 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   app.get('/clips', (req, res) => res.json(adapters.clips.list({ search: String(req.query.search || ''), status: String(req.query.status || ''), room: String(req.query.room || ''), page: String(req.query.page || '1'), feedbackStatus: String(req.query.feedbackStatus || '') },
     id => adapters.jobs.feedbackStatus(id))));
   app.get('/clips/:id', (req, res) => res.json(adapters.clips.detail(req.params.id, Number(req.query.part || 1))));
+  app.put('/clips/:id/song-review', (req, res) => {
+    adapters.clips.updateSongReview(req.params.id, req.body);
+    res.json({ saved: true });
+  });
+  const suiButtons = () => { if (!adapters.suiButtons) throw new AdminError('岁己按钮队列未配置', 503); return adapters.suiButtons; };
+  const suiButtonCatalog = () => { if (!adapters.suiButtonCatalog) throw new AdminError('按钮网站仓库未配置', 503); return adapters.suiButtonCatalog; };
+  app.get('/sui-buttons', (_req, res) => res.json(suiButtons().list()));
+  app.post('/sui-buttons', (req, res) => res.status(201).json({ task: suiButtons().add(req.body) }));
+  app.get('/sui-buttons/catalog', (_req, res) => res.json(suiButtonCatalog().view()));
+  app.get('/sui-buttons/catalog/asset', (req, res) => res.sendFile(suiButtonCatalog().asset(req.query.path)));
+  app.get('/sui-buttons/catalog/waveform', (req, res) => res.sendFile(suiButtonCatalog().waveform(req.query.path)));
+  app.post('/sui-buttons/catalog/actions', (req, res) => {
+    const action = String(req.body?.action || '');
+    if (action === 'add-group') { res.json(suiButtonCatalog().addGroup(req.body)); return; }
+    if (action === 'remove-group') { res.json(suiButtonCatalog().removeGroup(req.body?.category)); return; }
+    if (action === 'remove-voice') { res.json(suiButtonCatalog().removeVoice(req.body?.category, req.body?.name)); return; }
+    if (action === 'publish') { res.status(202).json(suiButtonCatalog().publish(req.body?.message)); return; }
+    throw new AdminError('按钮网站管理操作无效');
+  });
+  app.get('/sui-buttons/:id', (req, res) => res.json(suiButtons().detail(req.params.id)));
+  app.get('/sui-buttons/:id/assets/:kind', (req, res) => {
+    if (!['source', 'audio', 'output'].includes(req.params.kind)) throw new AdminError('按钮素材类型无效', 404);
+    res.sendFile(suiButtons().asset(req.params.id, req.params.kind as 'source' | 'audio' | 'output'));
+  });
+  app.post('/sui-buttons/:id/actions', (req, res) => {
+    const id = req.params.id, action = req.body?.action;
+    if (action === 'prepare-source') {
+      const command = suiButtonCommand(id, { action: 'prepare-sui-button' });
+      res.status(202).json(adapters.jobs.submit(command, () => { suiButtons().detail(id); })); return;
+    }
+    if (action === 'approve-source') {
+      suiButtons().updateSourceReview(id, req.body);
+      const command = suiButtonCommand(id, { ...req.body, action: 'cut-sui-button' });
+      res.status(202).json(adapters.jobs.submit(command, () => { suiButtons().detail(id); })); return;
+    }
+    if (action === 'approve-audio') {
+      suiButtons().assertRevision(id, req.body?.revision);
+      const command = suiButtonCommand(id, { ...req.body, action: 'approve-sui-button' });
+      res.status(202).json(adapters.jobs.submit(command, () => { suiButtons().assertRevision(id, req.body?.revision); })); return;
+    }
+    if (action === 'reject') { suiButtons().assertRevision(id, req.body?.revision); res.json({ task: suiButtons().reject(id, req.body.note) }); return; }
+    throw new AdminError('按钮任务操作无效');
+  });
   const titles = () => { if (!adapters.titles) throw new AdminError('标题候选未配置', 503); return adapters.titles; };
   app.get('/title-stats', (_req, res) => res.json(titles().stats()));
   app.get('/clips/:id/titles', (req, res) => res.json(titles().view(req.params.id)));

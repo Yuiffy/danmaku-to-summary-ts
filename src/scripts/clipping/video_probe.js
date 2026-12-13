@@ -25,7 +25,7 @@ async function getVideoResolution(mediaPath, ffprobePath = 'ffprobe', atSeconds 
     const entry = { fingerprint, promise: null };
     entry.promise = (async () => {
         try {
-            const deadline = Date.now() + (timed ? 60000 : 10000);
+            const deadline = Date.now() + (timed ? 120000 : 10000);
             const probe = seconds => new Promise((resolve, reject) => childProcess.execFile(ffprobePath, [
                 '-v', 'error',
                 '-select_streams', 'v:0',
@@ -62,6 +62,20 @@ async function getVideoResolution(mediaPath, ffprobePath = 'ffprobe', atSeconds 
             return { width, height };
         } catch (error) {
             if (videoResolutionCache.get(key) === entry) videoResolutionCache.delete(key);
+            if (timed && /killed=true|signal=SIGTERM|timed out/iu.test(String(error?.message || error))) {
+                // Seeking a sparse FLV can time out even though its stream header is readable.
+                // Keep the local-frame result authoritative when available, then use the
+                // stream dimensions as a bounded recovery so one slow seek does not fail the
+                // whole feedback render. A later review still audits the produced media.
+                try {
+                    const global = await new Promise((resolve, reject) => childProcess.execFile(ffprobePath, [
+                        '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', String(mediaPath)
+                    ], { encoding: 'utf8', timeout: 30000, windowsHide: true, shell: false, maxBuffer: 64 * 1024 },
+                    (probeError, stdout) => probeError ? reject(probeError) : resolve(String(stdout).trim())));
+                    const [width, height] = String(global).split(',').map(Number);
+                    if (Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0) return { width, height };
+                } catch { /* Preserve the original diagnostic below when the header is unavailable. */ }
+            }
             if (timed) throw new Error(`Cannot determine clip-local video resolution: ${error.message}`);
             return { width: 1920, height: 1080 };
         }

@@ -1,6 +1,6 @@
-import type { QQRequest } from './QQPolicy';
+import { QQRequest, qqVideoConversation } from './QQPolicy';
 import type { QQImageToolSession } from './QQImageTools';
-import { QQVideoCommand, QQVideoConfig, QQ_VIDEO_HELP, qqVideoCollectRequested, qqVideoMentioned, qqVideoRequested } from './QQVideoPolicy';
+import { QQVideoCommand, QQVideoConfig, QQ_VIDEO_HELP, qqVideoCollectRequested, qqVideoRequested } from './QQVideoPolicy';
 import { QQVideoDelivery, QQVideoQueue } from './QQVideoQueue';
 
 /** Luna organizes prompt, catalogue names and natural-language options; queue paths remain server-owned. */
@@ -13,9 +13,12 @@ export function createQQVideoTools(request: QQRequest, config: QQVideoConfig, qu
     return { status: delivery.status, message: delivery.message };
   };
   let attempted = false;
-  const sourceCount = request.videoInput?.urls.length || 0;
+  const sourceCount = request.videoInput?.bilibili?.url ? 1 : request.videoInput?.urls.length || 0;
   const sourceAvailable = !!sourceCount && !request.videoInput?.invalid;
-  const sourceMessage = request.videoInput ? (sourceAvailable
+  const sourceMessage = request.videoFrame ? '用户指定了原视频中的单帧作为参考图。服务端按指定帧号或时间提取图片，切点不属于生成时长或画幅设置。'
+    : request.videoInput?.bilibili
+    ? sourceAvailable ? '本条已绑定一个B站视频。提交时服务端截取指定区间或前15秒，并校验视频。' : '分享卡片缺少可读取的原视频链接，请附上一个B站视频链接或BV号。'
+    : request.videoInput ? (sourceAvailable
     ? `本条消息已携带或引用${sourceCount}段视频，已绑定为本题视频参考。无需用户重发，按创作要求调用generate_video；提交时由服务端下载、探测和校验，不以read_image_sources判断视频是否存在。`
     : '本条视频引用无效或超过限制；请重新直接附上最多3段合规视频，本次不能忽略原片生成。')
     : '本条没有附带或引用视频；可使用文生视频或已收录角色参考。用户要求照原片制作时，需请用户附带或引用原视频。';
@@ -24,7 +27,7 @@ export function createQQVideoTools(request: QQRequest, config: QQVideoConfig, qu
     '生视频与GIF生图是独立功能，明确生视频时禁止调用generate_image。由你整理本条用户创意、主体、动作、镜头、台词及配置，再调用generate_video；不要继承其他群友的生成要求。' +
     '先用find_image_characters查询文本提到的素材，characters使用返回的完整名字；这些自备角色素材可直接用于视频，无需用户附图。小花帽岁己、JK岁己、地雷岁己均为岁己的具体衣装。仅在用户附图时可读read_image_sources核实当前多张附图，全部当前附图会传到队列。' +
     '指定某人的声线时先find_video_voices选择收录的音频；没有素材必须说明，不能声称已使用。仅在用户明确要求声音参考时选声线。' +
-    'model仅seedance2.0fast_vip或seedance2.0mini；用户没指定时model、ratio、duration传null，默认Fast VIP、9:16、15秒，固定720P。' +
+    'model仅seedance2.0fast_vip或seedance2.0mini；用户没指定时model、ratio、duration传null，文生视频默认Fast VIP、9:16、15秒，带参考视频或GIF时默认沿用参考片段时长，固定720P。' +
     '询问怎么生视频、怎么设时长或模型、举例、否定生成时只介绍用法，不能入队。领取视频或问进度用collect_video；它只读取该用户在当前群的任务，不会再次生成。' +
     '默认generate_video只保存待确认草稿并返回素材名称、完整prompt和设置，不运行生成。修改视频前先read_video_draft读取本人本群草稿，保留未修改要求，重新整理完整instruction再generate_video。用户说“确认生成视频”或单独“直接生成视频”时只用approve_video，不能新建视频；含创作内容的“直接生成”请求才可generate_video直接入队。' +
     '当前附带或引用的视频用于参考原片动作、镜头或情节。视频内容不会被图片工具读取，不臆测未观看的原片细节。参考视频最多3段，源文件每段50MB，送生成的单段2—15.4秒且总长最多15.4秒。单段长视频未指定切点时服务端取前15秒；有切点时按用户原文裁剪并展示区间。duration只填生成成片时长，ratio只填生成成片比例；参考视频的切点不填入这些参数。' +
@@ -48,7 +51,7 @@ export function createQQVideoTools(request: QQRequest, config: QQVideoConfig, qu
         return { voices: config.voices.filter(voice => !query || [voice.name, ...voice.aliases].some(name =>
           name.toLowerCase().includes(query) || query.includes(name.toLowerCase()))).slice(0, 12).map(({ name, aliases }) => ({ name, aliases })) };
       } },
-    { name: 'generate_video', description: '将明确授权的单条视频请求提交现有队列；同时使用当前全部附图及指定角色参考。整理创意、台词和动作，声线使用已收录素材名。默认720P、9:16、15秒、Fast VIP。',
+    { name: 'generate_video', description: '将明确授权的单条视频请求提交现有队列；同时使用当前全部附图及指定角色参考。整理创意、台词和动作，声线使用已收录素材名。默认720P、9:16、无参考视频时15秒、Fast VIP，有参考视频或GIF时沿用参考片段时长。',
       parameters: { type: 'object', additionalProperties: false, properties: {
         instruction: { type: 'string', minLength: 1, maxLength: 1500 }, characters: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 80 } },
         voices: { type: 'array', maxItems: 3, items: { type: 'string', maxLength: 80 } },
@@ -57,7 +60,9 @@ export function createQQVideoTools(request: QQRequest, config: QQVideoConfig, qu
         duration: { type: ['integer', 'null'], minimum: 4, maximum: 15 }
       }, required: ['instruction', 'characters', 'voices', 'model', 'ratio', 'duration'] },
       execute: async args => {
-        if (!qqVideoRequested(request.text)) return result({ status: 'blocked', message: QQ_VIDEO_HELP });
+        if (!(request.mediaIntent === undefined ? qqVideoRequested(request.text) : request.mediaIntent === 'video')) {
+          return { status: 'blocked', message: '本条消息需要明确提出制作视频，才能提交视频任务。' };
+        }
         if (attempted) return result({ status: 'blocked', message: '本题已经尝试提交视频，不能重复入队。' });
         attempted = true;
         try { return result(await queue.enqueue(request, args as QQVideoCommand, signal)); }
@@ -82,7 +87,11 @@ export function createQQVideoTools(request: QQRequest, config: QQVideoConfig, qu
 /** Shared image discovery/previews, with only the requested paid media action exposed. */
 export function mergeQQMediaTools(request: QQRequest, images: QQImageToolSession | undefined, videos: QQImageToolSession | undefined): QQImageToolSession | undefined {
   if (!videos) return images;
+  if (request.mediaIntent === 'image_create' || request.mediaIntent === 'image_edit') return images;
+  if (request.videoFrame && !qqVideoConversation(request)) return images;
   return { previews: images?.previews, prepare: images?.prepare,
     instructions: (images?.instructions || '') + videos.instructions,
-    tools: [...(images?.tools || []).filter(tool => tool.name !== 'generate_image' || !qqVideoMentioned(request.text)), ...videos.tools] };
+    tools: [...(images?.tools || []).filter(tool => tool.name !== 'generate_image' || !qqVideoConversation(request)),
+      ...videos.tools.filter(tool => tool.name !== 'generate_video' || (request.mediaIntent === undefined
+        ? !request.bilibiliInput || qqVideoConversation(request) : request.mediaIntent === 'video'))] };
 }

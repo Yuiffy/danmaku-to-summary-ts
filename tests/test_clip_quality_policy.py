@@ -36,6 +36,19 @@ class ClipQualityPolicyTests(unittest.TestCase):
     def test_current_reviewed_precision_and_bound_original_coverage_pass(self):
         self.assertEqual(self.errors(), [])
 
+    def test_lower_own_assessment_threshold_requires_bound_report_and_never_applies_to_keywords(self):
+        self.policy['clipCuration']['ownMinAssessmentScore'] = 75
+        self.metadata['mode'] = 'own_stream_fun_review'
+        self.metadata['curation']['score'] = self.proof['decisions'][0]['score'] = 76
+        self.assertTrue(self.errors())
+        self.proof['assessmentMinScore'] = 75
+        self.assertEqual(self.errors(), [])
+        self.proof['assessmentMinScore'] = 90
+        self.assertTrue(self.errors())
+        self.proof['assessmentMinScore'] = 75
+        self.metadata['publicationKind'] = 'keyword_topic'
+        self.assertTrue(self.errors())
+
     def test_ordinary_fallback_and_old_inventory_are_held_even_after_feedback_acceptance(self):
         self.metadata['feedbackPublicationAuthorized'] = True
         for field, value in [('creativeResult', {'status': 'kept_original'}), ('qaResult', {'status': 'pending'}),

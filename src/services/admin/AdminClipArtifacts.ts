@@ -1,6 +1,7 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import { ClipProgressItem } from '../../core/admin/clipProgress';
+import { hasClipDirectory, ownClipDirectory } from '../../core/media/OwnClipOutput';
 import { digest, readText } from './AdminFiles';
 
 function read(file: string): any {
@@ -38,7 +39,10 @@ function readArtifacts(payload: any, config: any, since: string | undefined, now
       parent = path.resolve(settings.activeOutputRoot, relative);
     }
   }
-  const directory = path.join(parent, settings.outputDirName || 'own_stream_fun_clips');
+  const root = path.join(parent, settings.outputDirName || 'own_stream_fun_clips');
+  if (!hasClipDirectory(root)) return undefined;
+  const session = ownClipDirectory(root, media);
+  const directory = hasClipDirectory(session) ? session : root;
   const progress = read(path.join(directory, 'PLAN_PROGRESS.json'));
   const at = Date.parse(progress?.updatedAt), start = Date.parse(progress?.startedAt);
   if (!sameFile(progress?.source?.media, media) || !Number.isFinite(at) || !Number.isFinite(start)

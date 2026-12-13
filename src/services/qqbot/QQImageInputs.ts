@@ -6,7 +6,7 @@ import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { QQRequest, qqDigest } from './QQPolicy';
 import { QQImageResult } from './QQImagePolicy';
-import { QQ_IMAGE_SOURCE_LIMIT, QQ_IMAGE_DOWNLOAD_BYTES, QQ_IMAGE_NORMALIZED_BYTES, QQ_IMAGE_TOTAL_BYTES,
+import { QQ_IMAGE_DOWNLOAD_BYTES, QQ_IMAGE_NORMALIZED_BYTES, QQ_IMAGE_TOTAL_BYTES,
   qqImageAttachmentUrl, qqImageReferenceId } from './QQImageInputPolicy';
 import { QQDiagnostic } from '../../core/admin/qqDiagnostics';
 import { QQDiagnosticError, qqDiagnostic, qqFailure } from './QQDiagnostics';
@@ -186,7 +186,8 @@ export class QQImageInputs {
   private readonly gifs = new WeakMap<QQRequest, Map<number, Buffer>>();
   constructor(private readonly root: string, private readonly appId: string, private readonly transport = fetch,
     private readonly observe?: (request: QQRequest, read: QQImageSourceRead) => void,
-    private readonly normalizeImage: QQImageNormalizer = normalizeQQImage) {}
+    private readonly normalizeImage: QQImageNormalizer = normalizeQQImage,
+    private readonly loadVideoFrames?: (request: QQRequest, signal: AbortSignal) => Promise<Buffer[]>) {}
 
   async remember(request: QQRequest, image: QQImageResult, receipt: { id: string; ext_info?: { ref_idx?: string } }): Promise<void> {
     if (request.scope !== 'group') throw new Error('QQ image reply requires a group');
@@ -222,6 +223,27 @@ export class QQImageInputs {
     let result = this.loads.get(request);
     if (!result) { result = this.loadOnce(request, signal); this.loads.set(request, result); }
     return result;
+  }
+
+  /** Check own-image receipts before loading any separately attached images. */
+  async resolveQuote(request: QQRequest): Promise<string | undefined> {
+    const input = request.imageInput;
+    if (request.scope !== 'group' || !input?.reply || input.invalid || input.videoFrames) return undefined;
+    try { await fs.stat(this.indexFile(request, input.reply)); }
+    catch (error) {
+      // Keep existing receipts and let the usual source loader report corrupt or unreadable data.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+      if (input.urls.length) {
+        // A missing quote may accompany a valid new attachment. Keep the
+        // attachment usable and let the normal loader process it.
+        delete input.reply;
+        return undefined;
+      }
+      delete request.imageInput;
+      request.missingImageQuote = true;
+      return input.reply;
+    }
+    return undefined;
   }
 
   /** Previews remain normalized PNG; GIF edits receive the original animation bytes. */
@@ -271,18 +293,39 @@ export class QQImageInputs {
 
   private async readSources(request: QQRequest, signal: AbortSignal, read: QQImageSourceRead): Promise<Buffer[]> {
     const input = request.imageInput;
-    if (request.scope !== 'group' || !input || input.urls.length > QQ_IMAGE_SOURCE_LIMIT) throw new Error('QQ source image unavailable');
+    if (request.scope !== 'group' || !input) throw new Error('QQ source image unavailable');
     signal.throwIfAborted();
+    if (input.videoFrames) {
+      if (!this.loadVideoFrames || input.invalid) throw qqFailure('image_prepare', 'image_unavailable');
+      const frames = await this.loadVideoFrames(request, signal);
+      // Existing attachments keep their position before the video frames.
+      const attachments = input.urls.length ?
+        await this.readSources({ ...request, imageInput: { ...input, videoFrames: false } }, signal, read) : [];
+      const images = [...attachments, ...await Promise.all(frames.map(bytes => this.normalize(bytes, signal)))];
+      if (images.reduce((total, image) => total + image.length, 0) > QQ_IMAGE_TOTAL_BYTES) {
+        throw qqFailure('image_prepare', 'image_size');
+      }
+      return images;
+    }
+    const images: Buffer[] = [];
+    const append = (image: Buffer) => { images.push(image); };
+    let totalBytes = 0;
     if (input.reply) {
       read.step = 'receipt'; read.source = 'receipt';
       const local = await this.readReply(request, input.reply);
-      if (local) { read.step = 'receipt_decode'; read.bytes = local.length; return [await this.normalizeSource(request, 0, local, signal)]; }
+      if (local) {
+        read.step = 'receipt_decode'; read.bytes = local.length;
+        const normalized = await this.normalizeSource(request, 0, local, signal);
+        append(normalized); totalBytes += normalized.length;
+        if (totalBytes > QQ_IMAGE_TOTAL_BYTES) throw qqFailure('image_prepare', 'image_size');
+      }
+    }
+    // An exact, group-bound own-image receipt is authoritative even when QQ supplies an unusable URL.
+    if (input.invalid || !input.urls.length) {
+      if (images.length) return images;
+      throw qqFailure('image_prepare', 'image_unavailable');
     }
     read.step = 'attachment'; read.source = 'attachment';
-    // An exact, group-bound own-image receipt is authoritative even when QQ supplies an unusable URL.
-    if (input.invalid || !input.urls.length) throw qqFailure('image_prepare', 'image_unavailable');
-    const images: Buffer[] = [];
-    let totalBytes = 0;
     for (const source of input.urls) {
       signal.throwIfAborted();
       const url = qqImageAttachmentUrl(source);
@@ -320,9 +363,8 @@ export class QQImageInputs {
       read.step = 'decode';
       const normalized = await this.normalizeSource(request, images.length, bytes, signal);
       read.normalizedBytes = normalized.length;
-      totalBytes += Math.max(bytes.length, normalized.length);
+      append(normalized); totalBytes += Math.max(bytes.length, normalized.length);
       if (totalBytes > QQ_IMAGE_TOTAL_BYTES) throw qqFailure('image_prepare', 'image_size');
-      images.push(normalized);
     }
     signal.throwIfAborted();
     return images;

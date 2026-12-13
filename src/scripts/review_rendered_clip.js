@@ -47,10 +47,10 @@ async function reviewCopy(metadata, options, evidence) {
     if (!['live_speech', 'recount', 'playback', 'audience'].includes(sourceKind)) throw new Error('Confirm --source-kind before approving uncertain attribution');
     const originalCopy = metadata.attributionReview?.originalCopy || metadata.copy || {};
     const rawTags = options.tags ?? originalCopy.tags ?? metadata.upload?.tags;
-    const tags = Array.from(new Set((Array.isArray(rawTags) ? rawTags : String(rawTags || '').split(/[,，、;；\s]+/u))
+    const tags = Array.from(new Set((Array.isArray(rawTags) ? rawTags : String(rawTags || '').split(/[,，、;；\r\n]+/u))
         .map(tag => String(tag || '').trim()).filter(Boolean)));
     const tagsProvided = options.tags !== undefined || originalCopy.tags !== undefined || metadata.upload?.tags !== undefined;
-    if (tagsProvided && (!tags.length || tags.length > 20 || tags.some(tag => tag.length > 100))) throw new Error('At least one valid upload tag is required');
+    if (tagsProvided && (!tags.length || tags.length > 10 || tags.some(tag => tag.length > 100))) throw new Error('Expected 1 to 10 valid upload tags');
     const copy = {
         title: options.title ?? metadata.copy?.title,
         description: publicDescription(metadata, options.description ?? originalCopy.description),

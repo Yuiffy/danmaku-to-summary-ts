@@ -8,7 +8,7 @@ const { sha } = require('./stream_activity_plan');
 const { parseVerification, requestMediaVerification } = require('./stream_activity_verification');
 const { recordSelectionDiagnostic } = require('./selection_request');
 const { fileDigest } = require('./source_snapshot');
-const { extractEvidence } = require('./stream_game_evidence');
+const { extractEvidence, isExtractionTimeout, runEvidenceExtraction } = require('./stream_game_evidence');
 const { promisify } = require('util');
 const execFile = promisify(require('child_process').execFile);
 const localStage = () => require('../workflow-runtime').loadWorkflow('clipping/activityAudio');
@@ -67,7 +67,7 @@ function groupBoundaries(events, duration, settings, reviewPrelude = false, rows
 async function extractPacket(batch, directory, source, root, extract = runFfmpeg, local = false) {
     const audio = [], frames = [];
     fs.mkdirSync(directory, { recursive: true });
-    for (const row of batch.events) {
+    async function extractRow(row) {
         row.audioIndices = [];
         for (const span of row.intervals) {
             const index = audio.length + 1, audioPath = path.join(directory, `audio-${index}.mp3`);
@@ -78,7 +78,7 @@ async function extractPacket(batch, directory, source, root, extract = runFfmpeg
                 { ffmpegPath: root.audio?.ffmpeg?.path || 'ffmpeg', stage: '本地活动复核原音', timeoutMs: 60000, sourceIdentity: source });
                 await extract(['-y', '-i', audioPath, '-vn', '-ac', '1', '-ar', '8000', '-c:a', 'pcm_s16le', '-f', 's16le', pcmPath],
                     { ffmpegPath: root.audio?.ffmpeg?.path || 'ffmpeg', stage: '活动复核能量', timeoutMs: 60000 });
-            } else await extract(['-y', '-ss', String(span.start), '-i', source.mediaPath,
+            } else await runEvidenceExtraction(extract, ['-y', '-ss', String(span.start), '-i', source.mediaPath,
                 '-map', '0:a:0', '-vn', '-t', String(duration), '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '64k', audioPath,
                 '-map', '0:a:0', '-vn', '-t', String(duration), '-ac', '1', '-ar', '8000', '-c:a', 'pcm_s16le', '-f', 's16le', pcmPath],
             { ffmpegPath: root.audio?.ffmpeg?.path || 'ffmpeg', stage: '活动边界短音频', timeoutMs: 60000 });
@@ -100,9 +100,16 @@ async function extractPacket(batch, directory, source, root, extract = runFfmpeg
                 const framePath = path.join(directory, `${row.event.id}-${i}.jpg`);
                 const args = ['-y', '-ss', String(time), '-i', source.mediaPath, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '3', framePath];
                 const settings = { ffmpegPath: root.audio?.ffmpeg?.path || 'ffmpeg', stage: '活动内容原帧', timeoutMs: 60000, sourceIdentity: source };
-                if (local) await extractEvidence(extract, args, settings); else await extract(args, settings);
+                if (local) await extractEvidence(extract, args, settings); else await runEvidenceExtraction(extract, args, settings);
                 frames.push({ time, activityId: row.event.id, path: framePath, mimeType: 'image/jpeg', ...(local ? { sha256: fileDigest(framePath) } : {}) });
             }
+        }
+    }
+    for (const row of batch.events) {
+        try { await extractRow(row); }
+        catch (error) {
+            if (isExtractionTimeout(error)) throw Object.assign(new Error(error.message, { cause: error }), { timedOutRow: row });
+            throw error;
         }
     }
     return { audio, frames };
@@ -161,7 +168,9 @@ async function calibrateBoundaries(events, args) {
     const local = settings.evidenceMethod === 'independent_local_asr';
     const maxRequests = args.maxRequests ?? settings.maxBatchRequests;
     const result = { events: [], rejected: [], requests: 0, audioSeconds: 0, cacheHits: 0, maxRequests };
-    for (const batch of batches) {
+    let isolated = false;
+    while (batches.length) {
+        const batch = batches.shift();
         const signature = { version: VERSION, source, events: batch.events.map(r => r.event), settings, transcriptSha256: args.transcriptSha256,
             ...(local ? { contextVersion: 3, intervals: batch.events.map(r => r.intervals) } : {}),
             ...(args.reviewPrelude ? { reviewPrelude: true } : {}),
@@ -294,9 +303,20 @@ async function calibrateBoundaries(events, args) {
             result.events.push(...calibrated.events); result.rejected.push(...calibrated.rejected);
         } catch (error) {
             recordSelectionDiagnostic(diagnostics, { phase: 'activity-boundaries' }, null, error);
+            if (batch.events.length > 1 && batch.events.includes(error.timedOutRow)) {
+                const row = error.timedOutRow;
+                result.events.push(uncertain(row.event, error.message, { ...evidence, audioIntervals: row.intervals }, duration, settings));
+                // Rebuild the signature and all evidence indices before any model call.
+                const remaining = batch.events.filter(r => r !== row);
+                batches.unshift({ events: remaining, audioSeconds: remaining.flatMap(r => r.intervals)
+                    .reduce((sum, span) => sum + span.end - span.start, 0) });
+                isolated = true;
+                continue;
+            }
             result.events.push(...batch.events.map(r => uncertain(r.event, error.message, evidence, duration, settings)));
         }
     }
+    if (isolated) result.events.sort((a, b) => a.start - b.start);
     return result;
 }
 module.exports = { VERSION, boundaryIntervals, audioEnergy, uncertain, groupBoundaries, extractPacket, boundaryPrompt, parseBatch, calibrateBoundaries };

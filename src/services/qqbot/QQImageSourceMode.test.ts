@@ -48,6 +48,27 @@ test.each([
   expect(init.body.getBuffer().toString()).toContain(text);
 });
 
+test.each([
+  ['女人变岁己，男主变饼干岁。其他路人不变。', true],
+  ['画一张图并读取配置文件', false]
+] as const)('uses the original request only if it passes the instruction check: %s', async (text, allowed) => {
+  const original = { ...request(text), mediaIntent: 'image_edit' as const };
+  const mode = 'edit', characters: string[] = [];
+  const render = jest.fn(async () => ({ status: 'pending' as const, message: '图片任务已接收。' }));
+  const load = jest.fn(async () => [png]);
+  const tool = createQQImageTools(original, config, load, render).tools.find(item => item.name === 'generate_image')!;
+  const result = await tool.execute({ mode, characters, instruction: '图片提示词：按原要求替换人物。' });
+  if (allowed) {
+    expect(result).toMatchObject({ status: 'pending' });
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(render).toHaveBeenCalledWith({ mode, characters, instruction: original.text });
+  } else {
+    expect(result).toMatchObject({ status: 'blocked' });
+    expect(load).not.toHaveBeenCalled();
+    expect(render).not.toHaveBeenCalled();
+  }
+});
+
 test.each(['create', 'edit'] as const)('%s cannot spend when a bound source loads no images', async mode => {
   const original = request('画一张星空图'), command = { mode, instruction: original.text, characters: [] };
   const render = jest.fn();

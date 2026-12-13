@@ -1,4 +1,5 @@
 import { identifySongFromCatalog, validateCatalogTitle } from './songIdentity';
+import { hasInSongLyric, independentSongLyrics } from './songIndependentLyrics';
 type Data = Record<string, any>;
 const norm = (s: any) => String(s || '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
 
@@ -12,10 +13,18 @@ export function titleItems(evidence: Data | null): Data[] {
   return evidence ? evidence.items || [evidence] : [];
 }
 
-export function bindTranscriptTitles(items: Data[], events: Data[], rows: Data[], transcript: Data): Data {
+export function bindTranscriptTitles(items: Data[], events: Data[], rows: Data[], transcript: Data, source: Data = {}): Data {
   if (!Array.isArray(items) || !items.length || new Set(items.map(i => i.activityId)).size !== items.length) throw new Error('Title evidence must bind distinct source activities');
   return { version: 1, items: items.map(item => {
     const event = events.find(e => e.id === item.activityId);
+    if (item.localAudio) {
+      const proof = event && independentSongLyrics(event, source);
+      if (!proof || item.method !== 'catalog_lyric_match' || item.localAudio.resultPath !== proof.audio.resultPath
+        || item.localAudio.sha256 !== proof.audio.sha256 || !Array.isArray(item.segments)
+        || !hasInSongLyric(event as any, item.segments)) throw new Error('Invalid independent song lyric evidence');
+      validateCatalogTitle(item, proof.window, proof.rows, transcript as any);
+      return item;
+    }
     if (item.method === 'explicit_user_title') {
       if (!event || !String(item.name || '').trim() || !String(item.note || '').trim()
         || !String(item.confirmation || '').trim()) throw new Error('User title needs a specific activity, name and explicit feedback');
@@ -25,11 +34,16 @@ export function bindTranscriptTitles(items: Data[], events: Data[], rows: Data[]
     }
     if (item.method === 'catalog_lyric_match' || item.method === 'catalog_title_context_match') {
       if (!event || !Array.isArray(item.segments) || !item.segments.length) throw new Error('Invalid catalog title evidence');
-      // A boundary edit may discard old citations. Check their original content before
-      // rematching the same catalog work using only the newly retained performance.
-      const previousSpan = { ...event, start: Math.min(event.start, ...item.segments.map((r: Data) => r.start)),
+      // Title-context citations intentionally sit just before the performance and must
+      // remain outside the current window. Lyric citations can span a repaired boundary,
+      // so retain the wider span used by the original evidence for that method.
+      const validationEvent = item.method === 'catalog_title_context_match' ? event : {
+        ...event, start: Math.min(event.start, ...item.segments.map((r: Data) => r.start)),
         end: Math.max(event.end, ...item.segments.map((r: Data) => r.end)) };
-      validateCatalogTitle(item, previousSpan as any, rows as any, transcript as any);
+      // Cached match scores are derived data. Re-read the exact source citations,
+      // then replace legacy scores with the current deterministic calculation below.
+      validateCatalogTitle(item, validationEvent as any, rows as any, transcript as any,
+        { allowLegacyMatchScores: true });
       const refreshed = identifySongFromCatalog(event as any, rows as any, [item.catalog], transcript as any,
         { hints: item.titleAlias?.value ? [item.titleAlias.value] : [] });
       if (refreshed.status !== 'identified' || refreshed.item.name !== item.name) throw new Error('Current performance no longer supports its catalog title');

@@ -258,7 +258,12 @@ async function runEnhancements(metadata, context) {
     if (context.config.enhancements.experiment?.enabled === true && metadata.precisionExperiment?.selected !== true) return metadata;
     if (context.config.enhancements.workflow === 'creative') {
         if (metadata.precisionExperiment?.selected !== true) return metadata;
-        return require('./creative_runner').runCreativeEnhancement(metadata, context, { requestStage, probeMedia });
+        // Match the G-IDs used by actor review without changing evidence shared by other clips.
+        const creativeContext = !keywordTopicCandidate && metadata.mode === 'own_stream_fun_review' && context.clip?.attributionRequired
+            ? { ...context, subtitleEvidence: loadWorkflow('clipping/publicationRuntime')
+                .projectRetainedSubtitleEvidence(context.subtitleEvidence, context.clip) }
+            : context;
+        return require('./creative_runner').runCreativeEnhancement(metadata, creativeContext, { requestStage, probeMedia });
     }
     if (context.config.enhancements.workflow === 'pacing') {
         try {

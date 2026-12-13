@@ -11,7 +11,7 @@ import threading
 import time
 
 from asr_handoff_checkpoint import Checkpoint, aligned_pcm, checkpoint_lock
-from asr_handoff_policy import BoundaryPolicy, batch_settings, settings, supported
+from asr_handoff_policy import BoundaryPolicy, batch_settings, request_timeout_s, settings, supported
 from asr_handoff_resources import ResourceMonitor
 from asr_speaker_load import speaker_policy_at_finish
 from live_asr_cache import aggregate_chunks, missing_ranges, probe_duration, validate_chunks
@@ -55,7 +55,7 @@ class ModelWorker:
     def request(self, value, *, interrupt=None):
         self.process.stdin.write(json.dumps(value, ensure_ascii=False) + '\n')
         self.process.stdin.flush()
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + request_timeout_s(value, self.timeout)
         while True:
             try:
                 # Completed responses win over cancellation; never discard a
@@ -270,8 +270,11 @@ def transcribe_handoff(payload, *, worker_factory=None, monitor_factory=Resource
                 finish_sample = (monitor.snapshot(policy, current)
                     if speaker_policy.get('mode') == 'auto' and speaker_policy.get('enabled') is not False else None)
                 finish_policy = speaker_policy_at_finish(speaker_policy, current, finish_sample)
-                result = active.request({'op': 'finish', 'chunks': checkpoint.chunks, 'timings': timings,
-                                         'speaker_processing_policy': finish_policy})
+                finish_request = {'op': 'finish', 'chunks': checkpoint.chunks, 'timings': timings,
+                                  'speaker_processing_policy': finish_policy, 'recording_duration_s': duration}
+                finish_timeout = request_timeout_s(finish_request, config['worker_timeout_s'])
+                log_progress(f'ASR 整场后处理: audio={duration:.1f}s, timeout={finish_timeout:g}s')
+                result = active.request(finish_request)
                 checkpoint.assert_source_unchanged(payload)
                 result['timings']['model_load_s'] = timings.get('handoff_model_load_s', 0)
                 result['timings']['model_cache_hit'] = int(timings.get('handoff_cross_job_cache_hits', 0) > 0

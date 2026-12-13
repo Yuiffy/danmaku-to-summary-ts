@@ -16,7 +16,7 @@ export interface QQRecord {
   senderName?: string;
   question: string; answer: string; status: keyof typeof QQ_RECORD_STATUSES;
   requestedAt: number; updatedAt: number; model: string; error?: 'model_failed' | 'image_failed';
-  image?: { sha256: string; prompt: string; format?: QQImageFormat };
+  image?: { sha256: string; prompt: string; sourceHashes?: string[]; format?: QQImageFormat };
   agent?: QQAgentTrace;
   failure?: QQDiagnostic;
   sendFailure?: QQDiagnostic;
@@ -60,7 +60,9 @@ export function validQQRecord(value: QQRecord): boolean {
     value.updatedAt >= value.requestedAt && (['', 'gpt-6-luna'].includes(value.model) || /^gpt-image-[\w.-]{1,60}$/u.test(value.model)) &&
     (value.error === undefined || ['model_failed', 'image_failed'].includes(value.error)) &&
     (value.image === undefined || !!value.image && /^[a-f0-9]{64}$/u.test(value.image.sha256) &&
-      typeof value.image.prompt === 'string' && value.image.prompt.length <= 16000 && validQQImageFormat(value.image.format)) &&
+      typeof value.image.prompt === 'string' && value.image.prompt.length <= 16000 &&
+      (value.image.sourceHashes === undefined || Array.isArray(value.image.sourceHashes) && value.image.sourceHashes.length <= 8 &&
+        value.image.sourceHashes.every(hash => /^[a-f0-9]{64}$/u.test(hash))) && validQQImageFormat(value.image.format)) &&
     (value.failure === undefined || validQQDiagnostic(value.failure)) &&
     (value.sendFailure === undefined || validQQDiagnostic(value.sendFailure)) &&
     (value.queuedMs === undefined || Number.isSafeInteger(value.queuedMs) && value.queuedMs >= 0) &&

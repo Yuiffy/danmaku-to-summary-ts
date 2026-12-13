@@ -109,6 +109,45 @@ export function reviewValidationIssue(content: string | null, evidence: Pick<Que
   } catch { return 'invalid_json'; }
 }
 
+function compactText(text: string, maxChars: number): string {
+  const normalized = text.replace(/\s+/gu, ' ').trim();
+  if (Array.from(normalized).length <= maxChars) return normalized;
+  const sentences = normalized.split(/(?<=[。！？!?；;])\s*/u).filter(Boolean);
+  let result = '';
+  for (const sentence of sentences) {
+    const candidate = result ? `${result}${sentence}` : sentence;
+    if (Array.from(candidate).length > maxChars) break;
+    result = candidate;
+  }
+  if (result) return result;
+  return `${Array.from(normalized).slice(0, Math.max(1, maxChars - 1)).join('')}…`;
+}
+
+/**
+ * Keep an otherwise valid answer when the provider ignored the answer length
+ * contract during its review repair. Evidence IDs and all answer fields are
+ * revalidated through parseEvidenceReview after compacting.
+ */
+export function compressEvidenceReview(content: string | null,
+  evidence: Pick<QuestionEvidence, 'citation'>): EvidenceReview | undefined {
+  if (reviewValidationIssue(content, evidence) !== 'answer_too_long' || !content) return undefined;
+  try {
+    const value = JSON.parse(content) as Record<string, unknown>;
+    if (value.action !== 'answer' || typeof value.answer !== 'string' || typeof value.shortAnswer !== 'string') return undefined;
+    const candidate = JSON.stringify({
+      action: 'answer',
+      rankedEvidenceIds: value.rankedEvidenceIds,
+      certainty: value.certainty,
+      answer: compactText(value.answer, 300),
+      shortAnswer: compactText(value.shortAnswer, 40),
+      evidenceIds: value.evidenceIds
+    });
+    return parseEvidenceReview(candidate, evidence);
+  } catch {
+    return undefined;
+  }
+}
+
 export function reviewedAnswer(review: EvidenceReview, evidence: Pick<QuestionEvidence, 'citation' | 'clue'> & {
   quote?: (id: string) => StockQuote | undefined;
 }): QuestionAnswer {

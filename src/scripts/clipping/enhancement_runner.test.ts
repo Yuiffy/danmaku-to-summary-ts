@@ -17,6 +17,26 @@ test('ordinary controls do not run per-clip enhancement or require an AI review'
         experiment: { enabled: true } } }, info: { roomId: 'room' } })).toBe(metadata);
 });
 
+test('automatic own-stream precision uses the retained actor IDs without mutating shared evidence', async () => {
+    const metadata = { mode: 'own_stream_fun_review', precisionExperiment: { selected: true } };
+    const cue = { id: 'G1', start: 99, end: 102, text: 'before inside', items: [
+        { index: 0, start: 99, end: 100, text: 'before' }, { index: 1, start: 100, end: 102, text: 'inside' }
+    ] };
+    const subtitleEvidence = { cues: [cue], byId: new Map([[cue.id, cue]]) };
+    const context = { config: { enhancements: { enabled: true, workflow: 'creative', roomIds: ['room'] } },
+        info: { roomId: 'room' }, clip: { attributionRequired: true, start: 100, end: 110 }, subtitleEvidence };
+    const creative = jest.spyOn(require('./creative_runner'), 'runCreativeEnhancement').mockResolvedValue(metadata);
+    try {
+        await runEnhancements(metadata, context);
+        const projected = (creative.mock.calls[0][1] as typeof context).subtitleEvidence;
+        expect(projected.byId.get('G2')).toMatchObject({ text: 'inside', originalGroupId: 'G1', start: 100 });
+        expect(context.subtitleEvidence).toBe(subtitleEvidence);
+        expect(subtitleEvidence.cues).toHaveLength(1);
+        expect(subtitleEvidence.byId.get('G1')?.text).toBe('before inside');
+        expect(subtitleEvidence.byId.has('G2')).toBe(false);
+    } finally { creative.mockRestore(); }
+});
+
 test('explicit keyword precision may use the shared creative runner without an own-stream room match', async () => {
     const creative = jest.spyOn(require('./creative_runner'), 'runCreativeEnhancement').mockResolvedValue({
         creativeResult: { status: 'edited' }

@@ -4,20 +4,52 @@ const path = require('path');
 const fetch = require('node-fetch');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const { runFfmpeg } = require('./media_runtime');
+const { runEvidenceExtraction } = require('./stream_game_evidence');
 const { withSelectionCache } = require('./selection_cache');
 const { sha, parseEvents } = require('./stream_activity_plan');
 const { recordSelectionDiagnostic } = require('./selection_request');
 // Keep cached response evidence paths stable when plan validation changes but media packets do not.
 const MEDIA_PACKET_VERSION = 7;
 
+function isSafetyRefusal(error) {
+    return /Activity media verification HTTP 400:.*(?:不安全|敏感|sensitive|unsafe)/iu.test(String(error?.message || error));
+}
+
+function safetyFallbackSettings(root, settings) {
+    const credentials = root.ai?.text?.tuZi || {};
+    if (settings.provider !== 'tuZi' && credentials.apiKey && credentials.baseUrl) {
+        return { ...settings, modelProfile: undefined, profileResolved: true, provider: 'tuZi',
+            model: credentials.textModel || credentials.model || 'gpt-6-luna', apiMode: 'openai_chat',
+            mediaFallbackDepth: (settings.mediaFallbackDepth || 0) + 1 };
+    }
+    const gemini = root.ai?.text?.gemini || {};
+    if (settings.provider !== 'gemini' && gemini.apiKey) {
+        return { ...settings, modelProfile: undefined, profileResolved: true, provider: 'gemini',
+            model: gemini.model || 'gemini-3-flash-preview', apiMode: 'gemini_native',
+            mediaFallbackDepth: (settings.mediaFallbackDepth || 0) + 1 };
+    }
+    return null;
+}
+
 async function requestMediaVerification(prompt, inputs, root, settings) {
     if (settings.modelProfile && !settings.profileResolved) {
         if (inputs.some(input => input.mimeType.startsWith('audio/'))) throw new Error('Text model profiles do not accept raw audio');
         const { runTextProfile } = require('../workflow-runtime').loadWorkflow('text/profiles');
         const deadlineAt = settings.deadlineAt || Date.now() + (settings.timeoutMs || 600000);
-        return runTextProfile(root, settings.modelProfile, route => requestMediaVerification(prompt, inputs, root,
-            { ...settings, provider: route.provider, model: route.model, apiMode: 'openai_chat', profileResolved: true,
-                deadlineAt, timeoutMs: Math.max(1, deadlineAt - Date.now()) }), { deadlineAt, apiMode: 'chatCompletions' });
+        try {
+            return await runTextProfile(root, settings.modelProfile, route => requestMediaVerification(prompt, inputs, root,
+                { ...settings, provider: route.provider, model: route.model, apiMode: 'openai_chat', profileResolved: true,
+                    deadlineAt, timeoutMs: Math.max(1, deadlineAt - Date.now()) }), { deadlineAt, apiMode: 'chatCompletions' });
+        } catch (error) {
+            const fallback = safetyFallbackSettings(root, settings);
+            if (!(settings.mediaFallbackDepth || 0) && fallback && isSafetyRefusal(error)) {
+                console.warn(`[MEDIA_SAFETY_FALLBACK] ${settings.modelProfile} profile refused the media request, retrying configured tuZi route`);
+                const result = await requestMediaVerification(prompt, inputs, root, fallback);
+                return { ...result, meta: { ...result.meta, safetyFallback: true,
+                    attempts: [...(error.attempts || []), ...(result.meta?.attempts || [])] } };
+            }
+            throw error;
+        }
     }
     const provider = settings.provider || 'tuZi';
     if (provider === 'daiYu' && inputs.some(input => input.mimeType.startsWith('audio/'))) {
@@ -110,6 +142,14 @@ async function requestMediaVerification(prompt, inputs, root, settings) {
             attempt.outcomeUnknown = true; error.outcomeUnknown = true;
         }
         error.attempts = [attempt];
+        const fallback = safetyFallbackSettings(root, settings);
+        if (!settings.modelProfile && (settings.mediaFallbackDepth || 0) < 2 && fallback
+            && /Activity media verification HTTP 400/iu.test(String(error.message || error))) {
+            console.warn(`[MEDIA_SAFETY_FALLBACK] ${settings.provider || 'media'} route refused the media request, retrying configured tuZi route`);
+            const result = await requestMediaVerification(prompt, inputs, root, fallback);
+            return { ...result, meta: { ...result.meta, safetyFallback: true,
+                attempts: [attempt, ...(result.meta?.attempts || [])] } };
+        }
         throw error;
     }
 }
@@ -197,7 +237,7 @@ Do not guess titles or transcript citations; those are bound separately from sou
         const response = await withSelectionCache({ directory: path.join(directory, 'temp', 'verification-cache'),
             phase: 'activity-media-v1', prompt, signature: { source, settings, model: settings.model || root.ai?.text?.gemini?.model },
             validate: response => { try { parseVerification(response, event, window, duration, audio); return true; } catch { return false; } } }, async () => {
-            const run = extract || runFfmpeg;
+            const run = (args, settings) => runEvidenceExtraction(extract || runFfmpeg, args, settings);
             for (const a of audio) await run(['-y', '-ss', String(a.start), '-i', source.mediaPath,
                 '-t', String(a.end - a.start), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '64k', a.path],
             { ffmpegPath: root.audio?.ffmpeg?.path || 'ffmpeg', stage: '活动原音频复核', timeoutMs: 120000 });
@@ -233,4 +273,4 @@ Do not guess titles or transcript citations; those are bound separately from sou
             model: settings.model || root.ai?.text?.gemini?.model, apiMode: settings.apiMode });
     }
 }
-module.exports = { requestMediaVerification, parseVerification, verifyActivity };
+module.exports = { requestMediaVerification, parseVerification, verifyActivity, isSafetyRefusal };

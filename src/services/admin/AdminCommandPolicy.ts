@@ -1,5 +1,6 @@
 import { AdminError } from './AdminFiles';
 import { coverSelection } from '../../core/admin/cover';
+import { isSuiButtonCategory } from '../../core/suiButton';
 
 export interface OperatorCommand { executable: 'python' | 'node'; args: string[]; action: string; target: string; reviewOnly?: boolean }
 function text(body: any, key: string, max = 4000, required = true): string {
@@ -84,6 +85,27 @@ export function manualCommand(body: any): OperatorCommand {
   if (body.tagsExtra !== undefined && body.tagsExtra !== '') args.push('--tags-extra', text(body, 'tagsExtra', 200, false));
   return { executable: 'node', args, action, target: body.title };
 }
+
+export function suiButtonCommand(idValue: unknown, body: any): OperatorCommand {
+  const id = String(idValue);
+  if (!/^sui-button-\d+$/u.test(id)) throw new AdminError('按钮任务 ID 无效');
+  const action = text(body, 'action', 40);
+  if (action === 'prepare-sui-button') return { executable: 'node', args: ['src/scripts/sui_button_queue_prepare.js', '--id', id], action, target: id };
+  if (action === 'cut-sui-button') {
+    const start = Number(body.start), end = Number(body.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end - start > 300) throw new AdminError('按钮音频区间无效');
+    return { executable: 'node', args: ['src/scripts/sui_button_queue.js', 'cut', '--id', id, '--start', String(start), '--end', String(end)], action, target: id };
+  }
+  if (action === 'approve-sui-button') {
+    const category = body.category;
+    if (!isSuiButtonCategory(category)) throw new AdminError('请选择按钮分类');
+    return { executable: 'node', args: ['src/scripts/sui_button_queue.js', 'approve', '--id', id,
+      '--label', text(body, 'label', 80, false), '--button-text', text(body, 'buttonText', 200, false), '--category', category,
+      '--note', text(body, 'note', 1000, false)], action, target: id };
+  }
+  if (action === 'reject-sui-button') return { executable: 'node', args: ['src/scripts/sui_button_queue.js', 'reject', '--id', id, '--note', text(body, 'note', 1000)], action, target: id };
+  throw new AdminError('按钮任务操作无效');
+}
 export function bundleCommand(id: string, body: any, category: 'activity' | 'game', metadataPath: string): OperatorCommand {
   const action = text(body, 'action', 40);
   if (action === 'automatic-review' && category === 'activity') return { executable: 'node',
@@ -104,6 +126,7 @@ export function bundleCommand(id: string, body: any, category: 'activity' | 'gam
     else {
       if (body.note) args.push('--revision-note', text(body, 'note', 1000));
       if (body.titleEvidencePath) args.push('--title-evidence', text(body, 'titleEvidencePath'));
+      if (body.publicName) args.push('--public-name', text(body, 'publicName', 48));
       if (body.contentName) args.push('--content-name', text(body, 'contentName', 300), '--evidence-frame', text(body, 'evidenceFrame'), '--evidence-note', text(body, 'note', 1000));
     }
     if (action === 'approve-review' && category === 'activity' && body.feedbackAuthorized === true) args.push('--feedback-authorized');

@@ -19,6 +19,7 @@ export interface ClipSummary {
   feedbackStatus?: string;
   reviewTitle?: string;
   subtitleExcerpt?: string;
+  keywordTriggerSummary?: string;
   roomId: string;
   streamerName: string;
   start: string;
@@ -59,6 +60,8 @@ export interface CampaignCandidateDetail {
 }
 export interface ClipDetail {
   clip: ClipSummary;
+  keywordTriggers?: import('./keywordTriggers').KeywordTrigger[];
+  sourceBroadcast?: { title?: string; recordedAt?: string };
   uploadJob?: { id: string; cancelling: boolean; submissionStarted: boolean };
   revision: string;
   title: string;
@@ -74,6 +77,7 @@ export interface ClipDetail {
   pendingRebuild: boolean;
   mediaSubtitles: boolean;
   category: 'clip' | 'activity' | 'game';
+  songReview?: import('./songReview').SongReview;
   parts: { title: string; duration: number; subtitles: boolean }[];
   media: boolean;
   mediaRevision?: string;

@@ -1,3 +1,4 @@
+jest.mock('./clipping/python_bin', () => ({ resolvePythonBin: () => 'python' }));
 jest.mock('child_process', () => ({
   ...jest.requireActual('child_process'),
   spawnSync: jest.fn(() => ({ status: 0, stdout: '', stderr: '' }))
@@ -6,6 +7,7 @@ jest.mock('child_process', () => ({
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { ownClipDirectory } = require('../core/media/OwnClipOutput');
 const { spawnSync } = require('child_process');
 const own = require('./own_stream_clipper');
 const topic = require('./topic_clipper');
@@ -45,7 +47,7 @@ describe('final own-stream copy grounding', () => {
       const results = await own.generateOwnStreamClips({ mediaPath, srtPath, xmlPath, planPath, config,
         streamerName: 'FooterPerson', planOnly: clipConcurrency === 0 });
       expect(results).toHaveLength(2);
-      const outputRoot = path.join(directory, 'own_stream_fun_clips');
+      const outputRoot = ownClipDirectory(path.join(directory, 'own_stream_fun_clips'), mediaPath);
       const savedPlan = JSON.parse(fs.readFileSync(path.join(outputRoot, 'input-plan_ALIGNED.json'), 'utf8'));
       expect(savedPlan.clips[0].grounding.issues).toEqual([]);
       expect(savedPlan.clips[1].grounding.issues).toEqual(['unreferenced_person:description:GuestName', 'danmaku_source_changed:D1']);

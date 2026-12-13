@@ -132,7 +132,7 @@ async function renderPrecisionRevision(options, dependencies = {}) {
             soundLevelOverrides = overrides.sounds;
         }
         const parsed = topic.parseTopicSrt(original.source.srtPath);
-        const evidence = buildSubtitleEvidence(parsed.segments);
+        let evidence = buildSubtitleEvidence(parsed.segments);
         let clip;
         if (keywordTopic) {
             clip = { ...original.copy, ...original.window,
@@ -151,7 +151,7 @@ async function renderPrecisionRevision(options, dependencies = {}) {
             const plan = JSON.parse(fs.readFileSync(record.reviewPlanPath, 'utf8'));
             clip = plan.clips?.find(row => row.start === original.window.start && row.end === original.window.end);
         }
-        let attributionExemption;
+        let attributionExemption, precisionRetry = false;
         if (singleHostNote) {
             const reviewed = require('../review_rendered_clip');
             reviewed.assertRenderedRevision(original);
@@ -188,8 +188,21 @@ async function renderPrecisionRevision(options, dependencies = {}) {
                 delete original.attributionReview;
             }
             if (!feedbackAcceptedBaseline) {
+                // Final review waits for precision. Only a current, independently attributed
+                // ordinary cut can use the local-only baseline checks for this retry.
+                const final = original.publicationReview;
+                precisionRetry = !localClipNote && !keywordTopic && !successfulAutomatic
+                    && original.mode === 'own_stream_fun_review' && original.status === 'success'
+                    && original.uploadId === id && original.uploadReady === true && original.attributionRequired === true
+                    && record.status === 'needs_review' && !record.pendingCut && !record.uploadState && !record.uploadedAt
+                    && record.automaticPublicationRequired === true && record.attributionStatus === 'passed'
+                    && record.publicCopyPending === false && record.mediaPath === original.output.mediaPath
+                    && record.candidateSrtSha256 === original.renderedSubtitles.sha256
+                    && final?.status === 'needs_review' && final.issues?.length === 1 && final.issues[0] === 'precision_not_completed';
                 clip = loadWorkflow('clipping/experiment').rebuiltPrecisionCandidate(original, evidence.sourceSha256,
-                    await loadWorkflow('clipping/publicationRuntime').publicationSnapshot(original), localClipNote);
+                    await loadWorkflow('clipping/publicationRuntime').publicationSnapshot(original),
+                    precisionRetry ? 'automatic_precision_retry' : localClipNote);
+                if (precisionRetry) require('./source_snapshot').assertRenderedRevision(original);
                 if (localClipNote) {
                     require('./source_snapshot').assertRenderedRevision(original);
                     original = { ...original, uploadReady: true };
@@ -199,6 +212,18 @@ async function renderPrecisionRevision(options, dependencies = {}) {
         if (!clip || (clip.attributionRequired && evidence.sourceSha256 !== original.attributionReview?.sourceSha256)
             || loadWorkflow('clipping/experiment').experimentEligibility(clip, evidence.sourceSha256)) {
             throw new Error('Source evidence or original attribution review is stale');
+        }
+        if (!keywordTopic && !manualClip && clip.attributionRequired) {
+            // Match the actor review packet, including groups split at either cut boundary.
+            const publication = loadWorkflow('clipping/publicationRuntime');
+            if (original.automaticSubtitleRepair) {
+                evidence = loadWorkflow('clipping/ownSubtitleRepairRuntime').projectSubtitleRepairEvidence(evidence, original);
+            }
+            if (original.renderedSubtitles?.edits?.length) {
+                require('./source_snapshot').assertRenderedRevision(original);
+                evidence = publication.projectRenderedSubtitleEvidence(evidence, original);
+            }
+            evidence = publication.projectRetainedSubtitleEvidence(evidence, clip);
         }
         const digests = { video: fileDigest(original.output.mediaPath), subtitles: fileDigest(original.output.srtPath),
             cover: fileDigest(original.output.coverPath) };
@@ -331,6 +356,8 @@ async function renderPrecisionRevision(options, dependencies = {}) {
             ...(keepTailAbsolute ? { keepTailFrom: keepTailAbsolute } : {}),
             ...(options.noBgm ? { musicDisabled: true } : {}),
             ...(options.contentOnly ? { contentOnly: true, musicDisabled: true } : {}),
+            ...(precisionRetry ? { automaticBaseline: { reason: 'precision_not_completed',
+                scope: 'local_precision_revision_only', audioVisualReviewed: false } } : {}),
             ...(localClipNote ? { localClipBaseline: { note: localClipNote, authority: 'user', scope: 'local_precision_revision_only',
                 audioVisualReviewed: false } } : {}),
             ...(contextQuestion ? { contextQuestion } : {}),

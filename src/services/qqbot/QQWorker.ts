@@ -1,9 +1,9 @@
 import { SAFETY_NOTICE, shanghaiDay, unsafeComment } from '../bilibili/comment-replies/CommentPolicy';
-import { QQConfig, QQInbound, QQRequest, QQ_FAILURE_REPLY, QQ_LIMITS, QQ_QUOTA_REPLY, publishableQQAnswer, publishableQQVideoReview, publishableQQReferenceReply, qqFixedReply, qqRequest, qqImageReplyTrigger } from './QQPolicy';
+import { QQConfig, QQInbound, QQRequest, QQ_FAILURE_REPLY, QQ_LIMITS, QQ_QUOTA_REPLY, publishableQQAnswer, publishableQQVideoReview, publishableQQReferenceReply, qqFixedReply, qqRequest, qqImageReplyTrigger, qqVideoConversation, qqBilibiliImageRequest, qqRequestImageGeneration } from './QQPolicy';
 import { QQState } from './QQState';
 import { QQRecordUpdate } from './QQRecords';
 import { QQ_MODEL } from './QQPolicy';
-import { QQExecuteImage, QQImageCommand, QQImageDelivery, QQImageResult, QQImageToolResult, QQ_IMAGE_LIMITS, qqImageFailureReply, qqImageCommandForRequest, qqImageCommandReply, qqImageQuota, qqImageModel } from './QQImagePolicy';
+import { QQExecuteImage, QQImageCommand, QQImageDelivery, QQImageResult, QQImageToolResult, QQ_IMAGE_LIMITS, qqImageFailureReply, qqImageCommandForRequest, qqImageCommandReply, qqImageQuota, qqImageModel, qqImageDuplicateConfirmed } from './QQImagePolicy';
 import { QQAgentTrace } from '../../core/admin/qqRecords';
 import { QQDiagnostic } from '../../core/admin/qqDiagnostics';
 import { QQDiagnosticError, qqDiagnostic, qqFailure } from './QQDiagnostics';
@@ -13,7 +13,7 @@ import type { QQSendReceiptDiagnostic } from './QQSendReceipt';
 import { QQSendRejectedError } from './QQSendReceipt';
 import type { QQImageRejectionEvent } from './QQImageRejections';
 import type { QQVideoResult } from './QQVideoPolicy';
-import { qqVideoMentioned, qqVideoRequested, qqVideoConfirmRequested, qqVideoStandaloneEdit } from './QQVideoPolicy';
+import { qqVideoRequested, qqVideoConfirmRequested, qqVideoStandaloneEdit } from './QQVideoPolicy';
 import { qqGroupImageRequested, qqImageCreationConfirmed, qqImageEditRequested } from './QQImagePolicy';
 import type { QQImageTaskActions, QQImageTaskStatus } from './QQImageTaskTools';
 import { qqMediaOperator, QQ_MEDIA_OPERATOR_LIMITS } from './QQMediaAccess';
@@ -32,6 +32,7 @@ export interface QQLogEvent {
   videoSourceErrorsVersion?: 1;
   videoReferencesVersion?: 1;
   mediaSourceAwarenessVersion?: 1;
+  semanticMediaRoutingVersion?: 1;
   imageCharacterAliasesVersion?: 1;
   imageSourceModeVersion?: 1;
   imageCompletionVersion?: 1;
@@ -53,10 +54,13 @@ export interface QQLogEvent {
 }
 export interface QQWorkerIO {
   now(): number;
+  resolveImageQuote?(request: QQRequest): Promise<void>;
+  semanticMediaRouting?: boolean;
   save(state: QQState): Promise<void>;
   record(request: QQRequest, update: QQRecordUpdate): Promise<void>;
   acknowledge?(request: QQRequest, text: string): Promise<boolean>;
-  answer(request: QQRequest, signal: AbortSignal, executeImage?: QQExecuteImage, imageTasks?: QQImageTaskActions): Promise<QQTextAnswer>;
+  answer(request: QQRequest, signal: AbortSignal, executeImage?: QQExecuteImage, imageTasks?: QQImageTaskActions,
+    mediaReady?: () => Promise<string | undefined>): Promise<QQTextAnswer>;
   image?(request: QQRequest, signal: AbortSignal, command?: QQImageCommand): Promise<QQImageResult>;
   pendingImage?(request: QQRequest): Promise<QQImageDelivery | undefined>;
   readImageTask?(request: QQRequest, position?: number): Promise<QQImageTaskStatus>;
@@ -67,6 +71,7 @@ export interface QQWorkerIO {
     release(request: QQRequest): Promise<void>;
   };
   imageAdmission?(request: QQRequest): string | undefined;
+  duplicateImage?(request: QQRequest, command: QQImageCommand, signal: AbortSignal): Promise<{ image: QQImageResult; message: string } | undefined>;
   enqueueImage?(request: QQRequest, command: QQImageCommand): Promise<QQImageToolResult>;
   waitImage?(request: QQRequest, signal: AbortSignal, waitMs: number): Promise<QQImageDelivery | undefined>;
   hasReadyImage?(request: QQRequest): boolean;
@@ -131,8 +136,8 @@ export class QQWorker {
       const trigger = qqImageReplyTrigger(message, this.io.now(), this.botId);
       if (trigger && this.io.hasReadyImage?.(trigger)) request = trigger;
     }
-    const imageSubmission = request?.scope === 'group' && this.config.images?.enabled && !qqVideoMentioned(request.text) &&
-      !qqVideoStandaloneEdit(request.text, !!request.videoInput) &&
+    const imageSubmission = request?.scope === 'group' && this.config.images?.enabled && !qqVideoConversation(request) &&
+      (request.videoFrame || qqBilibiliImageRequest(request) || !qqVideoStandaloneEdit(request.text, !!request.videoInput)) &&
       qqGroupImageRequested(request.text, request.imageInput) && (qqImageCreationConfirmed(request.text) || qqImageEditRequested(request.text));
     const userQueue = Math.max(this.config.maxUserQueue, imageSubmission ? QQ_IMAGE_QUEUE.waiting : 0,
       request && qqMediaOperator(this.config, request.user) ? QQ_MEDIA_OPERATOR_LIMITS.maxUserQueue : 0);
@@ -226,7 +231,8 @@ export class QQWorker {
       await this.io.save(state);
       await this.io.record(request, { status: state.receipts[request.key].status });
     };
-    let answer = qqFixedReply(request, this.config);
+    await this.io.resolveImageQuote?.(request);
+    let answer = qqFixedReply(request, this.config, this.io.semanticMediaRouting);
     let image: QQImageResult | undefined;
     let video: QQVideoResult | undefined;
     let pendingMessage: string | undefined;
@@ -235,8 +241,9 @@ export class QQWorker {
     let pickupCount = 0;
     let imageTaskMessage: string | undefined;
     let imageLimitMessage: string | undefined;
-    const videoEdit = this.config.videos?.enabled && qqVideoStandaloneEdit(request.text, !!request.videoInput);
-    const imageRequest = request.scope === 'group' && this.config.images?.enabled && !qqVideoMentioned(request.text) &&
+    const videoEdit = this.config.videos?.enabled && !request.videoFrame &&
+      !qqBilibiliImageRequest(request) && qqVideoStandaloneEdit(request.text, !!request.videoInput);
+    const imageRequest = request.scope === 'group' && this.config.images?.enabled && !qqVideoConversation(request) &&
       !videoEdit &&
       qqGroupImageRequested(request.text, request.imageInput) && (qqImageCreationConfirmed(request.text) || qqImageEditRequested(request.text));
     if (request.scope === 'group' && this.config.images?.enabled && !request.text.trim()) {
@@ -246,21 +253,24 @@ export class QQWorker {
         imageTaskUsed = true;
         answer = delivery.text; image = delivery.image;
         if (image) await this.io.record(request, { status: 'accepted', model: image.model,
-          image: { sha256: image.sha256, prompt: image.prompt, ...(image.format ? { format: image.format } : {}) } });
+          image: { sha256: image.sha256, prompt: image.prompt, ...(image.sourceHashes ? { sourceHashes: image.sourceHashes } : {}), ...(image.format ? { format: image.format } : {}) } });
       }
     }
-    if (!answer && imageRequest && !unsafeComment(request.text)) {
-      answer = this.io.imageAdmission?.(request);
-      if (!answer) {
+    const imageAdmission = (): string | undefined => {
+      const blocked = this.io.imageAdmission?.(request);
+      if (blocked) return blocked;
+      if (this.config.images?.enabled) {
         user.imageStarts = (user.imageStarts || []).filter(at => now - at < QQ_IMAGE_LIMITS.userWindowMs);
         const limit = qqImageQuota(now, this.config.images!, user, state, operator);
         if (limit) {
-          answer = limit.message;
           this.io.report({ event: 'qq_image_limited', scope: request.scope, requestId: request.key,
             imageLimit: { reason: limit.reason, retryAt: limit.retryAt } });
+          return limit.message;
         }
       }
-    }
+      return undefined;
+    };
+    if (!answer && imageRequest && !this.io.semanticMediaRouting && !unsafeComment(request.text)) answer = imageAdmission();
     if (request.scope === 'c2c') {
       if (user.privateAt !== undefined && now - user.privateAt < QQ_LIMITS.privateIntervalMs) answer = '';
       else user.privateAt = now;
@@ -284,9 +294,9 @@ export class QQWorker {
             state.receipts[request.key].status = 'skipped'; await checkpoint(); return;
           }
           const progress = videoEdit && request.videoInput ? '收到剪辑要求，正在处理原视频。'
-            : this.config.videos?.enabled && (qqVideoRequested(request.text) || qqVideoConfirmRequested(request.text))
+            : this.config.videos?.enabled && (qqVideoConfirmRequested(request.text) || !this.io.semanticMediaRouting && qqVideoRequested(request.text))
             ? '收到视频要求，正在处理；需要确认的草稿会先发给你检查。'
-            : imageRequest ? '收到生图要求，正在处理。' : undefined;
+            : !this.io.semanticMediaRouting && imageRequest ? '收到生图要求，正在处理。' : undefined;
           if (progress && this.io.acknowledge && !await this.io.acknowledge(request, progress)) {
             state.receipts[request.key].status = 'skipped'; await checkpoint(); return;
           }
@@ -309,6 +319,10 @@ export class QQWorker {
               if (confirmation) return blocked(confirmation);
               if (unsafeComment(command.instruction)) return blocked(SAFETY_NOTICE);
               if (imageAttempted) return blocked('本题已尝试过一次图片生成，不能重复付费调用。');
+              if (this.io.duplicateImage && !qqImageDuplicateConfirmed(request.text)) {
+                const duplicate = await this.io.duplicateImage(request, command, controller.signal);
+                if (duplicate) { image = { ...duplicate.image, reference: true }; return blocked(duplicate.message); }
+              }
               const admission = this.io.imageAdmission?.(request);
               if (admission) return blocked(admission);
               const at = this.io.now();
@@ -338,6 +352,7 @@ export class QQWorker {
                     state.images!--; user.images!--; user.imageStarts.pop(); await checkpoint();
                     imageLimitMessage = result.message;
                   }
+                  if (result.duplicate) image = result.duplicate;
                   if (result.status === 'pending') {
                     pendingMessage = result.message; collageNotice = result.collageNotice;
                     if (collageNotice && this.io.acknowledge) {
@@ -364,7 +379,7 @@ export class QQWorker {
                 return { status: 'failed', message: qqImageFailureReply(failure, { sourceInput: !!request.imageInput }) };
               } finally { clearTimeout(imageTimer); controller.signal.removeEventListener('abort', abortImage); }
               await persistImage({ status: 'generating', model: image.model,
-                image: { sha256: image.sha256, prompt: image.prompt, ...(image.format ? { format: image.format } : {}) } });
+                image: { sha256: image.sha256, prompt: image.prompt, ...(image.sourceHashes ? { sourceHashes: image.sourceHashes } : {}), ...(image.format ? { format: image.format } : {}) } });
               return { status: 'generated', message: (image.collageNotice || '') + (command.mode === 'edit' ? '原图编辑完成。' : '图片生成完成。') };
             };
             const imageTasks: QQImageTaskActions | undefined = this.config.images?.enabled && this.io.collectImage ? {
@@ -387,12 +402,30 @@ export class QQWorker {
                   const delivery = await this.io.collectImage!(request, position);
                   imageTaskMessage = delivery?.text || '本人在本群没有可领取的图片任务。'; image = delivery?.image;
                   if (image) await this.io.record(request, { status: 'generating', model: image.model,
-                    image: { sha256: image.sha256, prompt: image.prompt, ...(image.format ? { format: image.format } : {}) } });
+              image: { sha256: image.sha256, prompt: image.prompt, ...(image.sourceHashes ? { sourceHashes: image.sourceHashes } : {}), ...(image.format ? { format: image.format } : {}) } });
                   return { status: image ? 'collected' : 'reported', message: imageTaskMessage };
                 } catch (error) { throw new QQDiagnosticError(qqDiagnostic(error, 'state', 'record_failed')); }
               }
             } : undefined;
-            const result = await this.io.answer(request, controller.signal, this.config.images?.enabled ? executeImage : undefined, imageTasks);
+            let progressRejected = false;
+            const mediaReady = this.io.semanticMediaRouting ? async () => {
+              const image = qqRequestImageGeneration(request) && this.config.images?.enabled;
+              const video = request.mediaIntent === 'video' && this.config.videos?.enabled;
+              const blocked = image && imageAdmission();
+              if (blocked) return blocked;
+              const message = image ? '收到生图要求，正在处理。' : video ? '收到视频要求，正在处理；需要确认的草稿会先发给你检查。' : undefined;
+              if (!progress && message && this.io.acknowledge && !await this.io.acknowledge(request, message)) {
+                progressRejected = true;
+                return '处理提示发送失败。';
+              }
+              return undefined;
+            } : undefined;
+            const result = await this.io.answer(request, controller.signal, this.config.images?.enabled ? executeImage : undefined, imageTasks, mediaReady);
+            if (progressRejected) {
+              state.receipts[request.key].status = 'skipped';
+              await checkpoint();
+              return;
+            }
             controller.signal.throwIfAborted();
             const reference = typeof result !== 'string' && !imageTaskUsed && !imageAttempted && !result.video && !result.videoReview ? result.reference : undefined;
             answer = imageTaskMessage || pendingMessage || imageLimitMessage || (reference ? publishableQQReferenceReply(reference.text) : typeof result !== 'string' && result.videoReview ? publishableQQVideoReview(result.text) : publishableQQAnswer(typeof result === 'string' ? result : result.text));
@@ -427,7 +460,7 @@ export class QQWorker {
         answer = delivery.text; image = delivery.image;
         if (image) {
           await this.io.record(request, { status: 'generating', model: image.model,
-            image: { sha256: image.sha256, prompt: image.prompt, ...(image.format ? { format: image.format } : {}) } });
+            image: { sha256: image.sha256, prompt: image.prompt, ...(image.sourceHashes ? { sourceHashes: image.sourceHashes } : {}), ...(image.format ? { format: image.format } : {}) } });
           this.io.report({ event: 'qq_image_inline_ready', scope: request.scope, requestId: request.key,
             elapsedMs: Math.max(0, this.io.now() - request.createdAt) });
         }
@@ -514,7 +547,7 @@ export class QQWorker {
     state.lastSendAt = this.io.now(); state.receipts[request.key].status = 'sending'; await this.io.save(state);
     // Reference originals are catalogue reads, not generated-image records or model usage.
     await this.io.record(request, { status: 'sending', answer, ...(image && !image.reference ? { model: image.model,
-      image: { sha256: image.sha256, prompt: image.prompt, ...(image.format ? { format: image.format } : {}) } } : {}) });
+      image: { sha256: image.sha256, prompt: image.prompt, ...(image.sourceHashes ? { sourceHashes: image.sourceHashes } : {}), ...(image.format ? { format: image.format } : {}) } } : {}) });
     try {
       if (video) await this.io.send(request, answer, image, video);
       else await this.io.send(request, answer, image);

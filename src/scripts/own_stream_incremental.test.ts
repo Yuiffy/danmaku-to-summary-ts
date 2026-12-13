@@ -1,4 +1,4 @@
-export {};
+import { ownClipDirectory } from '../core/media/OwnClipOutput';
 const fs = require('fs'), os = require('os'), path = require('path');
 const own = require('./own_stream_clipper'), topic = require('./topic_clipper'), asr = require('./asr/asr_backends');
 test.each([false, true])('real orchestration renders while another actor request is pending (creative=%s)', async creative => {
@@ -43,12 +43,13 @@ test.each([false, true])('real orchestration renders while another actor request
         const observed = await Promise.race([firstRender, new Promise(resolve => { deadline = setTimeout(() => resolve(null), 1500); })]);
         expect(observed).not.toBeNull();
         expect(observed).toBeLessThanOrEqual(4);
-        const progress = JSON.parse(fs.readFileSync(path.join(dir, 'own_stream_fun_clips/input_PROGRESS.json'), 'utf8'));
+        const output = ownClipDirectory(path.join(dir, 'own_stream_fun_clips'), mediaPath);
+        const progress = JSON.parse(fs.readFileSync(path.join(output, 'input_PROGRESS.json'), 'utf8'));
         expect(progress.entries.slice(4).every(row => row.status === 'awaiting_review')).toBe(true);
         finishSlow();
         const result = await work;
         expect(result.map(row => row.window.index)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
         expect(result.every(row => row.attributionReview.status === 'passed')).toBe(true);
-        expect(JSON.parse(fs.readFileSync(path.join(dir, 'own_stream_fun_clips/input_ALIGNED.json'), 'utf8')).status).toBe('complete');
+        expect(JSON.parse(fs.readFileSync(path.join(output, 'input_ALIGNED.json'), 'utf8')).status).toBe('complete');
     } finally { clearTimeout(deadline); finishSlow(); await work; cut.mockRestore(); cover.mockRestore(); generated.mockRestore(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

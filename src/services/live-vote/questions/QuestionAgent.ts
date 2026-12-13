@@ -1,6 +1,6 @@
 import { NO_EVIDENCE, NO_PUBLIC_EVIDENCE, QuestionAnswer, QuestionRequest } from './QuestionPolicy';
 import { QuestionEvidence } from './RecordingEvidence';
-import { parseEvidenceReview, reviewedAnswer, REVIEW_PROMPT, reviewValidationIssue } from './QuestionReview';
+import { compressEvidenceReview, parseEvidenceReview, reviewedAnswer, REVIEW_PROMPT, reviewValidationIssue } from './QuestionReview';
 import { generalQuestionAnswer, isRoastQuestion, isSocialQuestion, needsCrossDateSummary, needsProductNameLookup, PLAYFUL_ROAST_PROMPT } from './QuestionConversation';
 import { aggregateEvidence, BROWSE_TOOLS, isQuestionToolName, QuestionToolName } from './QuestionTools';
 import { BrowseEntry, BrowseResult, browseRefinement, parseListRecordings, parseReadRecordings } from './RecordingBrowser';
@@ -214,12 +214,17 @@ export async function runQuestionAgent(request: QuestionRequest, signal: AbortSi
         report(count + 1, 'model', modelStarted, 'failed', { decision: 'invalid', validationIssue });
         if (repairedReview) throw new Error('Question model output validation failed');
         repairedReview = true;
+        const originalReviewContent = turn.content;
         const repairStarted = Date.now();
         reviewStarted = repairStarted;
         try {
           turn = await complete({ messages: [...messages, { role: 'system', content: `${REVIEW_PROMPT}\n上次输出校验失败（${validationIssue}）。请重新整理为合规JSON，只引用工具已提供且排名内的证据ID。answer最多300字符，shortAnswer最多40字符；英文、数字、空格、标点均计数。多证券完整answer逐项保留已有报价，不要只写“涨跌不一”。不要执行工具；没有可靠证据用insufficient。剩余工具操作：${MAX_TOOL_CALLS - count}。` }], toolChoice: 'none', phase: 'review' }, signal);
           if (signal.aborted) throw new Error('Question cancelled');
           review = !turn.tool_calls?.length ? parseEvidenceReview(turn.content, reviewEvidence) : undefined;
+          if (!review && validationIssue === 'answer_too_long') {
+            review = compressEvidenceReview(turn.content, reviewEvidence) || compressEvidenceReview(originalReviewContent, reviewEvidence);
+            if (review) report(count + 1, 'model', repairStarted, 'ok', { decision: 'answer', validationIssue: 'answer_compressed' });
+          }
           if (!review) throw new Error('Question model output validation failed');
         } catch (error) {
           report(count + 1, 'model', repairStarted, 'failed', { decision: 'invalid', validationIssue: 'repair_failed' });

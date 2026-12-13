@@ -23,7 +23,18 @@ function evidenceFromContext(payload) {
 function normalizeTimeline(raw, payload) {
     if (raw?.version !== TIMELINE_VERSION || raw.status !== 'complete' || !Array.isArray(raw.events)) throw new Error('Summary activity timeline is missing or incomplete');
     const rows = evidenceFromContext(payload), duration = Math.max(0, ...rows.map(r => r.end));
-    const events = mergeEvents(parseEvents({ events: raw.events }, { index: 1, start: 0, end: duration, from: 0, to: duration, rows }, duration));
+    const byId = new Map(rows.map(row => [row.id, row]));
+    const candidates = raw.events.map(event => {
+        if (!Array.isArray(event?.evidenceIds)) return event;
+        const evidenceIds = event.evidenceIds.filter(id => {
+            const row = byId.get(id);
+            return !row || !(row.end < event.start - 180 || row.start > event.end + 180);
+        });
+        // Keep the original input for strict validation when all citations are distant.
+        if (!evidenceIds.length || evidenceIds.length === event.evidenceIds.length) return event;
+        return { ...event, evidenceIds };
+    });
+    const events = mergeEvents(parseEvents({ events: candidates }, { index: 1, start: 0, end: duration, from: 0, to: duration, rows }, duration));
     return { version: TIMELINE_VERSION, status: 'complete', events, sourceSha256: payload.sourceSha256 };
 }
 function sourceInputs(srtPath, xmlPath) {

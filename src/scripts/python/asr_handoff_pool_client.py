@@ -6,6 +6,8 @@ import socket
 import time
 from types import SimpleNamespace
 
+from asr_handoff_policy import request_timeout_s
+
 
 class PooledModelWorker:
     def __init__(self, payload, device, timeout):
@@ -22,7 +24,7 @@ class PooledModelWorker:
 
     def request(self, value, *, interrupt=None):
         self.connection.sendall(json.dumps(value, ensure_ascii=False).encode('utf-8') + b'\n')
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + request_timeout_s(value, self.timeout)
         while b'\n' not in self.buffer:
             if time.monotonic() >= deadline:
                 raise TimeoutError('Pooled handoff request timed out; checkpoints retained')

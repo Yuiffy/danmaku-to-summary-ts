@@ -168,7 +168,11 @@ async function produceOwnClips(context, hooks) {
                 stylesEnabled ? { ...execution, deferEnhancement: true } : execution)), pipelineOptions);
         }
     }
-    if (stylesEnabled && !options.planOnly) results = await require('./editorial_styles').applyStyles(results, { ...context, clips });
+    if (stylesEnabled && !options.planOnly) {
+        const styleConfig = config.editorialStyles.mode === 'precision' && !options.planPath
+            ? { ...config, editorialStyles: { ...config.editorialStyles, precisionMaxClips: config.precisionMaxClips } } : config;
+        results = await require('./editorial_styles').applyStyles(results, { ...context, config: styleConfig, clips });
+    }
     for (const result of results) {
         if (!require('../../core/media/RecordingCoverage.ts').filterCampaignCoverage([result.window], options.mediaPath).length) {
             throw new Error('成片范围进入已处理的活动录像，保留供复核');

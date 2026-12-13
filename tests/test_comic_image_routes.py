@@ -140,6 +140,12 @@ class ImageRoutesTest(unittest.TestCase):
             self.assertEqual(routes[-1]['strategyMode'], 'asyncOnly')
             rooms = set(config['ai']['roomSettings']) | {'other', '25034104', None}
             for room in rooms - {'25788785'}:
+                room_image = config['ai']['roomSettings'].get(room, {}).get('imageGeneration', {})
+                enabled = room_image.get('enabled', policy.get('enabled', True))
+                if enabled is False:
+                    # Image generation is disabled for this config/room; the
+                    # enabled-route rollout contract does not apply here.
+                    continue
                 for variant in variants:
                     with self.subTest(config=name, room=room, variant=variant):
                         with patch('comic.image_routes.random.choice', return_value=variant) as choose:
@@ -158,7 +164,6 @@ class ImageRoutesTest(unittest.TestCase):
                         self.assertEqual(retry['maxAttempts'], 1)
                         self.assertFalse(retry['useTuziRetry'])
                         self.assertNotIn('rolloutVariant', retry)
-                        room_image = config['ai']['roomSettings'].get(room, {}).get('imageGeneration', {})
                         self.assertEqual(routes[2:], room_image.get('routes', policy['routes'])[2:])
                         self.assertEqual(len(routes), 5 if name == 'production' and room == '25034104' else 4)
                         self.assertEqual(routes[2]['provider'], 'tuZi')
@@ -249,13 +254,19 @@ class ImageRoutesTest(unittest.TestCase):
                     for provider in ('daiYu', 'tuZi')
                 }
                 config['aiServices'] = {}
+                references = ['host.png', 'evidence.jpg']
+                image_generation = config['ai']['comic']['imageGeneration']
+                room_image = config['ai']['roomSettings'].get('26966466', {}).get('imageGeneration', {})
+                if room_image.get('enabled', image_generation.get('enabled', True)) is False:
+                    # The multi-provider outage chain only applies where image
+                    # generation is enabled for this room.
+                    continue
                 self.io.images.reset_mock()
                 self.io.compatible.reset_mock()
                 def failed(**kwargs):
                     self.metadata.update(status='failure', reason='HTTP 502: Upstream request failed')
                 self.io.images.side_effect = failed
                 self.io.compatible.side_effect = [None, 'recovered.png']
-                references = ['host.png', 'evidence.jpg']
                 result = generate_image('original script', references, '26966466', 'recovery.json',
                                         config=config, io=self.io)
                 self.assertEqual(result, 'recovered.png')

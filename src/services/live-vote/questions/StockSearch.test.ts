@@ -1,4 +1,4 @@
-import { lookupStockQuotes, searchStocks } from './StockSearch';
+import { explicitStockReferences, lookupStockQuotes, searchStocks } from './StockSearch';
 import { PublicSearchEvidence } from './PublicSearchTools';
 import { boundedReadEvidence, collectReadCitations } from './ReadToolEvidence';
 
@@ -51,4 +51,8 @@ test('explicit market codes bypass fuzzy lookup, keep mixed markets and reject a
   expect(io).toHaveBeenCalledTimes(1);
   expect((await lookupStockQuotes(['hk00700'], 'US', io)).resolutions[0].status).toBe('market-mismatch');
   expect(io).toHaveBeenCalledTimes(1);
+});
+
+test('extracts only exchange-qualified stock references from chat context', () => {
+  expect(explicitStockReferences(['港股 MINIMAX-W (00100)', '上一轮 usAAPL 和 00100', 'sh600519'])).toEqual(['hk00100', 'sh600519']);
 });

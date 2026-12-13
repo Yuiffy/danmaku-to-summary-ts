@@ -40,10 +40,15 @@ async function requestSelectionTextInPhase(prompt, requestOptions, config, rootC
         ...(info?.selectionCacheDirectory ? { responseDiagnosticsDirectory: path.join(info.selectionCacheDirectory, 'rejected-responses') } : {}) };
     const stageName = phase.startsWith('recall-') ? 'recall' : phase.startsWith('actor-review-') ? 'actorReview'
         : phase.startsWith('dialogue-evidence-') ? 'dialogueEvidence' : phase.startsWith('detail-') ? 'detail' : 'rerank';
+    const editorial = config.ai?.rankThenEdit;
+    const pinned = editorial?.enabled && editorial.model && !phase.endsWith('-boundary-review')
+        && (/^global-rank(?:$|-quota-correction$)|^detail-|^(?:source|final)-boundary-repair/u.test(phase));
+    if (pinned) requestOptions = { ...requestOptions, primaryModel: editorial.model, apiMode: 'responses',
+        reasoningEffort: editorial.reasoningEffort, strictEvaluation: true };
     const retry = { ...config.ai?.retry, ...config.ai?.retryByStage?.[stageName], ...requestOptions.retry };
     requestOptions = { ...requestOptions, ...(Object.keys(retry).length ? { retry } : {}) };
     const stage = config.ai?.stages?.[stageName];
-    if (stage && !requestOptions.modelProfile && require('./enhancement_runner').enhancementEnabled({ enabled: true, roomIds: config.ai.stageRoomIds }, info?.roomId)) {
+    if (stage && !pinned && !requestOptions.modelProfile && require('./enhancement_runner').enhancementEnabled({ enabled: true, roomIds: config.ai.stageRoomIds }, info?.roomId)) {
         const started = Date.now();
         try {
             const result = await require('./enhancement_runner').requestStage({ ...stage, retry: { ...retry, ...stage.retry } }, config.ai.stageBudget,
@@ -56,7 +61,7 @@ async function requestSelectionTextInPhase(prompt, requestOptions, config, rootC
         }
     }
     const generator = require('../ai_text_generator');
-    const provider = requestOptions.modelProfile ? 'daiYu' : config.ai?.provider || rootConfig.ai?.text?.provider || 'gemini';
+    const provider = pinned || requestOptions.modelProfile ? 'daiYu' : config.ai?.provider || rootConfig.ai?.text?.provider || 'gemini';
     const textConfig = rootConfig.ai?.text || {};
     const profiles = require('../workflow-runtime').loadWorkflow('text/profiles');
     const profile = provider === 'daiYu' ? profiles.selectTextProfile(rootConfig, requestOptions) : undefined;

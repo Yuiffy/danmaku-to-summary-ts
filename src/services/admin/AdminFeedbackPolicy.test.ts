@@ -1,5 +1,5 @@
 import { ClipDetail } from '../../core/admin/contracts';
-import { feedbackPrompt, parseFeedbackPlan } from './AdminFeedbackPolicy';
+import { directActivityPublicNamePlan, feedbackPrompt, parseFeedbackPlan } from './AdminFeedbackPolicy';
 import { assertEditorialFulfilled, editorialRequest } from './AdminFeedbackEditorial';
 
 const subtitles = [
@@ -13,6 +13,20 @@ const detail = { category: 'clip', clip: {}, source: { subtitles: subtitles.repl
   subtitles, evidence: {} } as ClipDetail;
 const note = '里面的“石手xx”都是时守星沙。';
 const corrections = ['石手心汤', '石手心肠', '石手先生'].map(from => ({ from, to: '时守星沙' }));
+
+it('extracts a single viewing alias without planning the full recording transcript', () => {
+  const watch = { category: 'activity', evidence: { kind: 'watch', activities: [{ id: 'movie', kind: 'watch' }] } } as ClipDetail;
+  expect(directActivityPublicNamePlan(watch, '化名就叫《机械迷城欢乐观影》')).toEqual({ publicName: '机械迷城欢乐观影' });
+  expect(directActivityPublicNamePlan(watch, '把标题改成机械迷城')).toBeUndefined();
+});
+
+it('bounds activity planning to the activity-local transcript instead of the full multipart subtitle file', () => {
+  const watch = { category: 'activity', clip: {}, source: { subtitles: '附近原文' }, subtitles: '远处字幕'.repeat(50000),
+    evidence: { kind: 'watch', activities: [{ id: 'movie', kind: 'watch' }] } } as ClipDetail;
+  const prompt = feedbackPrompt(watch, '请核对化名', {});
+  expect(prompt).toContain('附近原文');
+  expect(prompt).not.toContain('远处字幕'.repeat(100));
+});
 
 it('expands a confirmed name pattern into all distinct literal names in the current clip', () => {
   expect(parseFeedbackPlan(JSON.stringify({ corrections: [corrections[0]] }), detail, note).corrections).toEqual(corrections);

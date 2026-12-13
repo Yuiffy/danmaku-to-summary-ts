@@ -58,13 +58,14 @@ test('four operator images coexist with two ordinary jobs without raising ordina
   await f.jobs.close(); expect(f.io.fatal).not.toHaveBeenCalled();
 });
 
-test('pickup is bound to the initiating user and group, and ready artifacts survive restart', async () => {
+test('pickup after restart preserves all source hashes and is bound to the initiating user and group', async () => {
   const f = fixture(); await f.jobs.open(); const first = f.request('original');
-  await f.jobs.enqueue(first, command); f.finish(await f.artifact(first)); await f.jobs.idle(); await f.jobs.close();
+  const sourceHashes = Array.from({ length: 40 }, (_, index) => qqDigest(`source ${index}`));
+  await f.jobs.enqueue(first, command); f.finish({ ...await f.artifact(first), sourceHashes }); await f.jobs.idle(); await f.jobs.close();
   const recovered = new QQImageJobs(root, appId, 900000, f.io); await recovered.open();
   expect(await recovered.pending(f.request('other-user', 'member-b'))).toBeUndefined();
   expect(await recovered.pending(f.request('other-group', 'member-a', 'group-b'))).toBeUndefined();
-  expect((await recovered.pending(f.request('owner')))!.image).toBeDefined();
+  expect((await recovered.pending(f.request('owner')))!.image?.sourceHashes).toEqual(sourceHashes);
   expect(f.io.generate).toHaveBeenCalledTimes(1); await recovered.close();
 });
 

@@ -5,6 +5,7 @@ import { deferredSelectionRows } from '../../workflows/clipping/reviewSelectionH
 import { AdminClipStore } from './AdminClipStore';
 import { AdminError, digest, readJson, readText } from './AdminFiles';
 import { sourceWindowSubtitles } from '../../core/admin/subtitles';
+import { hasClipDirectory, isOwnClipSession } from '../../core/media/OwnClipOutput';
 import { campaignShortlistPolicy, shortlistCampaignCandidates } from '../../core/admin/campaignCandidates';
 import { campaignCandidatePath } from '../../workflows/clipping/campaignCandidate';
 import { checkCampaignContent } from '../../workflows/clipping/ownCampaign';
@@ -50,6 +51,11 @@ export class AdminCampaignCandidates {
         }
       } catch { /* An absent/archived batch does not hide the remaining sessions. */ }
     };
+    const collectSessions = (root: string) => {
+      try { if (!hasClipDirectory(root)) return; } catch { return; }
+      collect(root);
+      for (const child of this.directories(root)) if (isOwnClipSession(path.basename(child))) collect(child);
+    };
     // Fixed room/date/batch layout only; never recursively scan recording media or arbitrary paths.
     const scopes = this.campaigns().filter(item => item.requiredGames?.includes('芙娅之魂')).flatMap(campaign => {
       const first = String(campaign.startsAt || '').slice(0, 10).replace(/-/gu, '_');
@@ -64,8 +70,8 @@ export class AdminCampaignCandidates {
         const roomDirectories = rooms.has(path.basename(root).split('_')[0]) ? [root] : this.directories(root);
         for (const room of roomDirectories.filter(file => rooms.has(path.basename(file).split('_')[0]))) {
           for (const day of this.directories(room).filter(file => /^\d{4}_\d{2}_\d{2}$/u.test(path.basename(file)) && path.basename(file) >= first && path.basename(file) <= last)) {
-            collect(path.join(day, 'own_stream_fun_clips'));
-            for (const batch of this.directories(path.join(day, 'campaign_early'))) collect(path.join(batch, 'own_stream_fun_clips'));
+            collectSessions(path.join(day, 'own_stream_fun_clips'));
+            for (const batch of this.directories(path.join(day, 'campaign_early'))) collectSessions(path.join(batch, 'own_stream_fun_clips'));
           }
         }
       }

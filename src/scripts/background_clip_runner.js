@@ -201,13 +201,14 @@ async function runBackgroundClipsFromPayload(payloadPath) {
     }
 }
 
-async function runBackgroundClipQueueWorker() {
+async function runBackgroundClipQueueWorker({ keepAlive = process.argv.includes('--loop'), env = process.env } = {}) {
+    if (keepAlive) require('./background_clip_environment.ts').assertClipWorkerEnvironment(env);
     const config = configLoader.getConfig();
     const queueConfig = getBackgroundClipQueueConfig(config);
     return backgroundClipQueue.runQueueWorker(
         queueConfig,
         async entry => runBackgroundClipsFromPayload(entry.payloadPath),
-        { log: message => console.error(message), keepAlive: process.argv.includes('--loop') }
+        { log: message => console.error(message), keepAlive }
     );
 }
 
@@ -236,7 +237,7 @@ if (require.main === module) {
             if (error?.stack) {
                 console.error(error.stack);
             }
-            process.exit(1);
+            process.exit(error.code === 'CLIP_WORKER_INTERACTIVE_ENV' ? 78 : 1);
         }
     })();
 }

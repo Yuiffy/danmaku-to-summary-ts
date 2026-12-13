@@ -125,7 +125,7 @@ async function generateOwnStreamClipsForMedia(
         });
         console.log(results.length > 0
             ? `✅ 岁己直播有趣切片完成: ${results.length} 段`
-            : 'ℹ️  岁己直播有趣切片未生成候选');
+            : 'ℹ️  岁己直播有趣切片本次未输出成片，候选及筛选结果见审核清单（如有）');
         return results;
     } catch (error) {
         if (context.earlyCampaign || options.throwOnFailure) throw error;

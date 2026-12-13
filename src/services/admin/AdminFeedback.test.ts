@@ -210,12 +210,14 @@ it('keeps an unresolved song pending when song identification cannot find suppor
     activities: [{ id: 'activity-1', kind: 'song', name: null, start: 0, end: 2 }] });
   atomicJson(f.metadataPath, metadata);
   f.run.mockImplementation(async (_command, output) => {
-    output('ACTIVITY_SONG_IDENTIFICATION_RESULT {"identified":[]}\n'); return 0;
+    output(`ACTIVITY_SONG_IDENTIFICATION_RESULT ${JSON.stringify({ identified: [],
+      unresolved: [{ activityId: 'activity-1', reason: '多首不同歌曲均有歌词支持，需继续排查串歌或边界' }] })}\n`);
+    return 0;
   });
   f.feedback.submit('3354', f.input('投')); await f.jobs.flush();
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['identify-songs']);
   expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed',
-    output: expect.stringContaining('有歌词支持的识别结果') });
+    output: expect.stringContaining('activity-1：多首不同歌曲均有歌词支持，需继续排查串歌或边界') });
 });
 
 it('reads an earlier same-recording window outside default context before applying earlier-start feedback', async () => {
@@ -366,6 +368,18 @@ it('runs the peer-coverage gate for direct feedback and pauses on unresolved cov
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review']);
 });
 
+it('continues direct feedback publication when the Bilibili coverage call is unavailable', async () => {
+  const peerCoverageGate: PreUploadPeerCoverageGate = {
+    check: jest.fn(async () => ({ status: 'needs_review' as const, reason: 'B站查询冷却中，请稍后重试', cached: false,
+      decision: { candidateId: '3354', inputDigest: 'digest', status: 'needs_review' as const,
+        failureKind: 'platform_unavailable' as const, reason: 'B站查询冷却中，请稍后重试' } }))
+  };
+  const f = fixture({}, undefined, true, peerCoverageGate);
+  f.feedback.submit('3354', f.input('投')); await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded', output: expect.stringContaining('调用失败') });
+  expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review', 'enqueue']);
+});
+
 it('pauses a direct feedback publication for covered peer content, then allows a reviewed override', async () => {
   const peerCoverageGate: PreUploadPeerCoverageGate = {
     check: jest.fn()
@@ -381,6 +395,36 @@ it('pauses a direct feedback publication for covered peer content, then allows a
   expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded' });
   expect(peerCoverageGate.check).toHaveBeenCalledTimes(2);
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review', 'enqueue']);
+});
+
+it('allows a reviewed override when pre-upload peer evidence is only pending human review', async () => {
+  const peerCoverageGate: PreUploadPeerCoverageGate = {
+    check: jest.fn(async () => ({ status: 'needs_review' as const, reason: '已发现疑似同题成片 BV1peer00002《矮人联盟合唱poker face》，但对方字幕不可用或不完整，待人工核查后决定是否自制', cached: false,
+      decision: { candidateId: '3354', inputDigest: 'digest', status: 'needs_review' as const,
+        failureKind: 'evidence_incomplete' as const, reason: '对方字幕不可用或不完整',
+        matches: [{ bvid: 'BV1peer00002', status: 'subtitle_unavailable', title: '矮人联盟合唱poker face' }] } }))
+  };
+  const f = fixture({}, undefined, true, peerCoverageGate);
+  f.feedback.submit('3354', f.input('投')); await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('待人工核查') });
+  expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review']);
+
+  f.feedback.submit('3354', { ...f.input('投'), peerCoverageOverride: true }); await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded', output: expect.stringContaining('人工已复核同题待核证据') });
+  expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review', 'enqueue']);
+  expect(f.clips.detail('3354').evidence.peerCoverageOverride).toMatchObject({ id: '3354', bvids: ['BV1peer00002'] });
+});
+
+it('refuses a reviewed override when the coverage lookup itself was unavailable', async () => {
+  const peerCoverageGate: PreUploadPeerCoverageGate = {
+    check: jest.fn(async () => ({ status: 'needs_review' as const, reason: 'B站查询冷却中，请稍后重试', cached: false,
+      decision: { candidateId: '3354', inputDigest: 'digest', status: 'needs_review' as const,
+        failureKind: 'platform_unavailable' as const, reason: 'B站查询冷却中，请稍后重试' } }))
+  };
+  const f = fixture({ title: '美甲建构', description: '讨论建构', coverText: '建构不是贱狗', sourceKind: 'live_speech' }, undefined, false, peerCoverageGate);
+  f.feedback.submit('3354', { ...f.input('按意见修改并投稿'), peerCoverageOverride: true }); await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('不能人工放行') });
+  expect(f.clips.detail('3354').evidence.peerCoverageOverride).toBeUndefined();
 });
 
 it('retries rendering under the same ID when the previous feedback left an unfinished rebuild', async () => {
@@ -474,8 +518,12 @@ it.each(['planner', 'agent'])('prepares missing public copy before a bare publis
   const complete = jest.fn<ReturnType<FeedbackCompletion>, Parameters<FeedbackCompletion>>()
     .mockImplementationOnce(async messages => {
       expect(messages[0].content).toContain('缺失文案须根据当前片内证据补齐，保留已有标题和范围');
+      expect(messages[0].content).toContain('本次计划必填文案字段：description、coverText');
       return agentCall('inspect_clip');
     })
+    .mockResolvedValueOnce(agentCall('revise_and_review', { plan: {} }))
+    .mockResolvedValueOnce(agentCall('revise_and_review', { plan: {} }))
+    .mockResolvedValueOnce(agentCall('revise_and_review', { plan: {} }))
     .mockResolvedValueOnce(agentCall('revise_and_review', { plan }))
     .mockResolvedValueOnce(agentCall('enqueue_submission'));
   const f = fixture(plan, mode === 'agent' ? complete : undefined, true);
@@ -490,7 +538,7 @@ it.each(['planner', 'agent'])('prepares missing public copy before a bare publis
   ]));
   expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded', note: '投', plan });
   expect(f.clips.detail('3354').title).toBe('美甲建构');
-  if (mode === 'agent') expect(complete).toHaveBeenCalledTimes(3);
+  if (mode === 'agent') expect(complete).toHaveBeenCalledTimes(6);
   else expect(f.planner).toHaveBeenCalledTimes(1);
 });
 
@@ -544,9 +592,20 @@ it('applies an explicit title to an existing highlight-first video without rebui
 
 it('passes reviewed tags through the direct feedback approval path without rebuilding media', async () => {
   const f = fixture({}, undefined, true);
-  f.feedback.submit('3354', { ...f.input('投'), tags: '小岁, 搞笑' }); await f.jobs.flush();
+  expect(() => f.feedback.submit('3354', { ...f.input('投'), tags: Array.from({ length: 11 }, (_, i) => '词' + i).join(',') })).toThrow('10');
+  f.feedback.submit('3354', { ...f.input('投'), tags: '小岁, Rat Game' }); await f.jobs.flush();
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review', 'enqueue']);
-  expect(f.run.mock.calls[0][0].args).toEqual(expect.arrayContaining(['--tags', '小岁,搞笑', '--feedback-authorized']));
+  expect(f.run.mock.calls[0][0].args).toEqual(expect.arrayContaining(['--tags', '小岁,Rat Game', '--feedback-authorized']));
+});
+
+it('repairs a legacy split tag from the original selection during feedback review', async () => {
+  const f = fixture({}, undefined, true), registry = readJson(f.registryPath);
+  registry.clips['3354'].tags = ['Rat', 'Game', ...Array.from({ length: 9 }, (_, i) => '标签' + i)];
+  atomicJson(f.registryPath, registry);
+  atomicJson(f.metadataPath, { ...readJson(f.metadataPath), originalSelectionRejection: { tags: ['Rat Game'] } });
+  f.feedback.submit('3354', f.input('投')); await f.jobs.flush();
+  expect(f.run.mock.calls[0][0].args).toContain(['Rat Game', ...registry.clips['3354'].tags.slice(2)].join(','));
+  expect(f.jobs.latest('feedback-publish', '3354')?.status).toBe('succeeded');
 });
 
 it.each([false, true])('restores a composed clip to source order before extending its ending (direct feedback: %s)', async directFeedback => {
@@ -1129,6 +1188,20 @@ it('keeps full bundles on their dedicated review path and stops if they do not b
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review']);
   expect(f.run.mock.calls[0][0].args[0]).toBe('src/scripts/stream_activity_clips.js');
   expect(f.jobs.latest('feedback-publish', '3354')?.status).toBe('failed');
+});
+
+it('applies a single viewing alias without sending the full recording to the planner', async () => {
+  const f = fixture({}, undefined, true);
+  const metadata = readJson(f.metadataPath);
+  Object.assign(metadata, { type: 'stream_activity_submission', kind: 'watch', source: { srtPath: f.srt },
+    activities: [{ id: 'movie', kind: 'watch', name: '我，机器人', start: 0, end: 2 }] });
+  atomicJson(f.metadataPath, metadata);
+  f.feedback.submit('3354', f.input('化名就叫《机械迷城欢乐观影》')); await f.jobs.flush();
+  expect(f.planner).not.toHaveBeenCalled();
+  expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['restyle', 'approve-review', 'enqueue']);
+  expect(f.run.mock.calls[0][0].args).toEqual(expect.arrayContaining(['--public-name', '机械迷城欢乐观影']));
+  expect(f.run.mock.calls[1][0].args).toContain('--feedback-authorized');
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded' });
 });
 
 it('persists direct copy edits before planning and gives them precedence over model suggestions', async () => {

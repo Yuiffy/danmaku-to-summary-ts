@@ -140,6 +140,10 @@ def import_json(args: argparse.Namespace, api: ModuleType) -> int:
                     record["status"] = "pending_rebuild" if clip.get("pendingRebuild") else (
                         "needs_review" if record_data["reviewPending"] else ("pending_cut" if clip.get("pendingCut") else "review"))
                 record.update({"updatedAt": api.now_iso(), **record_data})
+                if (record.get("status") == "review" and not clip.get("pendingCut")
+                        and record_data["mediaPath"] and "SAFE_DELETE_BULK_CONFIRM_REQUIRED" in str(record.get("candidateError"))
+                        and ".cut.lock" in str(record.get("candidateError"))):
+                    record.pop("candidateError", None)
         ids.append(clip_id)
 
     registry.setdefault("batches", {})[batch_id] = {

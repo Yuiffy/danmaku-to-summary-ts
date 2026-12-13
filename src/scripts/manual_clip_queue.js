@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const topicClipper = require('./topic_clipper');
+const { buildSubtitleEvidence } = require('./clipping/subtitle_evidence');
 const { normalizeTagList } = require('./content_tags');
 const configLoader = require('./config-loader');
 const { createClipResourceAdaptiveScheduler } = require('./clipping/resource_scheduler');
@@ -47,6 +48,12 @@ const QUEUE_PROFILES = {
         titlePrefix: '【十六萤】',
         tags: ['十六萤', '十六萤Izayoi', '虚拟主播', '直播切片', 'AI切片'],
         label: '十六萤手工队列'
+    },
+    kloa: {
+        name: 'kloa',
+        titlePrefix: '【小克】',
+        tags: ['小克', '克罗雅', '虚拟主播', '直播切片', 'AI切片'],
+        label: '克罗雅手工队列'
     }
 };
 function resolveQueueProfile(value) {
@@ -60,6 +67,9 @@ function resolveQueueProfile(value) {
     }
     if (['izayoi', '十六萤', '十六萤izayoi'].includes(normalized)) {
         return QUEUE_PROFILES.izayoi;
+    }
+    if (['kloa', '克罗雅', '克罗雅kloa', '小克'].includes(normalized)) {
+        return QUEUE_PROFILES.kloa;
     }
     return QUEUE_PROFILES.small_sui;
 }
@@ -340,6 +350,7 @@ async function cutTask(task, rootConfig, resourceSchedulerOverride = null) {
     if (!(task.end > task.start)) throw new Error('end must be greater than start');
     fs.mkdirSync(task.outputDir, { recursive: true });
     const sourceSrt = topicClipper.parseTopicSrt(task.srtPath);
+    const sourceEvidence = buildSubtitleEvidence(sourceSrt.segments);
     const outputVideo = path.join(task.outputDir, `${task.outputStem}.mp4`);
     const outputSrt = path.join(task.outputDir, `${task.outputStem}.srt`);
     const metadataPath = path.join(task.outputDir, `${task.outputStem}.json`);
@@ -416,6 +427,7 @@ async function cutTask(task, rootConfig, resourceSchedulerOverride = null) {
     const baseTags = Array.isArray(profile.tags) ? profile.tags : [];
     const tags = Array.from(new Set([...baseTags, ...(Array.isArray(task.tagsExtra) ? task.tagsExtra : [])]));
     const profileWithTags = { ...profile, tags };
+    const recording = topicClipper.parseRecordingInfo(task.mediaPath);
     const metadata = {
         ...task.sourceMetadata,
         version: 1,
@@ -426,11 +438,19 @@ async function cutTask(task, rootConfig, resourceSchedulerOverride = null) {
         source: { ...task.sourceMetadata?.source, mediaPath: task.mediaPath, srtPath: task.srtPath, sourceKind: 'video' },
         roomId: task.roomId || '25788785',
         streamerName: task.streamerName || '岁己SUI',
-        recordedAt: task.recordedAt || null,
-        streamTitle: task.streamTitle || null,
+        recordedAt: task.recordedAt || task.sourceMetadata?.recordedAt || recording.recordedAt || null,
+        streamTitle: task.streamTitle || task.sourceMetadata?.streamTitle || (recording.recordedAt ? recording.streamTitle : null),
         uploadSource: task.upload?.source || buildUploadSource(task),
         window,
         copy: { title: task.title, coverText: task.coverText, description: task.description, tags: profileWithTags.tags },
+        grounding: {
+            version: 1,
+            status: 'linked',
+            sourceSha256: sourceEvidence.sourceSha256,
+            sourceKind: task.sourceMetadata?.grounding?.sourceKind || 'live_speech',
+            cueIds: sourceEvidence.cues.filter(cue => cue.end > window.start && cue.start < window.end).map(cue => cue.id),
+            danmakuIds: []
+        },
         upload: task.upload ? { ...task.upload, tags: profileWithTags.tags } : {
             source: buildUploadSource(task),
             prefix: profile.titlePrefix,

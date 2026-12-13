@@ -5,6 +5,19 @@ const { fileDigest } = require('./source_snapshot');
 const { writeJsonAtomic } = require('./candidate_subtitles');
 const { sha } = require('./stream_game_plan');
 
+// Only the close-confirmed timeout is safe to retry against the same outputs.
+function isExtractionTimeout(error) {
+    return /^ffmpeg timed out after \d+ms$/.test(error?.message);
+}
+async function runEvidenceExtraction(run, args, settings) {
+    try { return await run(args, settings); }
+    catch (error) {
+        if (!isExtractionTimeout(error) || !args.includes('-y') || !args.includes('-ss')
+            || !(settings.timeoutMs > 0 && settings.timeoutMs < 180000)) throw error;
+        return run(args, { ...settings, timeoutMs: Math.min(180000, settings.timeoutMs * 2) });
+    }
+}
+
 /** Bind every original excerpt to its source and exact extraction arguments. */
 async function extractEvidence(run, args, settings) {
     const output = args.at(-1), receiptPath = output + '.complete.json';
@@ -30,8 +43,8 @@ async function extractEvidence(run, args, settings) {
             || receipt.sha256 !== fileDigest(previous)) continue;
         fs.copyFileSync(previous, output); save(receipt.sha256); return;
     }
-    await run(args, settings);
+    await runEvidenceExtraction(run, args, settings);
     if (!fs.existsSync(output) || fs.statSync(output).size < 1000) throw new Error('Missing original game review evidence');
     save(fileDigest(output));
 }
-module.exports = { extractEvidence };
+module.exports = { extractEvidence, isExtractionTimeout, runEvidenceExtraction };

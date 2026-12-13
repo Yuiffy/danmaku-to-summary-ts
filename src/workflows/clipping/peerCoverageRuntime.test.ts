@@ -9,6 +9,39 @@ function apiFixture(): PeerApi {
         has: jest.fn(), act: jest.fn(), defaultFolder: jest.fn() };
 }
 
+test('marks Bilibili search outages as platform-unavailable while model failures remain evidence-incomplete', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'peer-failure-kind-'));
+    const candidate = { id: '1', title: '事件', roomId: '2', host: '小岁', source: 'source.mp4', start: 0, end: 5,
+        cues: [{ id: 'S1', start: 0, end: 4, text: '完整源字幕' }] };
+    try {
+        const searchApi = apiFixture(); (searchApi.search as jest.Mock).mockRejectedValue(new Error('B站 HTTP 503'));
+        const [searchFailure] = await runPeerCuration({ candidates: [candidate], settings: {}, cookie: '', support: false,
+            skipEditorialAssessment: true, searchQueries: () => ['小岁'], evidencePath: path.join(root, 'search.json'),
+            statePath: path.join(root, 'support.json') }, jest.fn(), searchApi);
+        expect(searchFailure).toMatchObject({ status: 'needs_review', failureKind: 'platform_unavailable' });
+
+        const modelApi = apiFixture();
+        const [modelFailure] = await runPeerCuration({ candidates: [candidate], settings: {}, cookie: '', support: false,
+            skipEditorialAssessment: false, evidencePath: path.join(root, 'model.json'),
+            statePath: path.join(root, 'support.json') }, jest.fn(async () => { throw new Error('model unavailable'); }), modelApi);
+        expect(modelFailure).toMatchObject({ status: 'needs_review', failureKind: 'evidence_incomplete' });
+    } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('keeps a Bilibili response class in the saved coverage reason', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'peer-platform-reason-'));
+    const candidate = { id: '1', title: '事件', roomId: '2', host: '小岁', source: 'source.mp4', start: 0, end: 5,
+        cues: [{ id: 'S1', start: 0, end: 4, text: '完整源字幕' }] };
+    try {
+        const api = apiFixture();
+        (api.search as jest.Mock).mockRejectedValue(Object.assign(new Error('http_429'), { coverageFailureKind: 'platform_unavailable', coverageFailureReason: 'http_429' }));
+        const [result] = await runPeerCuration({ candidates: [candidate], settings: {}, cookie: '', support: false,
+            skipEditorialAssessment: true, searchQueries: () => ['小岁'], evidencePath: path.join(root, 'evidence.json'),
+            statePath: path.join(root, 'support.json') }, jest.fn(), api);
+        expect(result.reason).toContain('http_429');
+    } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
 test.each([
     ['4554', '没有小栞也没有小岁，回应一句不可拆散', '看自由绿绿和好吧，羽哒念了一堆人都没我！也没岁己？太好了！', 14],
     ['4555', '小岁电脑有英伟达显卡吗？拆下来我帮你处理掉', '赶紧把岁己的5070处理掉，用这个都是潜在的出轨栅栏', 1],
@@ -89,15 +122,16 @@ test('own facade preserves all candidates, prioritizes model scores, and creates
             score, selectionSource: 'model_global_rerank' }));
         const api = apiFixture(), request = jest.fn(async phase => phase.startsWith('rerank-')
             ? JSON.stringify({ items: [] })
-            : JSON.stringify({ worthPublishing: true, score: 95, reason: '完整独立事件', queries: ['岁己 具体事件'] }));
-        const input = { kind: 'own' as const, config: { clipCuration: { enabled: true, roomIds: ['25788785'], maxStandalone: 1 } },
+            : JSON.stringify({ worthPublishing: true, score: 76, reason: '完整独立事件', queries: ['岁己 具体事件'] }));
+        const input = { kind: 'own' as const, config: { clipCuration: { enabled: true, roomIds: ['25788785'],
+            maxStandalone: 1, ownMinAssessmentScore: 75 } },
             info: { roomId: '25788785' }, sourceSrt, sourceMedia: 'source.mp4', outputRoot: root,
             statePath: path.join(root, 'support.json'), planOnly: true,
             segments: clips.map(row => ({ ...row, text: '这一段是完整的源台词' })) };
         const first = await curateClipWindows(clips, input, request, api);
         expect(first).toHaveLength(3);
         expect(first[0]).toBe(clips[0]);
-        expect(first[1].curation).toMatchObject({ status: 'original', sourceWindow: { start: 10, end: 18 } });
+        expect(first[1].curation).toMatchObject({ status: 'original', score: 76, sourceWindow: { start: 10, end: 18 } });
         expect(first[2].curation.status).toBe('budget');
         const before = await fs.readFile(first[1].curation.evidencePath, 'utf8');
         const second = await curateClipWindows(clips, input, request, api);

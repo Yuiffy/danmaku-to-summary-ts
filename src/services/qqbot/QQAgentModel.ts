@@ -5,7 +5,6 @@ import { questionProviderSettings } from '../live-vote/questions/DaiyuQuestionCl
 import { QQ_LIMITS, QQ_MODEL } from './QQPolicy';
 import { QQDiagnostic, QQModelCall } from '../../core/admin/qqDiagnostics';
 import { QQDiagnosticError, qqDiagnostic, qqFailure, qqRequestId } from './QQDiagnostics';
-import { QQ_IMAGE_SOURCE_LIMIT } from './QQImageInputPolicy';
 import { QQ_IMAGE_PREVIEW_ALLOWANCE, QQ_IMAGE_PREVIEW_BYTES, qqImagePlanningPreviews } from './QQImageVision';
 
 type ChatPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string; detail: 'high' } };
@@ -48,7 +47,7 @@ export function createQQAgentModel(settings: ReturnType<typeof questionProviderS
         signal.throwIfAborted();
         const messages = chatMessages(request);
         const sources = imagePreviews?.() || [];
-        if (sources.length > QQ_IMAGE_SOURCE_LIMIT || sources.some(image => !Buffer.isBuffer(image) || image.length > QQ_IMAGE_PREVIEW_BYTES)) {
+        if (sources.some(image => !Buffer.isBuffer(image) || image.length > QQ_IMAGE_PREVIEW_BYTES)) {
           throw new Error('Invalid QQ model image preview');
         }
         if (sources !== previewSources) {

@@ -1,10 +1,28 @@
 export {};
-const { selectEditorialComments } = require('./audience_copy');
+const { selectEditorialComments, copyPackagePromptLines } = require('./audience_copy');
 const { getWindowDanmakuEvidence } = require('./own_selection');
 const { buildRerankEvidence } = require('./rerank_evidence');
 const { linkClipEvidence } = require('./subtitle_evidence');
 
 describe('audience wording for clip copy', () => {
+  test('samples sparse middle reactions by time, falling back to order without reliable timestamps', () => {
+    const rows = [0, 1, 2, 3, 4, 5, 50, 99, 100].map((time, i) => ({ time, text: '现场观察' + i }));
+    expect(selectEditorialComments(rows, 3)).toEqual([rows[0], rows[6], rows[8]]);
+    const untimed = rows.map(({ text }) => ({ text }));
+    expect(selectEditorialComments(untimed, 3)).toEqual([untimed[0], untimed[4], untimed[8]]);
+    expect(selectEditorialComments(rows, 1)).toEqual([rows[4]]);
+  });
+
+  test('uses human preferences only for generation, never as evidence or a reason to rewrite locked titles', () => {
+    const draft = copyPackagePromptLines().join('\n');
+    const review = copyPackagePromptLines({ review: true }).join('\n');
+    expect(draft).toContain('触发和具体结果');
+    expect(draft).toContain('不借别片事实');
+    expect(draft).toContain('流程明确锁定的人工确认字段必须原样保留');
+    expect(review).not.toContain('人工改题选优经验');
+    expect(review).toContain('不扩展事实或改动已锁定的人工标题');
+  });
+
   test('a one-off observation survives a burst of identical laughter without changing heat counts', () => {
     const observation = Object.freeze({ time: 6.125, text: '骑手觉得自己可暖了' });
     const comments = [

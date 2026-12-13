@@ -17,6 +17,7 @@ export class AdminFeedbackSession {
   private attempts = 0;
   private queued = false;
   private songEvidencePath?: string;
+  private songIdentificationIssue?: string;
   private boundaryAttempts = 0;
   private sourceReads: string[] = [];
   private readonly originalStart: number;
@@ -101,8 +102,11 @@ export class AdminFeedbackSession {
     if (code !== 0) throw new AdminError('歌名检索未完成，原意见和当前成片保留');
     const marker = captured.split(/\r?\n/u).find(line => line.startsWith('ACTIVITY_SONG_IDENTIFICATION_RESULT '));
     if (!marker) throw new AdminError('歌名检索没有返回有效结果');
-    const result = JSON.parse(marker.slice('ACTIVITY_SONG_IDENTIFICATION_RESULT '.length));
+    const result: { identified?: unknown[]; evidencePath: string; unresolved?: Array<{ activityId: string; reason: string }> } =
+      JSON.parse(marker.slice('ACTIVITY_SONG_IDENTIFICATION_RESULT '.length));
     if (result.identified?.length) this.songEvidencePath = this.clips.checkedInput(result.evidencePath, ['.json']);
+    this.songIdentificationIssue = Array.isArray(result.unresolved) ? result.unresolved
+      .slice(0, 12).map(({ activityId, reason }) => `${activityId}：${reason}`).join('；') : undefined;
     const { evidencePath: _privatePath, ...summary } = result;
     return summary;
   }
@@ -117,7 +121,7 @@ export class AdminFeedbackSession {
     this.validate();
     const detail = this.clips.feedbackDetail(this.id), record = this.clips.record(this.id);
     if (detail.category !== 'clip' || !detail.media || !detail.cover || detail.pendingRebuild || record.pendingCut
-      || record.reviewPending || record.editorialExclusion) {
+      || record.reviewPending || record.editorialExclusion || detail.tags.length > 10) {
       this.output('\n上次反馈尚未完成成片，继续按保存的意见制作并复核。\n');
       return false;
     }
@@ -125,7 +129,7 @@ export class AdminFeedbackSession {
     try { this.assertEditorial(); } catch { return false; }
     const expected = { title: savedPlan.title || detail.title, description: savedPlan.description || detail.description,
       coverText: savedPlan.coverText || detail.coverText,
-      tags: Array.isArray((savedPlan as any).tags) ? (savedPlan as any).tags : detail.tags };
+      tags: this.edits.tags ?? (savedPlan as any).tags ?? detail.tags };
     if (detail.title !== expected.title || detail.description !== expected.description || detail.coverText !== expected.coverText
       || JSON.stringify(detail.tags) !== JSON.stringify(expected.tags)) {
       this.output('\n当前成片文案与上次保存的修改计划不一致，按当前版本重新处理反馈。\n');
@@ -187,7 +191,6 @@ export class AdminFeedbackSession {
   }
   async revise(raw: unknown, humanReview = false): Promise<Record<string, unknown>> {
     this.validate();
-    if (++this.attempts > 3) throw new AdminError('本次已完成三轮修改复核，仍未解决的问题已保存');
     const initial = this.context();
     const plannerInput = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : raw;
     if (plannerInput && typeof plannerInput === 'object' && !Array.isArray(plannerInput)) delete (plannerInput as Record<string, unknown>).tags;
@@ -195,14 +198,28 @@ export class AdminFeedbackSession {
     if (plan.blockedReason) throw new AdminError(plan.blockedReason);
     const missing = missingFeedbackFields(plan, initial, this.directFeedback);
     if (!humanReview && missing.length) throw new AdminError(`修改计划缺少：${missing.join('；')}`);
+    if (++this.attempts > 3) throw new AdminError('本次已完成三轮修改复核，仍未解决的问题已保存');
     this.reviewed = false;
     this.update({ plan: { ...plan, ...(humanReview ? { reviewMode: 'human' } : {}) } });
     if (initial.category === 'clip') {
+      const record = this.clips.record(this.id), metadata = this.clips.metadata(record);
+      const tags: string[] = Array.isArray(this.edits.tags) ? [...this.edits.tags] : [...initial.tags];
+      if (!this.edits.tags && tags.length > 10) {
+        // Older feedback renders split compound game names. Restore only exact adjacent
+        // words supported by the saved selection, preserving order and all other tags.
+        const original = metadata.originalSelectionRejection?.tags;
+        for (const tag of Array.isArray(original) ? original : []) {
+          if (typeof tag !== 'string' || !tag.includes(' ') || tags.includes(tag)) continue;
+          const words = tag.split(/\s+/u);
+          const index = tags.findIndex((_, i) => words.every((word, j) => tags[i + j] === word));
+          if (index >= 0) tags.splice(index, words.length, tag);
+        }
+      }
+      if (tags.length > 10) throw new AdminError('当前投稿标签超过 10 个，请编辑标签后重试');
       const copy = { title: plan.title || initial.title, description: plan.description || initial.description,
         coverText: plan.coverText || initial.coverText,
-        tags: Array.isArray((this.edits as any).tags) ? (this.edits as any).tags : initial.tags };
+        tags };
       this.requestedTitle = copy.title as string;
-      const record = this.clips.record(this.id), metadata = this.clips.metadata(record);
       const sourceKind = plan.sourceKind || initial.evidence.sourceKind || (this.directFeedback ? 'live_speech' : undefined);
       if (!sourceKind && !record.pendingCut) throw new AdminError('需根据现有证据确认发言、转述或播放内容的归属');
       if (humanReview || this.directFeedback && initial.media && !metadata.selectionRejection && !initial.pendingRebuild && !record.pendingCut
@@ -255,8 +272,12 @@ export class AdminFeedbackSession {
         const titleEvidencePath = this.clips.feedbackTitleInput(this.id, plan.activityTitles);
         await this.step('正在修改歌名、封面和分 P 文案', bundleCommand(this.id, { action: 'restyle', titleEvidencePath, note: this.note }, 'activity', metadataPath));
       }
+      if (initial.category === 'activity' && plan.publicName) {
+        await this.step('正在更新视听化名、封面和分 P 文案', bundleCommand(this.id,
+          { action: 'restyle', publicName: plan.publicName, note: this.note }, 'activity', metadataPath));
+      }
       if (initial.category === 'activity' && plan.useIdentifiedSongNames) {
-        if (!this.songEvidencePath) throw new AdminError('请先用歌名检索工具得到有歌词支持的识别结果');
+        if (!this.songEvidencePath) throw new AdminError(this.songIdentificationIssue || '请先用歌名检索工具得到有歌词支持的识别结果');
         await this.step('正在应用核验后的歌名和包装', bundleCommand(this.id, { action: 'restyle', titleEvidencePath: this.songEvidencePath, note: this.note }, 'activity', metadataPath));
       }
       if (!humanReview && !this.directFeedback && initial.category === 'game') throw new AdminError('游戏包需要专用完整成片审核；不能把自动分析登记为人工审核');
@@ -280,12 +301,29 @@ export class AdminFeedbackSession {
     if (detail.category === 'clip' && this.peerCoverageGate) {
       const peer = await this.peerCoverageGate.check(this.id, detail, this.output, value => this.update(value));
       if (peer.status === 'covered' && !this.peerCoverageOverride) {
+        this.update({ phase: '投稿前同题核查未通过（已暂停投稿）' });
         throw new AdminError(`已确认 B 站存在同题成片，已执行支持并暂停投稿：${peer.reason}`);
       }
       if (peer.status === 'needs_review') {
-        throw new AdminError(`投稿前 B 站同题核查未完成，已暂停投稿：${peer.reason}`);
+        if (this.directFeedback && peer.decision?.failureKind === 'platform_unavailable') {
+          this.output(`\n投稿前 B 站同题核查调用失败，按本次反馈投稿授权继续入队：${peer.reason}\n`);
+        } else if (this.peerCoverageOverride && peer.decision?.failureKind !== 'platform_unavailable') {
+          // A human operator already inspected the listed peers and decided they are not a
+          // same-event substitute. Keep the evidence and the decision on an audit trail.
+          this.clips.recordPeerCoverageOverride(this.id, { status: peer.status, reason: peer.reason, note: this.note,
+            bvids: (peer.decision?.matches || []).map((match: any) => String(match?.bvid || '')).filter(Boolean) });
+          this.output(`\n人工已复核同题待核证据，按二次授权继续投稿：${peer.reason}\n`);
+        } else if (this.peerCoverageOverride) {
+          this.update({ phase: '投稿前同题核查不可用（不能人工放行）' });
+          throw new AdminError(`投稿前 B 站同题核查没有可用证据（检索或登录态不可用），不能人工放行，已暂停投稿：${peer.reason}`);
+        } else {
+          this.update({ phase: '投稿前同题核查待人工复核（已暂停投稿）' });
+          throw new AdminError(`投稿前 B 站同题核查未完成，已暂停投稿：${peer.reason}`);
+        }
       }
       if (peer.status === 'covered' && this.peerCoverageOverride) {
+        this.clips.recordPeerCoverageOverride(this.id, { status: peer.status, reason: peer.reason, note: this.note,
+          bvids: (peer.decision?.matches || []).map((match: any) => String(match?.bvid || '')).filter(Boolean) });
         this.output('\n人工已复核同题结果，按二次授权继续投稿。\n');
       }
     }

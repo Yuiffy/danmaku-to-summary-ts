@@ -79,6 +79,8 @@
     "campaign:early": "node src/tools/clipping/campaignEarly.ts",
     "activity:collections": "python src/scripts/stream_activity_collections.py",
     "game:clips": "node src/scripts/stream_game_clips.js",
+    "game:review-package": "node src/scripts/game_review_package.js",
+    "game:boundary-confirm": "node src/scripts/game_boundary_confirm.js",
     "game:subtitles": "python src/scripts/game_subtitle_upload.py",
     "game:collections": "python src/scripts/stream_game_collections.py",
     "clips:eval": "node -r ts-node/register/transpile-only src/tools/clipping/evaluate.ts",

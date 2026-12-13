@@ -4,7 +4,7 @@ import { qqImagePreviews, qqImagePlanningPreviews, QQ_IMAGE_PREVIEW_BYTES, QQ_IM
 import { createQQAgentModel } from './QQAgentModel';
 import { QQ_LIMITS } from './QQPolicy';
 
-test('source previews strip metadata and fit the byte, dimension and image-count limits', async () => {
+test('source previews strip metadata and fit the byte and dimension limits', async () => {
   const original = await sharp({ create: { width: 2400, height: 1600, channels: 3, background: '#aabbcc' } })
     .withMetadata().png().toBuffer();
   const [preview] = await qqImagePreviews([original]);
@@ -13,7 +13,6 @@ test('source previews strip metadata and fit the byte, dimension and image-count
   expect(metadata.exif).toBeUndefined(); expect(metadata.icc).toBeUndefined();
   expect(preview.length).toBeLessThanOrEqual(QQ_IMAGE_PREVIEW_BYTES);
   await expect(qqImagePreviews([])).rejects.toThrow('count');
-  await expect(qqImagePreviews(Array(25).fill(original))).rejects.toThrow('count');
 });
 
 test('vision reserves image capacity separately from base64 transport and remains within the request budget', async () => {
@@ -49,5 +48,15 @@ test.each([6, 8, 12, 24])('planning overview preserves all %i sources in row ord
     expect(Math.abs(pixel[2] - color.b)).toBeLessThan(5);
   }
   expect(sources).toEqual(originals);
-  await expect(qqImagePlanningPreviews(Array(25).fill(sources[0]))).rejects.toThrow('count');
+});
+
+test('a large set fits one planning overview', async () => {
+  const original = await sharp({ create: { width: 5, height: 5, channels: 3, background: '#773399' } }).png().toBuffer();
+  const previews = await qqImagePreviews(Array(40).fill(original));
+  expect(previews).toHaveLength(40);
+  const [sheet] = await qqImagePlanningPreviews(previews);
+  expect(sheet.length).toBeLessThanOrEqual(QQ_IMAGE_PREVIEW_BYTES);
+  const info = await sharp(sheet).metadata();
+  expect(info.width).toBeLessThanOrEqual(6144);
+  expect(info.height).toBeLessThanOrEqual(6144);
 });

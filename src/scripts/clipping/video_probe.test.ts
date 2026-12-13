@@ -74,4 +74,18 @@ describe('clip-local video resolution', () => {
     await expect(getVideoResolution(media, 'ffprobe', 100)).resolves.toEqual({ width: 1280, height: 720 });
     expect(probe.mock.calls.map(call => (call[1] as string[])[5])).toEqual(['100%102', '100%115']);
   });
+
+  test('recovers a timed-out sparse seek from the stream header', async () => {
+    const probe = jest.spyOn(childProcess, 'execFile').mockImplementation((...args: any[]) => {
+      const callback = args.at(-1);
+      if ((args[1] as string[]).includes('-read_intervals')) {
+        callback(Object.assign(new Error('timed out'), { killed: true, signal: 'SIGTERM' }));
+      } else {
+        callback(null, '1920,1080\n');
+      }
+      return {} as any;
+    });
+    await expect(getVideoResolution(media, 'ffprobe', 100)).resolves.toEqual({ width: 1920, height: 1080 });
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
 });

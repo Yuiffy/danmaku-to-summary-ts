@@ -1,11 +1,14 @@
 import { QQImageEnvelope, qqImageAttachmentUrl, qqImageReferenceId } from './QQImageInputPolicy';
 
-export interface QQVideoInput { urls: string[]; invalid?: boolean }
+import type { QQBilibiliSource } from './QQBilibiliPolicy';
+
+export interface QQVideoInput { urls: string[]; invalid?: boolean; bilibili?: QQBilibiliSource }
 export const QQ_VIDEO_INPUT_LIMIT = 3;
 
 /** Only authenticated attachments, including the selected quote, supply reference videos. */
 export function qqVideoInput(message: QQImageEnvelope): QQVideoInput | undefined {
-  const isVideo = (item: { content_type?: string }) => typeof item?.content_type === 'string' && /^video\//iu.test(item.content_type.trim());
+  const isVideo = (item: { content_type?: string }) => typeof item?.content_type === 'string' &&
+    (/^video\//iu.test(item.content_type.trim()) || /^image\/gif(?:;|$)/iu.test(item.content_type.trim()));
   const elements = Array.isArray(message.msgElements) ? message.msgElements : [];
   const selected = qqImageReferenceId(message.refMsgIdx) ? elements.find(item => item?.msg_idx === message.refMsgIdx) : undefined;
   const element = qqImageReferenceId(message.refMsgIdx) ? selected :

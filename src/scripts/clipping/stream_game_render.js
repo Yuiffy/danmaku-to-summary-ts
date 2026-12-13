@@ -9,7 +9,7 @@ const { writeJsonAtomic } = require('./candidate_subtitles');
 const { createClipResourceAdaptiveScheduler } = require('./resource_scheduler');
 const { renderGamePart, renderGameSequence, gameCover } = require('./stream_game_media');
 const { verifyGame, PROTOCOL_VERSION, mediaSettings } = require('./stream_game_verification');
-const { restoreFrameNamedChapters } = require('./stream_game_names');
+const { restoreFrameNamedChapters, repairRejectedBossNames } = require('./stream_game_names');
 const { correctFrameNames } = require('./stream_game_name_spelling');
 const { repairUnsupportedChapters } = require('./stream_game_editorial');
 const { buildParts, sha, includedRanges, mergeEvents } = require('./stream_game_plan');
@@ -165,7 +165,8 @@ async function renderHighlightGames(plan, options, config, files) {
     fs.writeFileSync(srtPath, sequenceSubtitles(loaded, sequence), 'utf8');
     const renderedDuration = Number((await require('./video_probe').probeMediaDuration(outputPath, require('./media_runtime').resolveFfprobePath(root.audio?.ffmpeg?.path || 'ffmpeg'))).toFixed(3));
     const row = { version: 1, type: 'stream_game_highlight_submission', kind: 'games', gameId: game.id, roomId: plan.roomId,
-        streamerName: plan.streamerName, episode, recordedAt: plan.recordedAt, source: { mediaPath: options.mediaPath, srtPath: options.srtPath, xmlPath: options.xmlPath || null },
+        streamerName: plan.streamerName, episode, recordedAt: plan.recordedAt, streamTitle: plan.streamTitle,
+        source: { mediaPath: options.mediaPath, srtPath: options.srtPath, xmlPath: options.xmlPath || null },
         sourceSnapshot: plan.source, planSignature: plan.signature, renderSignature: signature, editorialTimeline: { ...highlight,
             sequence: sequence.map(item => item.type === 'op' ? { type: 'op', assetId: item.assetId } : { type: item.type, start: item.start, end: item.end, chapter: item.chapter?.title || null }) },
         window: { start: 0, end: renderedDuration, duration: renderedDuration },
@@ -242,16 +243,34 @@ async function renderGames(plan, options, config, files) {
     const absorbed = event => plan.events.some(parent => parent.id !== event.id
         && parent.verification?.decision === 'keep' && overlapSeconds(parent, event) >= (event.end - event.start) * .5);
     for (const event of plan.events) {
+        // An explicit operator verdict (a human watched the original boundary excerpts and accepted
+        // them) outranks a failed automatic review. It is accepted only with its own record and never
+        // rewrites the machinery's earlier verdict, which stays under automaticVerdict for audit.
+        const operatorReview = event.verification?.operatorBoundaryReview;
+        if (operatorReview?.version === 1 && operatorReview.authority === 'explicit_user_request'
+            && operatorReview.method === 'operator_confirmed_boundary' && event.verification.decision === 'keep'
+            && Number.isFinite(event.verification.start) && Number.isFinite(event.verification.end)
+            && event.verification.end > event.verification.start) {
+            event.start = event.verification.start; event.end = event.verification.end;
+            event.startObserved = true; event.endObserved = true; event.reviewIssues = [];
+            continue;
+        }
         const method = options.boundaryEvidenceMethod || config.ai.boundaryEvidenceMethod || 'independent_local_asr';
         if ([3, 4].includes(event.verification?.version) && event.verification.protocolVersion >= 11 && event.verification.protocolVersion <= PROTOCOL_VERSION
             && (event.verification.evidenceMethod || 'native_audio') === method
             && ['keep', 'exclude'].includes(event.verification.decision)
             && !options.reviewEventIds?.includes(event.id)) continue;
         if (absorbed(event)) continue;
-        await restoreFrameNamedChapters(event, plan, options, config, files, mediaSettings(root, config, 'frames'));
+        const frameSettings = mediaSettings(root, config, 'frames');
+        await restoreFrameNamedChapters(event, plan, options, config, files, frameSettings);
+        if (await repairRejectedBossNames(event, plan, options, config, files, frameSettings)) writeJsonAtomic(files.plan, plan);
         event.verification = await (options.verify || verifyGame)(event, plan, options, config, files);
-        while (event.verification.decision === 'uncertain' && (event.verification.frameObservations || []).some(f => f.activity === 'gameplay')
-            && await repairUnsupportedChapters(event, plan, event.verification, options, files, mediaSettings(root, config, 'frames'))) {
+        while (event.verification.decision === 'uncertain'
+            && ((event.verification.frameObservations || []).some(f => f.activity === 'gameplay')
+                || (event.verification.nonGameReview?.decision === 'uncertain'
+                    && event.verification.nonGameReview.method === 'independent_local_asr' && event.verification.nonGameReview.primary))
+            && (await repairRejectedBossNames(event, plan, options, config, files, frameSettings)
+                || await repairUnsupportedChapters(event, plan, event.verification, options, files, frameSettings))) {
             // A proposal never clears the gate: rerun original media review with the revised copy.
             writeJsonAtomic(files.plan, plan);
             event.verification = await (options.verify || verifyGame)(event, plan, options, config, files);
@@ -370,7 +389,7 @@ async function renderGames(plan, options, config, files) {
                         excludedRanges: e.excludedRanges.filter(r => r.end > start && r.start < end).map(r => ({ ...r, start: Math.max(start, r.start), end: Math.min(end, r.end) })) };
                 });
                 const row = { version: 1, type: 'stream_game_submission', kind: 'games', gameId: game.id,
-                    roomId: plan.roomId, streamerName: plan.streamerName, episode, recordedAt: plan.recordedAt,
+                    roomId: plan.roomId, streamerName: plan.streamerName, episode, recordedAt: plan.recordedAt, streamTitle: plan.streamTitle,
                     source: { mediaPath: options.mediaPath, srtPath: options.srtPath, xmlPath: options.xmlPath || null }, sourceSnapshot: plan.source,
                     planSignature: plan.signature, planPath: files.plan, renderSignature: signature, coverage: plan.coverage,
                     visualTimeline: plan.visualTimeline, activities: selected,
@@ -384,9 +403,18 @@ async function renderGames(plan, options, config, files) {
                 writeJsonAtomic(metadataPath, row);
                 const note = options.authorizationNote || config.authorizationNote;
                 if (note) {
+                    // An operator-confirmed boundary replaces the automatic verdict; the review step still
+                    // re-checks every media, subtitle, coverage and digest assertion, so it needs the
+                    // explicit waiver text that records what was and was not reviewed.
+                    const operatorBoundaries = plan.events.filter(e => e.verification?.operatorBoundaryReview?.version === 1);
+                    const waiver = operatorBoundaries.length ? operatorBoundaries.map(e => {
+                        const review = e.verification.operatorBoundaryReview;
+                        return `${e.id} ${e.start}-${e.end}（人工复核片段 ${(review.reviewedClipIds || []).join('/') || 'n/a'}，自动结论 ${e.verification.automaticVerdict?.decision || 'uncertain'}）`;
+                    }).join('; ') + ' 的边界由用户人工观看原始片段后确认，据此豁免依赖自动取证证据的边界/章节断言。' : '';
                     await execFileAsync(resolvePythonBin('python'), [path.join(scripts, 'stream_game_review.py'), '--metadata', metadataPath,
                         '--authorization-note', note, ...(config.autoUpload ? ['--automatic'] : [])],
-                    { windowsHide: true, shell: false, timeout: 600000, maxBuffer: 1024 * 1024 });
+                    { windowsHide: true, shell: false, timeout: 600000, maxBuffer: 1024 * 1024,
+                        env: { ...process.env, ...(waiver ? { DANMAKU_GAME_REVIEW_WAIVER: waiver } : {}) } });
                     Object.assign(row, JSON.parse(fs.readFileSync(metadataPath, 'utf8')));
                 }
                 bundles.push(row);

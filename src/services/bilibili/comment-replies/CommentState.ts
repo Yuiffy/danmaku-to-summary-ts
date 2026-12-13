@@ -24,6 +24,7 @@ export interface CommentJob {
   likeStatus?: 'pending' | 'liked' | 'unknown' | 'skipped';
   imageRequested?: boolean;
   image?: { file: string; model: string; sha256: string; prompt: string };
+  suiButtonTaskId?: string;
 }
 export interface FeedCheckpoint {
   head?: string;
@@ -112,6 +113,7 @@ function validateState(state: CommentState, botUid: string): void {
         job.imageRequested !== undefined && typeof job.imageRequested !== 'boolean' ||
         job.image !== undefined && (!job.image || typeof job.image.file !== 'string' || !job.image.file || typeof job.image.model !== 'string' ||
           !/^[a-f0-9]{64}$/u.test(job.image.sha256) || typeof job.image.prompt !== 'string' || job.image.prompt.length > 24000) ||
+        job.suiButtonTaskId !== undefined && !/^sui-button-\d+$/u.test(job.suiButtonTaskId) ||
         !['queued', 'generating', 'ready', 'sending', 'sent', 'unknown', 'failed', 'expired', 'skipped'].includes(job.status) ||
         job.quotaDay !== undefined && !/^\d{4}-\d{2}-\d{2}$/u.test(job.quotaDay) ||
         ['ready', 'sending'].includes(job.status) && job.answer !== QUOTA_NOTICE && job.answer !== SAFETY_NOTICE && !publishableAnswer(job.answer)) {

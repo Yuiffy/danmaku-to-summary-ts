@@ -6,6 +6,7 @@ import type { QQImageCharacter } from './QQImagePolicy';
 import { QQVideoConfig, QQVideoCommand, QQVideoResult, qqVideoPlan, qqVideoDirectRequested, qqVideoEditRequested, qqVideoConfirmRequested, QQ_VIDEO_AUTH_REPLY, QQ_VIDEO_CREDIT_REPLY } from './QQVideoPolicy';
 import { unsafeComment } from '../bilibili/comment-replies/CommentPolicy';
 import { QQVideoInputError, QQVideoSource } from './QQVideoInputs';
+import { QQ_VIDEO_FRAME_HELP, qqVideoFrameLabel } from './QQVideoFramePolicy';
 import { QQMediaAccess, qqMediaOperator, QQ_MEDIA_OPERATOR_LIMITS } from './QQMediaAccess';
 import { QQ_VIDEO_CUT_HELP, QQ_VIDEO_REFERENCE_MAX_MS, qqVideoCutRequested } from './QQVideoCutPolicy';
 
@@ -20,12 +21,12 @@ export interface QQVideoQueueIO {
 export interface QQVideoDelivery { status: 'draft' | 'pending' | 'blocked' | 'failed' | 'generated'; message: string; video?: QQVideoResult }
 
 /** Fixed executable/argv, bounded output and no shell. Never expose raw subprocess diagnostics to QQ. */
-export function qqVideoProcess(executable: string, args: string[], signal: AbortSignal, input?: unknown): Promise<unknown> {
+export function qqVideoProcess(executable: string, args: string[], signal: AbortSignal, input?: unknown, timeoutMs = 25000): Promise<unknown> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, { windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal });
     const chunks: Buffer[] = []; let size = 0;
-    const timer = setTimeout(() => child.kill(), 25000);
+    const timer = setTimeout(() => child.kill(), timeoutMs);
     child.stdout.on('data', (bytes: Buffer) => { size += bytes.length; if (size > 1024 * 1024) child.kill(); else chunks.push(bytes); });
     child.stderr.on('data', () => { /* Account data and provider bodies are private. */ });
     child.stdin.on('error', () => { /* close/error settles the attempt */ });
@@ -53,8 +54,8 @@ export class QQVideoQueue {
   private admission(request: QQRequest) {
     const operator = qqMediaOperator(this.access, request.user);
     return { dailyLimit: this.access.dailyLimit ?? 300,
-      userDailyLimit: operator ? QQ_MEDIA_OPERATOR_LIMITS.userDailyLimit : this.access.userDailyLimit ?? 30,
-      userWindowLimit: operator ? QQ_MEDIA_OPERATOR_LIMITS.userWindowImages : 10,
+      userDailyLimit: operator ? QQ_MEDIA_OPERATOR_LIMITS.userDailyLimit : this.access.userDailyLimit ?? 16,
+      userWindowLimit: operator ? QQ_MEDIA_OPERATOR_LIMITS.userWindowImages : 8,
       intervalSeconds: operator ? QQ_MEDIA_OPERATOR_LIMITS.intervalMs / 1000 : 60,
       maxActive: operator ? QQ_MEDIA_OPERATOR_LIMITS.maxConcurrent : 1, independentInterval: operator };
   }
@@ -76,7 +77,8 @@ export class QQVideoQueue {
     const removeVoice = qqVideoEditRequested(request.text) && /(?:不要|不用|取消|去掉|移除)(?:人物)?(?:的)?(?:声线|音色|声音参考|配音参考)/u.test(request.text);
     if (removeVoice) command = { ...command, voices: [] };
     let plan: ReturnType<typeof qqVideoPlan>;
-    try { plan = qqVideoPlan(request.text, command, this.characters, !!request.videoInput); }
+    try { plan = qqVideoPlan(request.text, command, this.characters, !!request.videoInput,
+      request.mediaIntent === undefined ? undefined : request.mediaIntent === 'video'); }
     catch (error) { return { status: 'blocked', message: (error as Error).message }; }
     if (unsafeComment(command.instruction)) return { status: 'blocked', message: '视频说明未通过检查，请按原始创作要求调整。' };
     const voices = [...new Set(command.voices)].map(name => this.config.voices.find(voice => voice.name === name));
@@ -90,11 +92,14 @@ export class QQVideoQueue {
     if (voiceRequested && !voices.length) voices.push(...namedVoices);
     if (voices.some(voice => !namedVoices.includes(voice!))) return { status: 'blocked', message: '所选声线与本次指定的人物不一致，或该声线尚未收录，请重新选择。' };
     if (voiceRequested && !voices.length) return { status: 'blocked', message: '请先选择已收录的声线；没有对应声音素材时无法使用该声线。' };
-    if (!request.videoInput && qqVideoCutRequested(request.text)) return { status: 'blocked', message: QQ_VIDEO_CUT_HELP };
+    const frame = request.videoFrame;
+    const frameLabel = frame && !('invalid' in frame) ? qqVideoFrameLabel(frame) : undefined;
+    if (frame && (!frameLabel || !request.imageInput?.videoFrames)) return { status: 'blocked', message: QQ_VIDEO_FRAME_HELP };
+    if (!frame && !request.videoInput && qqVideoCutRequested(request.text)) return { status: 'blocked', message: QQ_VIDEO_CUT_HELP };
     const direct = qqVideoDirectRequested(request.text);
     if (direct && !qqCanvasAccount(await this.io.account(signal))) return { status: 'blocked', message: QQ_VIDEO_AUTH_REPLY };
-    let videos: QQVideoSource[] = previous?.videos || [];
-    if (request.videoInput) {
+    let videos: QQVideoSource[] = frame ? [] : previous?.videos || [];
+    if (request.videoInput && !frame) {
       try {
         if (!this.io.loadVideos) throw new Error();
         videos = await this.io.loadVideos(request, signal);
@@ -104,12 +109,21 @@ export class QQVideoQueue {
         return { status: 'blocked', message: error instanceof QQVideoInputError ? error.message : '没有读到可用参考视频，本次未提交生成，请直接附视频与要求重发。' };
       }
     }
+    if (videos.length) {
+      try {
+        plan = qqVideoPlan(request.text, command, this.characters, !!request.videoInput,
+          request.mediaIntent === undefined ? undefined : request.mediaIntent === 'video', videos[0].durationMs);
+      } catch (error) { return { status: 'blocked', message: (error as Error).message }; }
+    }
     let source: Buffer[] = [];
     if (request.imageInput) {
       const unavailable: QQVideoDelivery = { status: 'blocked',
-        message: '没有读到可用原图，本次视频未提交生成。请把原图直接附在新消息里，并同时发送视频要求。' };
+        message: frame ? QQ_VIDEO_FRAME_HELP : '没有读到可用原图，本次视频未提交生成。请把原图直接附在新消息里，并同时发送视频要求。' };
       try { source = await this.io.load(request, signal); }
-      catch { signal.throwIfAborted(); return unavailable; }
+      catch (error) {
+        signal.throwIfAborted();
+        return frame && error instanceof QQVideoInputError ? { status: 'blocked', message: error.message } : unavailable;
+      }
       if (!source.length) return unavailable;
     }
     const inherited = !request.imageInput ? previous?.images || [] : [];
@@ -136,13 +150,15 @@ export class QQVideoQueue {
     const sourceCount = source.length + inherited.length;
     const creativeText = previous?.draft ? `${previous.draft.creativeText}\n本次修改优先：${request.text}` : request.text;
     const prompt = [creativeText, command.instruction,
+      ...(frame ? ['@Image 1 是用户从原视频指定的画面，按本次要求使用这张参考图。'] : []),
       ...plan.references.map((character, index) => `@Image ${sourceCount + index + 1} 是${character.name}的外观参考：${character.description}`),
       ...videos.map((video, index) => `@Video ${index + 1} 是用户提供的参考视频，按照本次要求使用其画面、动作和镜头信息；指定人物外观以角色参考为准。` +
         (video.cut ? '原片截取已完成，请按此参考片段的完整内容创作。' : '')),
       ...voices.map((voice, index) => `@Audio ${index + 1} 仅参考${voice!.name}的声线，不复制样本台词，台词以本次用户要求为准。`)].join('\n');
     if (prompt.length > 3000) return { status: 'blocked', message: '完整视频prompt过长，请精简要求后再提交。' };
     const draft: QQVideoDraft = { prompt, creativeText, sourceCount, videoSourceCount: videos.length,
-      materials: [...Array.from({ length: sourceCount }, (_, index) => `图片${index + 1}：用户附图${index + 1}`),
+      materials: [...Array.from({ length: sourceCount }, (_, index) => frameLabel && index === 0 ?
+        `图片1：原视频${frameLabel}` : `图片${index + 1}：用户附图${index + 1}`),
         ...plan.references.map((character, index) => `图片${sourceCount + index + 1}：${character.name}`),
         ...videos.map((video, index) => (!request.videoInput && previous?.draft?.materials.find(material => material.startsWith(`视频${index + 1}：`))) ||
           `视频${index + 1}：用户参考视频（${video.durationMs / 1000}秒${video.cut ? `，取原片${video.cut}` : ''}）`),

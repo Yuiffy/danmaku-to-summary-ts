@@ -154,6 +154,14 @@ describe('topic_clipper', () => {
     expect(topicClipper.resolveAiStreamerTags(config, '1727071052')).toEqual(['小松']);
   });
 
+  test.each([
+    ['default', defaultConfig],
+    ['production', productionConfig]
+  ])('uses separate upload prefixes for Sumi and Harei in %s config', (_name, config) => {
+    expect(topicClipper.resolveUploadPrefix(config, '23222837', '礼墨Sumi')).toBe('【生姜龙】');
+    expect(topicClipper.resolveUploadPrefix(config, '1820703922', '礼礼')).toBe('【小礼】');
+  });
+
   test('uses room nickname tags and safe tags for mentioned formal names', async () => {
     const config = {
       ai: {

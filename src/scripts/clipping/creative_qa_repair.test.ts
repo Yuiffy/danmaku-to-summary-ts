@@ -24,6 +24,13 @@ test.each(['zoom', 'faceInset', 'focusInset'])('removes a misplaced %s and prese
     expect(() => applyVisualQaRepair(raw, { repairs: [{ momentId: 'M1', remove: [field], [field]: { safeToCrop: true } }] })).toThrow();
 });
 
+test('removes an unreadable quoted danmaku card while preserving the node', () => {
+    const raw = { effects: [{ momentId: 'M1', start: 10, end: 15,
+        danmaku: { text: '这也太难了', style: 'scroll', y: .16, size: 1 }, sound: { id: 'pop' } }] };
+    expect(applyVisualQaRepair(raw, { repairs: [{ momentId: 'M1', remove: ['danmaku'], reason: '弹幕卡过小，恢复原画面' }] }).effects)
+        .toEqual([{ ...raw.effects[0], danmaku: null }]);
+});
+
 test.each([
     [], [{ momentId: 'M3', remove: ['filter'] }], [{ momentId: 'M1', remove: ['sound'] }],
     [{ momentId: 'M1', remove: ['filter'], visualConfirmed: true }],

@@ -335,7 +335,12 @@ function preflightSelections(plan, group, config) {
     return plan.clips.map((original, index) => {
         const clip = ending?.withPreflightEndingHold(original, group.cues || [], group.end, config.maxClipSeconds, plan.clips[index + 1]?.start) || original;
         return { start: clip.start, end: clip.end, sliceIndex: index + 1,
-        aiTitle: clip.copy?.title || null, aiDescription: clip.copy?.description || null, aiCoverText: clip.copy?.coverText || null,
+        // Keep the model's concrete event as a useful provisional title so
+        // candidates do not fall back to "提到某人" only. The full copy fields
+        // remain required by the locked render and automatic publication gates.
+        aiTitle: clip.copy?.title || clip.event || null,
+        aiDescription: clip.copy?.description || null,
+        aiCoverText: clip.copy?.coverText || null,
         aiModel: plan.record.model || config.review.model || config.aiModel, subtitleSegments: clip.subtitleSegments,
         editorial: { status: clip.status === 'ready' ? 'planned' : 'pending_preflight', event: clip.event,
             reason: clip.reason, score: clip.score, sourceKind: clip.sourceKind, extensionReason: clip.extensionReason,

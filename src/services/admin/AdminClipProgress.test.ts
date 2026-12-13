@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { ownClipDirectory } from '../../core/media/OwnClipOutput';
 import { AdminClipProgress, clipActivity, clipProgressItem } from './AdminClipProgress';
 import { atomicJson } from './AdminFiles';
 import { readClipVideoMedia, readClipVideos } from './AdminClipArtifacts';
@@ -103,6 +104,13 @@ function videoFixture() {
     qaResult: { status: 'passed' }, secret: 'do-not-return' });
   return { ...f, media, directory, progress, file, read: () => readClipVideos({ originalMediaPath: media }, {}, at(-600000), now) };
 }
+it('prefers session progress and never falls back to stale shared progress on a mismatch', () => {
+  const f = videoFixture(), file = path.join(ownClipDirectory(f.directory, f.media), 'PLAN_PROGRESS.json');
+  atomicJson(file, { ...f.progress, total: 1, entries: [{ index: 0, status: 'failed' }] });
+  expect(f.read()).toMatchObject({ total: 1, failed: 1 });
+  atomicJson(file, { ...f.progress, source: { media: 'other.flv' } });
+  expect(f.read()).toBeUndefined();
+});
 it('shows processed candidates separately from generated videos, failures and final review', () => {
   const f = videoFixture(), before = fs.readFileSync(f.file, 'utf8');
   expect(f.read()).toMatchObject({ total: 4, processed: 3, rendered: 1, needsReview: 1, failed: 1, phase: 'final_review',

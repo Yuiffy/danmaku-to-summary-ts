@@ -3,8 +3,9 @@ import { RefObject, useEffect, useRef, useState } from 'react';
 import { useResource } from './client';
 import { formatSubtitleTime, srtToVtt, subtitleRows } from '../../core/admin/subtitles';
 
-export function SourcePlayer({ id, revision, subtitles, video, onOrigin, basePath = `/clips/${id}` }: {
+export function SourcePlayer({ id, revision, subtitles, video, onOrigin, seek, basePath = `/clips/${id}` }: {
   id?: number; basePath?: string; revision: string; subtitles: string; video: RefObject<HTMLVideoElement>; onOrigin: (value: number) => void;
+  seek?: { start: number };
 }) {
   const [forceRemux, setForceRemux] = useState(false);
   const sourceEndpoint = `${basePath}/source-playback?v=${revision}${forceRemux ? '&remux=1' : ''}`;
@@ -64,13 +65,19 @@ export function SourcePlayer({ id, revision, subtitles, video, onOrigin, basePat
     setTrack(url);
     return () => URL.revokeObjectURL(url);
   }, [playback, subtitles, onOrigin]);
+  useEffect(() => {
+    const player = video.current;
+    if (playback && seek && player && player.readyState >= 1) {
+      player.currentTime = Math.max(0, seek.start - playback.origin);
+    }
+  }, [playback, seek, video]);
   return <>
     {resource.loading && <div className="media-empty">正在准备可快速播放的原片片段…首次读取大录播可能需要一点时间，完成后会缓存。</div>}
     {busyRetry ? <div className="notice" role="status">另一个原片正在加载，已自动排队重试…<button onClick={() => { retryAttempt.current = 0; resource.refresh(); }}>立即重试</button></div>
       : (resource.error || error) && <div className="notice error" role="alert">{resource.error || error}<button onClick={() => { setError(''); resource.refresh(); }}>重试原片</button></div>}
     {playback && <><video ref={video} key={`${playback.sourceKey || revision}-${playback.origin}-${forceRemux ? 'remux' : 'source'}`} className="review-video" controls playsInline preload="auto"
       src={rawFlv ? undefined : sourceUrl}
-      onLoadedMetadata={event => { event.currentTarget.currentTime = Math.max(0, playback.start - playback.origin); }}
+      onLoadedMetadata={event => { event.currentTarget.currentTime = Math.max(0, (seek?.start ?? playback.start) - playback.origin); }}
       onError={() => { if (rawFlv) { setError('FLV 直读失败，正在切换兼容预览…'); setForceRemux(true); } else setError('浏览器无法播放这段原片，可生成粗剪后预览。'); }}>
       {track && <track kind="subtitles" src={track} srcLang="zh" label="原片字幕" default />}
     </video><p className="muted">原片已定位到 {formatSubtitleTime(playback.start).split(',')[0]}，点击下方字幕可跳到对应原话。</p></>}

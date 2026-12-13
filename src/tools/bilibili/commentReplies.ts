@@ -23,6 +23,7 @@ import { createCommentPauseNotify } from '../../services/bilibili/comment-replie
 import { createQQImageGenerator } from '../../services/qqbot/QQImage';
 import type { QQImageConfig } from '../../services/qqbot/QQImagePolicy';
 import type { QQRequest } from '../../services/qqbot/QQPolicy';
+import { buttonQueueReply, queueSuiButtonFromComment } from '../../services/bilibili/comment-replies/SuiButtonQueue';
 
 export interface CommentCliOptions { config: string; mode: 'check' | 'dry-run' | 'live' | 'status' | 'resume' }
 export function parseCommentArgs(args: string[]): CommentCliOptions {
@@ -108,6 +109,10 @@ export async function runCommentReplies(args: string[]): Promise<void> {
         report: entry => console.info(JSON.stringify(entry)) }) : undefined) : async () => '鹿饼收到啦，这是一条本地预览回复。',
     collectFeedback: options.mode === 'live' ? (event, note) => feedback.collect(event, note) : undefined,
     audience: (uid, signal) => api.audience(uid, signal),
+    suiButton: async event => {
+      const task = queueSuiButtonFromComment(event);
+      return task ? buttonQueueReply(task) : undefined;
+    },
     like: options.mode === 'live' ? (event, signal) => api.like(event, signal) : undefined,
     image: imageGenerator ? (event, signal) => imageGenerator({ key: createHash('sha256').update(event.key).digest('hex'),
       user: createHash('sha256').update(event.uid).digest('hex'), scope: 'group', targetId: event.oid, msgId: event.key,

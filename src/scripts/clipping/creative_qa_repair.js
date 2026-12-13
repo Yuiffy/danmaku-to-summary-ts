@@ -9,7 +9,7 @@ function applyVisualQaRepair(raw, response) {
         if (!effect || seen.has(repair.momentId) || !Array.isArray(repair.remove) || !repair.remove.length
             || Object.keys(repair).some(key => !['momentId', 'remove', 'reason'].includes(key))
             || new Set(repair.remove).size !== repair.remove.length
-            || repair.remove.some(key => !['filter', 'sticker', 'zoom', 'faceInset', 'focusInset'].includes(key) || !effect[key])) {
+            || repair.remove.some(key => !['filter', 'sticker', 'zoom', 'faceInset', 'focusInset', 'danmaku'].includes(key) || !effect[key])) {
             throw new Error('Invalid visual QA removal');
         }
         seen.add(repair.momentId);

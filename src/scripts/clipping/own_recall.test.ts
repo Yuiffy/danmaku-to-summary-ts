@@ -1,15 +1,39 @@
+jest.mock('./python_bin', () => ({ resolvePythonBin: () => 'python' }));
+
 const selection = require('./own_selection');
 const own = require('../own_stream_clipper');
 const generator = require('../ai_text_generator');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { ownClipDirectory } = require('../../core/media/OwnClipOutput');
 
 const topicPlan = (id, next = '') => ({ ranges: [{ startCueId: id, endCueId: id, action: 'keep', role: 'closing', reason: 'Complete exchange' }],
   closingReason: 'The exchange is complete', continuation: next ? 'next_topic' : 'source_end', nextCueId: next });
 const approved = id => ({ candidateIndex: id, approved: true, issues: [], requiredEndCueId: '' });
 
 describe('own-stream recall preservation', () => {
+  test('daily staged selection sends the balanced long-recording pool and raised limit to global ranking', async () => {
+    const rankedEditorial = require('./ranked_editorial');
+    const rank = jest.spyOn(rankedEditorial, 'rankThenEdit').mockResolvedValue([]);
+    const candidates = Array.from({ length: 50 }, (_, index) => ({
+      index: index + 1, start: index * 60, end: index * 60 + 15, score: 90
+    })).concat({ index: 51, start: 25500, end: 25520, score: 10 });
+    const settings = { longRecordingSelection: true, maxClips: 8, ai: { maxCandidateLines: 28, rankThenEdit: { enabled: true } } };
+    try {
+      await own.planClipsWithStagedAI(candidates, { segments: [] }, [], {}, 26865.883, settings);
+      expect(rank.mock.calls[0][0]).toHaveLength(46);
+      expect(rank.mock.calls[0][0]).toContainEqual(expect.objectContaining({ start: 25500 }));
+      expect(rank.mock.calls[0][4]).toMatchObject({ maxClips: 14, longRecordingBudget: { segmentCount: 4 } });
+      await own.planClipsWithStagedAI(candidates.slice(0, 50), { segments: [] }, [], {}, 3600, settings);
+      expect(rank.mock.calls[1][0]).toHaveLength(28);
+      expect(rank.mock.calls[1][4]).toBe(settings);
+      await own.planClipsWithStagedAI(candidates, { segments: [] }, [], {}, 26865.883, { ...settings, longRecordingSelection: false });
+      expect(rank.mock.calls[2][0]).toHaveLength(28);
+      expect(rank.mock.calls[2][4]).toMatchObject({ maxClips: 8 });
+    } finally { rank.mockRestore(); }
+  });
+
   test('new plan-only runs keep grounded viewing angles and every pre-ranking proposal without media or upload', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'viewing-angle-plan-'));
     const mediaPath = path.join(directory, 'source.flv'), srtPath = path.join(directory, 'source.srt');
@@ -32,7 +56,8 @@ describe('own-stream recall preservation', () => {
       await own.generateOwnStreamClips({ mediaPath, srtPath, totalDurationSeconds: 35, planOnly: true,
         config: { ai: { text: { provider: 'daiYu' } }, ownStreamClips: { enabled: true,
           ai: { enabled: true, strategy: 'staged', maxCandidateLines: 1, recallMaxClipsPerChunk: 12 }, notify: { enabled: false } } } });
-      const plan = JSON.parse(fs.readFileSync(path.join(directory, 'own_stream_fun_clips', 'PLAN.json'), 'utf8'));
+      const output = ownClipDirectory(path.join(directory, 'own_stream_fun_clips'), mediaPath);
+      const plan = JSON.parse(fs.readFileSync(path.join(output, 'PLAN.json'), 'utf8'));
       expect(plan.config).toMatchObject({ viewingAnglesVersion: 1, recallMaxClipsPerChunk: 12 });
       expect(plan.aiStatus.recallChunks[0]).toMatchObject({ proposed: 2, atLimit: false, limit: 12 });
       expect(plan.aiStatus.recallPool.candidates).toHaveLength(2);
@@ -177,7 +202,8 @@ describe('own-stream recall preservation', () => {
       await own.generateOwnStreamClips({ mediaPath, srtPath, totalDurationSeconds: 1800, planOnly: true,
         config: { ai: { text: { provider: 'daiYu' } }, ownStreamClips: { enabled: true,
           chunkSeconds: 600, ai: { enabled: true, strategy: 'staged' }, notify: { enabled: false } } } });
-      const plan = JSON.parse(fs.readFileSync(path.join(directory, 'own_stream_fun_clips', 'PLAN.json'), 'utf8'));
+      const output = ownClipDirectory(path.join(directory, 'own_stream_fun_clips'), mediaPath);
+      const plan = JSON.parse(fs.readFileSync(path.join(output, 'PLAN.json'), 'utf8'));
       expect(plan.aiStatus.skippedChunks.map(row => row.index)).toEqual([1, 3]);
       expect(plan.config).toMatchObject({ minClipSeconds: 35, maxClipSeconds: 210, aiDurationPolicy: 'content_complete' });
       expect(plan.aiStatus.requests.map(row => row.phase)).toEqual(['recall-2', 'global-rerank', 'global-rerank-boundary-review']);

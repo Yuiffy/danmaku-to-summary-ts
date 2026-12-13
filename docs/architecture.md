@@ -527,6 +527,7 @@ for rollout, time/citation contracts, token budgets and read-only accounting com
 | cross-room collab evidence, reviewed clock mapping, peer insets and solo audio | `workflows/clipping/collabPolicy`, `collabSync`, `collabRuntime`; local adapter in `tools/clipping/collab`; [collab contract](cross-room-collab-clips.md) |
 | storyboard JSON or comic prompt presentation | `comic/storyboard.py`, `comic/prompts.py` |
 | requested screenshots, source-video resolution, local FFmpeg capture | `comic/screenshots.py` |
+| Bilibili video and subtitle download for creative references | `scripts/bilibili_download.py`, with QQ source binding in `services/qqbot/QQBilibiliPolicy` and `QQBilibiliInputs` |
 
 Continue decomposing large orchestrators at the ownership boundaries above;
 line budgets are maintained in the architecture checker. The history migration

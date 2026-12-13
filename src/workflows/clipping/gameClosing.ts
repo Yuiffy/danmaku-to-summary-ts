@@ -69,7 +69,10 @@ export function contextClosingBoundary(review: Data, transcript: Data[]): number
   if (!frames.some((f: Data) => f.activity === 'game') || last < 0 || last + 2 >= frames.length
     || samples[last + 1].time - samples[last].time > .251) throw new Error('Original closing context lacks a bounded final transition');
   if (!context || context.decision !== 'keep' || contextKeys.slice(2, 6).some(k => context[k] !== true)) {
-    throw new Error('Original closing context still permits later game handling');
+    const needsAftermath = context?.decision === 'uncertain' && context.laterContextUnrelated === false
+      && context.ownTargetGame === true && context.allPossibleHandlingRetained === true && context.retainedContentAllowed === true;
+    throw Object.assign(new Error('Original closing context still permits later game handling'),
+      needsAftermath ? { code: 'GAME_CLOSING_NEEDS_AFTERMATH' } : {});
   }
   let end = samples[last + 1].time;
   if (context.retainedTail !== null) {
@@ -78,7 +81,10 @@ export function contextClosingBoundary(review: Data, transcript: Data[]): number
       || row.start < window.start || row.end > window.end) throw new Error('Retained closing speech is not bound to independent ASR');
     end = Math.max(end, row.end);
   }
-  if (end > window.end - 2) throw new Error('Original closing context does not establish later unrelated activity');
+  if (end > window.end - 2) {
+    throw Object.assign(new Error('Original closing context does not establish later unrelated activity'),
+      { code: 'GAME_CLOSING_NEEDS_AFTERMATH' });
+  }
   return end;
 }
 

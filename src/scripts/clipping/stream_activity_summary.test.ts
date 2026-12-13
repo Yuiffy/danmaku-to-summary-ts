@@ -706,3 +706,18 @@ test('overlapping provisional watch padding preserves both candidate identities 
         expect(f.generateText).toHaveBeenCalledTimes(1);
     } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
 });
+test('shared timeline removes a distant citation and drops the unsupported title', () => {
+    const { normalizeTimeline } = require('./stream_activity_timeline');
+    const input = { evidence: { speech: [
+        { id: 'T1', start: 10, end: 12, text: '唱一首《远方》' },
+        { id: 'T2', start: 310, end: 320, text: '演唱片段' }
+    ], audience: [] } };
+    const event = { kind: 'song', name: '远方', start: 300, end: 320, performance: 'fragment',
+        startObserved: true, endObserved: true, evidenceIds: ['T1', 'T2'], titleEvidenceIds: ['T1'] };
+    const timeline = { version: 1, status: 'complete', events: [event] };
+    expect(normalizeTimeline(timeline, input).events[0]).toMatchObject({
+        name: null, evidenceIds: ['T2'], titleEvidenceIds: []
+    });
+    expect(() => normalizeTimeline({ ...timeline, events: [{ ...event, evidenceIds: ['T1'] }] }, input))
+        .toThrow('outside its context');
+});

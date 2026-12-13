@@ -2,7 +2,7 @@
 import time
 from types import SimpleNamespace
 from sensevoice_runtime import log_progress, set_timing
-from sensevoice_text import resolve_cached_model_name
+from sensevoice_text import clean_text, resolve_cached_model_name
 from sensevoice_emotion import analyze_paraformer_emotions
 from speaker_identity import attach_speaker_evidence
 from sensevoice_speaker import (build_speaker_reference_centroids, dominant_speaker_for_interval,
@@ -268,7 +268,10 @@ def postprocess_paraformer(payload, audio_path, device, results, model, spk_mode
         )
 
     for sent in sentence_info if not segments else []:
-        text = sent.get("text", "").strip()
+        # Alignment can fall back to sentence_info when character timestamps
+        # do not match. Normalize the same occasional CJK token separators in
+        # this path as in the primary Paraformer path.
+        text = clean_text(sent.get("text", ""))
         if not text:
             continue
 
