@@ -1,5 +1,7 @@
 export {};
+jest.mock('child_process', () => ({ ...jest.requireActual('child_process'), execFile: jest.fn() }));
 const fs = require('fs'), os = require('os'), path = require('path');
+const childProcess = require('child_process');
 const workflow = require('./stream_activity_clipper');
 const { sha } = require('./stream_activity_plan');
 const { songStatistics, parseArgs } = require('../stream_activity_clips');
@@ -7,6 +9,26 @@ const { songStatistics, parseArgs } = require('../stream_activity_clips');
 test('song research accepts the explicit unresolved-only flag', () => {
     expect(parseArgs(['identify-songs', '--metadata', 'songs.json', '--unresolved-only'])).toEqual({
         command: 'identify-songs', options: { metadata: 'songs.json', 'unresolved-only': true } });
+});
+
+test('registry registration resolves the configured Python interpreter', async () => {
+    const override = path.join(path.sep, 'tools', 'python-with-requests.exe');
+    const previous = process.env.CLIP_PYTHON_PATH;
+    const exec = childProcess.execFile as jest.Mock;
+    exec.mockImplementation((...args: any[]) => {
+        args.at(-1)(null, { stdout: 'REGISTRY_RESULT: {}', stderr: '' }); return {} as any;
+    });
+    try {
+        process.env.CLIP_PYTHON_PATH = override;
+        await workflow.register(path.join(os.tmpdir(), 'UPLOAD_MANIFEST.json'));
+        expect(exec).toHaveBeenCalledTimes(1);
+        expect(exec.mock.calls[0][0]).toBe(override);
+        expect(exec.mock.calls[0][1]).toEqual([path.resolve(__dirname, '../clip_upload_registry.py'),
+            'import-json', '--manifest', path.join(os.tmpdir(), 'UPLOAD_MANIFEST.json'), '--include-pending']);
+    } finally {
+        if (previous === undefined) delete process.env.CLIP_PYTHON_PATH; else process.env.CLIP_PYTHON_PATH = previous;
+        exec.mockReset();
+    }
 });
 
 function fixture() {

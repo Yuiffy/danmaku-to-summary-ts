@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
+const { resolvePythonBin } = require('./python_bin');
 const xml2js = require('xml2js');
 const asr = require('../asr/asr_backends');
 const loader = require('../config-loader');
@@ -212,7 +213,7 @@ function activitySubmissionStatus(row, plan) {
 }
 
 async function register(manifestPath, options = {}) {
-    const result = await execFileAsync(options.pythonPath || 'python', [path.resolve(__dirname, '../clip_upload_registry.py'),
+    const result = await execFileAsync(options.pythonPath || resolvePythonBin('python'), [path.resolve(__dirname, '../clip_upload_registry.py'),
         'import-json', '--manifest', manifestPath, '--include-pending'], { windowsHide: true, shell: false, timeout: 120000, maxBuffer: 1024 * 1024,
             encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } });
     console.log(result.stdout.trim());

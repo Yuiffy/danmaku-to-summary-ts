@@ -1,4 +1,4 @@
-export {};
+import { ownClipDirectory } from '../core/media/OwnClipOutput';
 const fs = require('fs'), os = require('os'), path = require('path');
 const own = require('./own_stream_clipper'), topic = require('./topic_clipper');
 const { buildSubtitleEvidence } = require('./clipping/subtitle_evidence');
@@ -31,7 +31,8 @@ test.each([false, true])('publication gate runs before media jobs, preserves def
         expect(cut).toHaveBeenCalledTimes(1);
         expect(result.map(row => row.recommendationScore)).toEqual([94]);
         expect(result[0].publication).toMatchObject({ index: 2, protected: true });
-        const plan = JSON.parse(fs.readFileSync(path.join(dir, 'own_stream_fun_clips/input_ALIGNED.json'), 'utf8'));
+        const output = ownClipDirectory(path.join(dir, 'own_stream_fun_clips'), mediaPath);
+        const plan = JSON.parse(fs.readFileSync(path.join(output, 'input_ALIGNED.json'), 'utf8'));
         expect(plan.clips).toHaveLength(1); expect(plan.publication.deferred).toHaveLength(2);
         expect(fs.readFileSync(plan.publication.reviewPath, 'utf8')).toContain('3 条候选 → 1 条优先独立');
         const manifestPath = path.join(dir, 'manifest.json');
@@ -46,7 +47,8 @@ test.each([false, true])('publication gate runs before media jobs, preserves def
             config: { ownStreamClips: { ...config.ownStreamClips, outputDirName: 'empty',
                 publicationPolicy: { mode: 'curated', minScore: 100, standoutScore: 100 } } } });
         expect(empty).toEqual([]); expect(cut).not.toHaveBeenCalled();
-        const emptyPlan = JSON.parse(fs.readFileSync(path.join(dir, 'empty/input_ALIGNED.json'), 'utf8'));
+        const emptyOutput = ownClipDirectory(path.join(dir, 'empty'), mediaPath);
+        const emptyPlan = JSON.parse(fs.readFileSync(path.join(emptyOutput, 'input_ALIGNED.json'), 'utf8'));
         expect(emptyPlan.publication.deferred).toHaveLength(3);
     } finally { cut.mockRestore(); cover.mockRestore(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -34,9 +34,14 @@ export function directActivityPublicNamePlan(detail: ClipDetail, note: string): 
 }
 export const ACTIVITY_TITLE_EVIDENCE_ERROR = '活动名称需绑定本活动附近原文及用户确认；未入队';
 
+function missingCopyFields(plan: FeedbackPlan | Record<string, unknown>, detail: ClipDetail): string[] {
+  return detail.category === 'clip'
+    ? (['title', 'description', 'coverText'] as const).filter(key => !plan[key] && !detail[key]) : [];
+}
+
 export function missingFeedbackFields(plan: FeedbackPlan, detail: ClipDetail, directFeedback = false): string[] {
   if (plan.blockedReason || detail.category !== 'clip') return [];
-  const missing = ['title', 'description', 'coverText'].filter(key => !(plan as any)[key] && !(detail as any)[key]);
+  const missing = missingCopyFields(plan, detail);
   if (directFeedback) return missing;
   if (!detail.clip.pendingCut && !plan.sourceKind && !detail.evidence.sourceKind) missing.push('sourceKind：需按用户说明区分转述/播放/现场发言，不等同确认每条说话者身份');
   if (detail.evidence.selectionRejection && detail.evidence.selectionRejection.reason !== 'duration_out_of_bounds'
@@ -88,11 +93,12 @@ function confirmedNameCorrections(detail: ClipDetail, note: string): NonNullable
 }
 
 export function feedbackPrompt(detail: ClipDetail, note: string, edits: Record<string, unknown>): string {
+  const requiredCopy = missingCopyFields(edits, detail);
   const subtitleEvidence = detail.category === 'activity' ? detail.source.subtitles : detail.subtitles;
   if (subtitleEvidence.length + (detail.category === 'activity' ? 0 : detail.source.subtitles.length) > 120000) throw new AdminError('本片文本超出单次修改范围；意见已保存，未入队');
   return `你把用户对登记切片的修改意见转换成一个 JSON 修改计划，只输出 JSON。
 允许字段：blockedReason（用户要求确实无法完成时写具体原因），title，description，coverText，sourceKind（live_speech/recount/playback/audience），durationNote（保留完整长/短主题的具体理由），activityTitles，publicName，useIdentifiedSongNames，precision，coordinateComment，start/end（原录播绝对秒数），corrections（{from,to,cue?} 数组）。
-按用户意见实际改写文案，不能仅把意见抄进备注。完整保留不需要修改的文案，补齐缺失封面文字。
+按用户意见实际改写文案，不能仅把意见抄进备注。完整保留不需要修改的文案，补齐缺失封面文字。${requiredCopy.length ? `本次计划必填文案字段：${requiredCopy.join('、')}。即使只改字幕或边界也须依据最终保留片内证据一次补齐，不能填占位符。` : ''}
 只有用户明确确认的原词和替换词才可列入 corrections，通常必须都逐字出现在意见中；不要凭文本猜听不清的字。
 用户用带固定前缀和 xx 占位的统称明确说“都是/统一改为”某个名字时，下面的已确认字幕替换已按当前切片逐字展开，视为用户确认，必须全部落实；不要再要求用户逐个抄写原词。xx 每个 x 对应一个汉字，不当作任意正则；不扩展到相邻录播。没有明确目标、疑问或局部修改仍不能猜改。
 已确认字幕替换：${JSON.stringify(confirmedNameCorrections(detail, note))}

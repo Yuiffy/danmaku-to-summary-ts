@@ -1052,7 +1052,7 @@ async function generateOwnStreamClipsForMedia(mediaPath, srtPath, xmlPath, roomI
         if (results.length > 0) {
             console.log(`✅ 岁己直播有趣切片完成: ${results.length} 段`);
         } else {
-            console.log('ℹ️  岁己直播有趣切片未生成候选');
+            console.log('ℹ️  岁己直播有趣切片本次未输出成片，候选及筛选结果见审核清单（如有）');
         }
         return results;
     } catch (error) {

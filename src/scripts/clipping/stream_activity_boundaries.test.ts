@@ -30,6 +30,25 @@ function fixture(overrides = {}) {
         args: { directory, config, root: {}, source: { mediaPath: 'source.flv' }, info: { streamerName: '岁己' }, rows,
             duration: 6000, diagnostics: { requests: [] }, extract, request } };
 }
+test('an exhausted frame timeout isolates only its event and rebuilds sibling audio references within budget', async () => {
+    const f = fixture({ maxBatchRequests: 1 });
+    const timeouts: number[] = [];
+    const extract = async (args, settings) => {
+        if (args.at(-1).endsWith('watch-0.jpg')) {
+            timeouts.push(settings.timeoutMs);
+            throw new Error(`ffmpeg timed out after ${settings.timeoutMs}ms`);
+        }
+        return f.extract(args);
+    };
+    try {
+        const result = await b.calibrateBoundaries(f.events, { ...f.args, extract });
+        expect(timeouts).toEqual([60000, 120000]);
+        expect(result.events.map(e => e.verification.decision)).toEqual(['keep', 'uncertain', 'keep']);
+        expect(result.events[1].verification.reason).toContain('120000ms');
+        expect(f.request).toHaveBeenCalledTimes(1);
+        expect(result.requests).toBe(1);
+    } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
+});
 test('one bounded batch calibrates several candidates using short audio and retains the complete song/movie middle', async () => {
     const f = fixture();
     try {

@@ -518,8 +518,12 @@ it.each(['planner', 'agent'])('prepares missing public copy before a bare publis
   const complete = jest.fn<ReturnType<FeedbackCompletion>, Parameters<FeedbackCompletion>>()
     .mockImplementationOnce(async messages => {
       expect(messages[0].content).toContain('缺失文案须根据当前片内证据补齐，保留已有标题和范围');
+      expect(messages[0].content).toContain('本次计划必填文案字段：description、coverText');
       return agentCall('inspect_clip');
     })
+    .mockResolvedValueOnce(agentCall('revise_and_review', { plan: {} }))
+    .mockResolvedValueOnce(agentCall('revise_and_review', { plan: {} }))
+    .mockResolvedValueOnce(agentCall('revise_and_review', { plan: {} }))
     .mockResolvedValueOnce(agentCall('revise_and_review', { plan }))
     .mockResolvedValueOnce(agentCall('enqueue_submission'));
   const f = fixture(plan, mode === 'agent' ? complete : undefined, true);
@@ -534,7 +538,7 @@ it.each(['planner', 'agent'])('prepares missing public copy before a bare publis
   ]));
   expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded', note: '投', plan });
   expect(f.clips.detail('3354').title).toBe('美甲建构');
-  if (mode === 'agent') expect(complete).toHaveBeenCalledTimes(3);
+  if (mode === 'agent') expect(complete).toHaveBeenCalledTimes(6);
   else expect(f.planner).toHaveBeenCalledTimes(1);
 });
 

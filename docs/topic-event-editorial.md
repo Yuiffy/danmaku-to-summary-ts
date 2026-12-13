@@ -282,6 +282,7 @@ python src/scripts/clip_upload_registry.py correct --id 123 --from "zzz" --to "�
 
 - 想先看待定字幕：`python src/scripts/clip_upload_registry.py subtitles --id 123`。
   老候选没有 SRT 时会补生成，不会烧录或投稿。
+- 若用户反馈重划已保存初稿、登记却因进程失败中断，可用 `python src/scripts/clip_upload_registry.py subtitles --id <ID> --sync-draft` 恢复为待重建。仅限未成片、未入队、尚无登记修订的被拒候选，核对来源、初稿和文案，登记有更新时拒绝覆盖。此命令不会批准、渲染或投稿。
 - 只改字幕不投稿：上面的 `correct` 命令去掉 `--enqueue`。
 - 用户明确只改第 7 条字幕时加 `--cue 7`。否则替换当前候选内所有字面匹配，
   不把 `--from` 当正则表达式；原词找不到则失败，不会偷偷入队。
@@ -440,6 +441,8 @@ SDK 的 `tags 不合法或者多于 10 个` 是确定性错误，保留具体原
 历史超限条目需先通过 `cancel --ids ...` 释放原任务（已失败任务无需取消），再用
 `approve-review --id ... --tags ... --feedback-authorized --review-note ...` 保存修正，
 最后显式 `enqueue --ids ...` 恢复原编号。保留原成片、标题和查重/未明提交核对门禁。
+
+普通自动切片按录播分目录：`own_stream_fun_clips/<录播时间>-<文件名短哈希>/`，无时间戳时用 `recording`。每场独立保存计划、进度、审核、缓存、锁和成片；归档换盘不改变分场名。已有分场优先复用，分场内来源冲突或损坏时停止。旧根目录仅在计划、进度、审核中至少有一份来源记录且所有现存记录均匹配本场时沿用，否则新建分场，不迁移旧审核记录和锁。后台兼容两种布局。
 
 已存在的录播可不重跑模型、不重剪，只补 ID、更新总清单并按需补发企微：
 
@@ -699,6 +702,7 @@ python src/scripts/clip_upload_registry.py rebuild --id 123 --review-note "已�
 
 显式 `rebuild` 会把旧的局部字幕诊断尝试留在修订历史，并为本次成片重新开始审核，
 避免旧外窗的音频诊断阻断新窗口。它不把改窗或编辑备注当作审核通过。
+自有直播普通切片使用 `cut --automatic-review` 重建时，即使首次重建尚无归属标记，也会在本次复核中启用人物归属审核。关键词切片仍按自身的归属要求处理，房间全局配置不变。
 自有直播修订完成独立人物和成片审核后，可沿原 ID 使用 `precision`。
 精切读取修订后的窗口、发布文案及当前媒体哈希；旧选材计划中的待核标记不覆盖新审核，
 旧窗口的 keep/drop 计划也不套用到新窗口。来源、字幕、封面、文案或审核变化仍须重新处理。
@@ -713,6 +717,12 @@ python src/scripts/clip_upload_registry.py rebuild --id 123 --review-note "已�
 python src/scripts/clip_upload_registry.py rebuild --id 123 --start 1200 --end 1230 --transcript-record "path/to/RESULT.json" --source-kind live_speech --review-note "修复原音与字幕时间轴" --allow-short --duration-note "完整话题约30秒"
 python src/scripts/clip_upload_registry.py cut --ids 123 --automatic-review --review-note "重建后重新独立复核"
 ```
+
+普通切重建成功后，若人物审核仍标为 `review_or_copy_changed` 且公开文案待审，可用
+`cut --ids 123 --automatic-review --review-existing --review-note "补做人物和成片复核"`。
+生产补审前确认 `NODE_ENV=production` 和文本 AI 已启用。禁用时命令直接报错，保留原审核记录。
+仅限未投稿且无待重建任务的成片。保留字幕修订与反馈指定标题，核对媒体摘要，重新走人物审核和终审，不重新烧录或自动投稿。
+
 
 原 ID、旧视频/SRT、投稿状态均保留。必须重新渲染；新复核不伪造人审，也不自动替换
 已有 BV。已投稿稿件禁止再次入队；线上媒体替换须单独授权，并保留仅自己可见等设置。
@@ -1126,6 +1136,20 @@ and visual checks for each comparison under `temp/<date>-<task>/`.
 7. Use the existing media/subtitle/cover pipeline, review, short-ID registration,
    and notification. Configured automatic publication additionally requires the
    independent bound final-artifact review; event editing alone grants no approval.
+
+When ranking variants of the same event, compare the setup, distinct attempts,
+turning point and response. A dense burst of laughter alone is not a complete story.
+At edit planning time, check public copy against the final keep intervals. If an
+edit drops a cited fact, retain its supporting passage or rewrite the copy and
+update `evidenceCueIds` and `evidenceDanmakuIds`. The validator still rejects
+references in removed gaps.
+
+For generated titles, prefer a specific subject, setting and outcome from the
+clip. Keep natural first-person phrasing or questions where supported; do not
+force either or import details from past titles. Locked titles remain unchanged.
+For the editorial comment sample, spread eligible deduplicated comments across
+time, starting with the endpoints and filling the largest uncovered distances.
+Fall back to even index sampling for missing, unordered or constant timestamps.
 
 ## Duration And Request Limits
 

@@ -1413,7 +1413,7 @@ async function generateOwnStreamClipsInternal(options = {}) {
             topicClipper.loadAsrSpeakerSidecarForMediaPath(options.srtPath));
         parsed.participantContext = buildParticipantContext(rootConfig, info, parsed, danmaku, roster);
     }
-    const outputRoot = resolveClipOutputRoot(options.mediaPath, config);
+    const outputRoot = require('../core/media/OwnClipOutput.ts').resolveOwnClipOutput(resolveClipOutputRoot(options.mediaPath, config), options.mediaPath);
     fs.mkdirSync(outputRoot, { recursive: true });
     const timingRuntime = options.repairTiming ? require('./workflow-runtime').loadWorkflow('clipping/ownTimingRecovery') : null;
     if (timingRuntime) options.timingRecovery = timingRuntime.prepareOwnTimingRecovery(outputRoot, originalSource,
@@ -1654,7 +1654,7 @@ async function generateOwnStreamClipsInternal(options = {}) {
     } catch (error) {
         console.warn(`WeChat Work notification failed, local review kept: ${error.message}`);
     }
-    console.log(`Review list: ${reviewPath}`);
+    console.log(`Review list: ${reviewPath}`, `（${reviewResults.length} 条审核记录）`);
     return results;
 }
 

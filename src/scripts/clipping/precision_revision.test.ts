@@ -4,13 +4,14 @@ const { renderPrecisionRevision } = require('./precision_revision');
 const { fileDigest } = require('./source_snapshot');
 const { buildSubtitleEvidence } = require('./subtitle_evidence');
 
-test.each(['edited', 'rebuilt', 'local_rebuilt', 'single_host', 'campaign', 'campaign_wrong_date', 'no_attribution_review', 'sound_override', 'invalid_sound_override', 'automatic_edited', 'automatic_tampered', 'automatic_copy_changed', 'automatic_missing_baseline', 'fallback', 'source_changed', 'stale_subtitles', 'pending', 'foreign_inset'])('precision revision %s preserves the published record and ordinary artifacts', async outcome => {
+test.each(['edited', 'rebuilt', 'local_rebuilt', 'retry_valid', 'retry_extra_issue', 'retry_uploaded', 'retry_digest', 'single_host', 'campaign', 'campaign_wrong_date', 'no_attribution_review', 'sound_override', 'invalid_sound_override', 'automatic_edited', 'automatic_tampered', 'automatic_copy_changed', 'automatic_missing_baseline', 'fallback', 'source_changed', 'stale_subtitles', 'pending', 'foreign_inset'])('precision revision %s preserves the published record and ordinary artifacts', async outcome => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'precision-revision-'));
     const metadataPath = path.join(dir, 'original.json'), registryPath = path.join(dir, 'registry.json');
     const source = { mediaPath: path.join(dir, 'recording.mp4'), srtPath: path.join(dir, 'recording.srt') };
     const output = { metadataPath, mediaPath: path.join(dir, 'ordinary.mp4'), srtPath: path.join(dir, 'ordinary.srt'),
         coverPath: path.join(dir, 'ordinary.jpg'), burnedSubtitles: true };
     const sourceCues = [{ start: 101, end: 103, text: '看看这里' }];
+    if (outcome === 'retry_valid') sourceCues.unshift({ start: 98, end: 99.9, text: '前文' });
     fs.writeFileSync(source.mediaPath, 'source video'); fs.writeFileSync(source.srtPath, 'source evidence');
     for (const file of [output.mediaPath, output.srtPath, output.coverPath]) fs.writeFileSync(file, 'original artifact');
     const original: any = { mode: 'own_stream_fun_review', roomId: 'room', uploadReady: true, source, output,
@@ -36,7 +37,8 @@ test.each(['edited', 'rebuilt', 'local_rebuilt', 'single_host', 'campaign', 'cam
         fs.writeFileSync(path.join(oldScratch, 'qa-response.json'), JSON.stringify({ text: '{"approved":true}' }));
         if (outcome === 'automatic_missing_baseline') delete original.enhancement.baseline;
     }
-    if (outcome === 'rebuilt' || outcome === 'local_rebuilt') {
+    const retry = outcome.startsWith('retry_');
+    if (outcome === 'rebuilt' || outcome === 'local_rebuilt' || retry) {
         const { copyDigest } = require('./actor_review');
         original.attributionRequired = true;
         original.attributionReview = { ...original.attributionReview, version: 1, status: 'passed', start: 100, end: 160,
@@ -46,13 +48,16 @@ test.each(['edited', 'rebuilt', 'local_rebuilt', 'single_host', 'campaign', 'cam
         original.publicationReview = { status: 'passed', issues: [], technical: { passed: true }, artifactWindow: { start: 100, end: 160 },
             checks: { content: true, attribution: true, subtitles: true, visuals: true, policy: true },
             ...await require('../workflow-runtime').loadWorkflow('clipping/publicationRuntime').publicationSnapshot(original) };
-        if (outcome === 'local_rebuilt') {
-            original.uploadReady = false;
+        if (outcome === 'local_rebuilt' || retry) {
+            original.uploadReady = retry;
+            if (retry) Object.assign(original, { status: 'success', uploadId: 17 });
             original.attributionReview.artifactWindow = { start: 100, end: 160 };
             original.attributionReview.artifactDigests = { video: fileDigest(output.mediaPath), subtitles: fileDigest(output.srtPath) };
             Object.assign(original.renderedSubtitles, { path: output.srtPath, sha256: fileDigest(output.srtPath),
                 revision: 0, renderedRevision: 0, renderedSha256: fileDigest(output.srtPath) });
             original.publicationReview = { status: 'needs_review', issues: ['precision_not_completed'] };
+            if (outcome === 'retry_extra_issue') original.publicationReview.issues.push('policy');
+            if (outcome === 'retry_digest') original.attributionReview.artifactDigests.video = 'stale';
         }
     }
     if (outcome === 'single_host') {
@@ -72,7 +77,11 @@ test.each(['edited', 'rebuilt', 'local_rebuilt', 'single_host', 'campaign', 'cam
     fs.writeFileSync(reviewPlanPath, JSON.stringify({ clips: [outcome === 'rebuilt'
         ? { start: 1, end: 200, publicCopyPending: true } : { start: 100, end: 160 }] }));
     fs.writeFileSync(registryPath, JSON.stringify({ clips: { 17: { metadataPath, reviewPlanPath, reviewIndex: 1,
-        status: 'uploaded', pendingRebuild: outcome === 'pending', uploadState: { bvid: 'BVfixture' } } } }));
+        pendingRebuild: outcome === 'pending', ...(retry ? { status: 'needs_review', mediaPath: output.mediaPath,
+            automaticPublicationRequired: true, attributionStatus: 'passed', publicCopyPending: false,
+            candidateSrtSha256: original.renderedSubtitles.sha256,
+            uploadState: outcome === 'retry_uploaded' ? { bvid: 'BVfixture' } : undefined }
+            : { status: 'uploaded', uploadState: { bvid: 'BVfixture' } }) } } }));
     const registryBefore = fs.readFileSync(registryPath, 'utf8'), before = fs.readFileSync(metadataPath, 'utf8');
     let resumeFrom, soundLevelOverridesPath;
     if (['sound_override', 'invalid_sound_override'].includes(outcome)) {
@@ -120,6 +129,7 @@ test.each(['edited', 'rebuilt', 'local_rebuilt', 'single_host', 'campaign', 'cam
             singleHostNote: outcome === 'single_host' ? '用户确认单人游戏直播，含NPC台词' : undefined,
             coverTextPosition: outcome === 'sound_override' ? 'bottom' : undefined }, dependencies);
         if (outcome === 'campaign_wrong_date') await expect(promise).rejects.toThrow('Creative enhancement is not enabled for this room');
+        else if (retry && outcome !== 'retry_valid') await expect(promise).rejects.toThrow('current independent review');
         else if (['source_changed', 'stale_subtitles', 'pending', 'foreign_inset', 'invalid_sound_override', 'automatic_tampered', 'automatic_copy_changed', 'automatic_missing_baseline'].includes(outcome)) await expect(promise).rejects.toThrow(/changed|active|not bound|baseline/);
         else {
             const result = await promise;
@@ -128,6 +138,15 @@ test.each(['edited', 'rebuilt', 'local_rebuilt', 'single_host', 'campaign', 'cam
             if (outcome === 'rebuilt') expect(enhance.mock.calls[0][1].clip).toMatchObject({ start: 100, end: 160, title: original.copy.title });
             expect(saved.uploadReady).toBe(false); expect(saved.precisionRevision.uploadAuthorized).toBe(false);
             expect(saved.precisionRevision.clipId).toBe(17);
+            if (retry) {
+                expect(enhance).toHaveBeenCalledTimes(1);
+                const { byId } = enhance.mock.calls[0][1].subtitleEvidence;
+                expect(byId.get('G1').text).toBe('前文');
+                expect(byId.get('G2')).toMatchObject({ text: '看看这里', originalGroupId: 'G1' });
+                expect(saved.precisionRevision.automaticBaseline).toMatchObject({ reason: 'precision_not_completed' });
+                expect(saved.precisionRevision.localClipBaseline).toBeUndefined();
+                expect(saved.precisionRevision.attributionExemption).toBeUndefined();
+            }
             if (outcome === 'edited') {
                 expect(saved.precisionRevision).toMatchObject({ contentOnly: true, musicDisabled: true });
                 expect(enhance.mock.calls[0][1].options.creativeContentOnly).toBe(true);

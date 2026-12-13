@@ -1,9 +1,12 @@
+jest.mock('./python_bin', () => ({ resolvePythonBin: () => 'python' }));
+
 const selection = require('./own_selection');
 const own = require('../own_stream_clipper');
 const generator = require('../ai_text_generator');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { ownClipDirectory } = require('../../core/media/OwnClipOutput');
 
 const topicPlan = (id, next = '') => ({ ranges: [{ startCueId: id, endCueId: id, action: 'keep', role: 'closing', reason: 'Complete exchange' }],
   closingReason: 'The exchange is complete', continuation: next ? 'next_topic' : 'source_end', nextCueId: next });
@@ -53,7 +56,8 @@ describe('own-stream recall preservation', () => {
       await own.generateOwnStreamClips({ mediaPath, srtPath, totalDurationSeconds: 35, planOnly: true,
         config: { ai: { text: { provider: 'daiYu' } }, ownStreamClips: { enabled: true,
           ai: { enabled: true, strategy: 'staged', maxCandidateLines: 1, recallMaxClipsPerChunk: 12 }, notify: { enabled: false } } } });
-      const plan = JSON.parse(fs.readFileSync(path.join(directory, 'own_stream_fun_clips', 'PLAN.json'), 'utf8'));
+      const output = ownClipDirectory(path.join(directory, 'own_stream_fun_clips'), mediaPath);
+      const plan = JSON.parse(fs.readFileSync(path.join(output, 'PLAN.json'), 'utf8'));
       expect(plan.config).toMatchObject({ viewingAnglesVersion: 1, recallMaxClipsPerChunk: 12 });
       expect(plan.aiStatus.recallChunks[0]).toMatchObject({ proposed: 2, atLimit: false, limit: 12 });
       expect(plan.aiStatus.recallPool.candidates).toHaveLength(2);
@@ -198,7 +202,8 @@ describe('own-stream recall preservation', () => {
       await own.generateOwnStreamClips({ mediaPath, srtPath, totalDurationSeconds: 1800, planOnly: true,
         config: { ai: { text: { provider: 'daiYu' } }, ownStreamClips: { enabled: true,
           chunkSeconds: 600, ai: { enabled: true, strategy: 'staged' }, notify: { enabled: false } } } });
-      const plan = JSON.parse(fs.readFileSync(path.join(directory, 'own_stream_fun_clips', 'PLAN.json'), 'utf8'));
+      const output = ownClipDirectory(path.join(directory, 'own_stream_fun_clips'), mediaPath);
+      const plan = JSON.parse(fs.readFileSync(path.join(output, 'PLAN.json'), 'utf8'));
       expect(plan.aiStatus.skippedChunks.map(row => row.index)).toEqual([1, 3]);
       expect(plan.config).toMatchObject({ minClipSeconds: 35, maxClipSeconds: 210, aiDurationPolicy: 'content_complete' });
       expect(plan.aiStatus.requests.map(row => row.phase)).toEqual(['recall-2', 'global-rerank', 'global-rerank-boundary-review']);

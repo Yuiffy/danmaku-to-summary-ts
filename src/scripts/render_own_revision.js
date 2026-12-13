@@ -10,7 +10,7 @@ const asr = require('./asr/asr_backends');
 const { buildSubtitleEvidence } = require('./clipping/subtitle_evidence');
 const { correctCandidateDraft, approveCandidateDraft, hasDraftApproval,
     writeJsonAtomic, digest } = require('./clipping/candidate_subtitles');
-const { acquireCandidateLock } = require('./render_topic_candidate');
+const { acquireCandidateLock, releaseCandidateLock } = require('./render_topic_candidate');
 const { sourceSnapshot, fileDigest, RENDERED_CLIP_MODES, sourceEvidenceHash, readRenderedSourceEvidence } = require('./review_rendered_clip');
 
 const { adapter, checkedDraft, revisionEvidence } = require('./clipping/rendered_revision_evidence');
@@ -321,7 +321,68 @@ async function updateRevision(metadataPath, options, config = require('./config-
         if (!same(sourceSnapshot(metadata), snapshot)) throw new Error('Source changed while preparing revision');
         if (options.action !== 'draft') persist(metadataPath, before, metadata);
         return result(metadata);
-    } finally { fs.closeSync(lock); fs.unlinkSync(lockPath); }
+    } finally { releaseCandidateLock(lock, lockPath); }
+}
+
+async function automaticReview(updated, config) {
+    const review = updated.renderedSubtitles.review;
+    const title = review?.acceptanceMode === 'feedback' && review.copy?.title;
+    function ensureFeedbackTitle(value) {
+        if (title && value.copy.title !== title) throw new Error('Review changed the operator title');
+    }
+    let approved;
+    const publication = require('./clipping/own_automatic_publication');
+    const context = require('./clipping/own_publication_context').reviewContext(updated, config);
+    updated.generatedAt = new Date().toISOString();
+    updated.uploadReady = true;
+    delete updated.ownStreamHumanReview;
+    approved = updated;
+    if (updated.renderedTimingRepair) {
+        const settings = asr.getAsrConfig(config), backend = settings.fun_asr_nano;
+        if (backend.python_path_map?.length) throw new Error('Final timing audio requires native Python paths');
+        approved = await require('./workflow-runtime').loadWorkflow('clipping/ownTimingRecovery').verifyRenderedTimingAudio(updated, {
+            python: asr.resolvePythonCommand(backend), scriptPath: path.join(__dirname, 'python/ordinary_subtitle_audio.py'),
+            settings: { model: backend.model, sensevoiceModel: settings.sensevoice.model, vadModel: backend.vad_model || 'fsmn-vad',
+                device: backend.device, use_itn: false, resource_guard: { ...backend.resource_guard, torch_num_threads: 2 },
+                gpu_throttle: backend.gpu_throttle, ffmpeg: config.audio?.ffmpeg?.path || 'ffmpeg', ffmpegThreads: 2 } });
+    }
+    const keywordTopic = updated.publicationKind === 'keyword_topic';
+    if (!keywordTopic || updated.attributionRequired) {
+        // A mandatory review cannot be skipped by the optional room allowlist.
+        const requiredContext = { ...context, config: { ...context.config,
+            attribution: { ...context.config.attribution, enabled: true,
+                roomIds: [...new Set([...(context.config.attribution?.roomIds || []), String(updated.roomId)])] } } };
+        approved = await publication.reviewArtifactCopy(approved,
+            [...(updated.publicationReview?.issues || []), '重建后重新核对原话及人物归属'], requiredContext);
+    }
+    ensureFeedbackTitle(approved);
+    if (approved.copy.title !== updated.copy.title || approved.copy.coverText !== updated.copy.coverText) {
+        approved.output = { ...approved.output, coverPath: await publication.renderCopyCover(approved, context) };
+    }
+    approved = keywordTopic
+        ? await require('./clipping/topic_automatic_publication').reviewCandidateFinal(approved, config,
+            { ...topic, buildPreflightEvidence: require('./clipping/preflight_evidence').buildPreflightEvidence,
+                buildQueueMediaConfig: manual.buildQueueMediaConfig }, { finalOnly: true })
+        : (await publication.reviewFinals([approved], context))[0];
+    ensureFeedbackTitle(approved);
+    return approved;
+}
+
+function checkReviewRecord(options, metadata, metadataPath) {
+    if (!options.registryPath || options.automaticReview !== 'yes' || options.feedbackAuthorized || options.requireApproval) {
+        throw new Error('Existing media requires independent automatic review and a registry record');
+    }
+    const record = JSON.parse(fs.readFileSync(options.registryPath, 'utf8')).clips?.[String(metadata.uploadId)];
+    if (record?.status !== 'needs_review' || record.uploadState?.bvid || record.pendingCut || record.pendingRebuild
+        || path.resolve(record.metadataPath) !== metadataPath || path.resolve(record.mediaPath) !== path.resolve(metadata.output.mediaPath)) {
+        throw new Error('Registry no longer identifies an idle pending review');
+    }
+}
+
+function reviewSnapshot(metadata) {
+    require('./review_rendered_clip').assertRenderedRevision(metadata);
+    return { source: sourceSnapshot(metadata), video: fileDigest(metadata.output.mediaPath),
+        cover: fileDigest(metadata.output.coverPath), subtitles: fileDigest(metadata.output.srtPath) };
 }
 
 async function renderRevision(metadataPath, options, config = require('./config-loader').getConfig()) {
@@ -335,6 +396,28 @@ async function renderRevision(metadataPath, options, config = require('./config-
         const draft = checkedDraft(metadata, evidence);
         if (options.requireApproval && !hasDraftApproval(adapter(metadata), evidence, options.expectedSha256)) {
             throw new Error('Subtitle revision or public copy does not match queued approval');
+        }
+        if (options.reviewExisting === 'yes') {
+            checkReviewRecord(options, metadata, metadataPath);
+            if (config.ai?.text?.enabled === false) {
+                throw new Error('Text AI disabled for automatic review. Check NODE_ENV and ai.text.enabled');
+            }
+            if (pending(metadata) || metadata.mode !== 'own_stream_fun_review' || metadata.status !== 'success'
+                || metadata.publicationKind === 'keyword_topic' || metadata.uploadReady || !metadata.publicCopyPending
+                || !metadata.attributionRequired || metadata.attributionReview?.status !== 'needs_review'
+                || metadata.attributionReview.invalidated !== 'review_or_copy_changed' || metadata.ownStreamHumanReview
+                || !metadata.output.burnedSubtitles || !draft.review?.sourceKind) {
+                throw new Error('Expected a rendered own-stream revision awaiting actor review');
+            }
+            const initial = reviewSnapshot(metadata);
+            if (!same(initial.source, snapshot)) throw new Error('Source changed before review');
+            const approved = await automaticReview({ ...metadata, publicCopyPending: false }, config);
+            checkReviewRecord(options, metadata, metadataPath);
+            if (!same(initial, reviewSnapshot(metadata)) || fileDigest(draft.path) !== draft.sha256) {
+                throw new Error('Source or rendered artifacts changed during review');
+            }
+            persist(metadataPath, before, approved);
+            return result(approved);
         }
         if (!pending(metadata)) {
             require('./review_rendered_clip').assertRenderedRevision(metadata);
@@ -371,38 +454,7 @@ async function renderRevision(metadataPath, options, config = require('./config-
         if (audit.error || audit.status !== 0) throw new Error(`Rebuilt media audit failed: ${audit.error?.message || audit.stdout || audit.stderr}`);
         let approved;
         if (options.automaticReview === 'yes') {
-            const publication = require('./clipping/own_automatic_publication');
-            const context = require('./clipping/own_publication_context').reviewContext(updated, config);
-            updated.generatedAt = new Date().toISOString();
-            updated.uploadReady = true;
-            delete updated.ownStreamHumanReview;
-            approved = updated;
-            if (updated.renderedTimingRepair) {
-                const settings = asr.getAsrConfig(config), backend = settings.fun_asr_nano;
-                if (backend.python_path_map?.length) throw new Error('Final timing audio requires native Python paths');
-                approved = await require('./workflow-runtime').loadWorkflow('clipping/ownTimingRecovery').verifyRenderedTimingAudio(updated, {
-                    python: asr.resolvePythonCommand(backend), scriptPath: path.join(__dirname, 'python/ordinary_subtitle_audio.py'),
-                    settings: { model: backend.model, sensevoiceModel: settings.sensevoice.model, vadModel: backend.vad_model || 'fsmn-vad',
-                        device: backend.device, use_itn: false, resource_guard: { ...backend.resource_guard, torch_num_threads: 2 },
-                        gpu_throttle: backend.gpu_throttle, ffmpeg: config.audio?.ffmpeg?.path || 'ffmpeg', ffmpegThreads: 2 } });
-            }
-            const keywordTopic = updated.publicationKind === 'keyword_topic';
-            if (!keywordTopic || updated.attributionRequired) {
-                // A mandatory review cannot be skipped by the optional room allowlist.
-                const requiredContext = updated.attributionRequired ? { ...context, config: { ...context.config,
-                    attribution: { ...context.config.attribution, enabled: true,
-                        roomIds: [...new Set([...(context.config.attribution?.roomIds || []), String(updated.roomId)])] } } } : context;
-                approved = await publication.reviewArtifactCopy(approved,
-                    [...(updated.publicationReview?.issues || []), '重建后重新核对原话及人物归属'], requiredContext);
-            }
-            if (approved.copy.title !== updated.copy.title || approved.copy.coverText !== updated.copy.coverText) {
-                approved.output = { ...approved.output, coverPath: await publication.renderCopyCover(approved, context) };
-            }
-            approved = keywordTopic
-                ? await require('./clipping/topic_automatic_publication').reviewCandidateFinal(approved, config,
-                    { ...topic, buildPreflightEvidence: require('./clipping/preflight_evidence').buildPreflightEvidence,
-                        buildQueueMediaConfig: manual.buildQueueMediaConfig }, { finalOnly: true })
-                : (await publication.reviewFinals([approved], context))[0];
+            approved = await automaticReview(updated, config);
         } else {
             if (updated.renderedTimingRepair && options.feedbackAuthorized !== 'yes') throw new Error('Timing repair requires --automatic-review or explicit feedback acceptance');
             await require('./review_rendered_clip').approveRenderedClip(staging, { id,
@@ -416,7 +468,7 @@ async function renderRevision(metadataPath, options, config = require('./config-
         }
         persist(metadataPath, before, approved);
         return result(approved);
-    } finally { fs.closeSync(lock); fs.unlinkSync(lockPath); }
+    } finally { releaseCandidateLock(lock, lockPath); }
 }
 
 module.exports = { updateRevision, renderRevision, revisionEvidence, checkedSource, checkedDraft };

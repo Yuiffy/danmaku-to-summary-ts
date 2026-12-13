@@ -191,7 +191,6 @@ export class AdminFeedbackSession {
   }
   async revise(raw: unknown, humanReview = false): Promise<Record<string, unknown>> {
     this.validate();
-    if (++this.attempts > 3) throw new AdminError('本次已完成三轮修改复核，仍未解决的问题已保存');
     const initial = this.context();
     const plannerInput = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : raw;
     if (plannerInput && typeof plannerInput === 'object' && !Array.isArray(plannerInput)) delete (plannerInput as Record<string, unknown>).tags;
@@ -199,6 +198,7 @@ export class AdminFeedbackSession {
     if (plan.blockedReason) throw new AdminError(plan.blockedReason);
     const missing = missingFeedbackFields(plan, initial, this.directFeedback);
     if (!humanReview && missing.length) throw new AdminError(`修改计划缺少：${missing.join('；')}`);
+    if (++this.attempts > 3) throw new AdminError('本次已完成三轮修改复核，仍未解决的问题已保存');
     this.reviewed = false;
     this.update({ plan: { ...plan, ...(humanReview ? { reviewMode: 'human' } : {}) } });
     if (initial.category === 'clip') {

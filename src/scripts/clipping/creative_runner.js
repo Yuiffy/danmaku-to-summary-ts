@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { loadWorkflow } = require('../workflow-runtime');
 const { writeJsonAtomic } = require('./candidate_subtitles');
-const { creativeSettings, speechForCreative, validateMoments, validateCreativePlan, STICKERS, SOUNDS, FILTERS } = require('./creative_plan');
+const { creativeSettings, speechForCreative, validateMoments, STICKERS, SOUNDS, FILTERS } = require('./creative_plan');
 const { loadCreativeAssets, assetChoices, soundId } = require('./creative_assets');
 const { rotateLaughter, isLaughter } = require('./creative_profile');
 
@@ -463,7 +463,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                     ...(sound.followCueEnd !== undefined ? { followCueEnd: sound.followCueEnd } : {}) } } : effect;
             });
             raw = preferredLaugh(raw);
-            plan = validateCreativePlan(raw, moments, sourceId, duration, limits, assets);
+            validateDraft(raw);
         }
         const detailTargets = raw.effects.filter(row => row.zoom?.target === 'detail' && !row.faceInset);
         if (compact && detailTargets.length) {
@@ -498,7 +498,6 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                 adapted = apply(response);
             }
             raw = adapted;
-            plan = validateCreativePlan(raw, moments, sourceId, duration, limits, assets);
             history.push({ stage: 'retained_faces', origin: previousFaces ? 'approved_source_boxes' : 'model', response });
         }
         // A laugh the operator named by quoting its line outranks both the visual pass and

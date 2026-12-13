@@ -2,6 +2,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+jest.mock('./clipping/python_bin', () => ({ resolvePythonBin: () => 'python' }));
+
 const topic = require('./topic_clipper');
 const manual = require('./manual_clip_queue');
 const { buildSubtitleEvidence } = require('./clipping/subtitle_evidence');
@@ -167,8 +169,10 @@ describe('own-stream subtitle revisions', () => {
       expect(load().renderedSubtitles).toBeUndefined();
     });
 
-  test('own rebuild forces its required actor review even when optional room attribution is disabled', async () => {
-    metadata.roomId = 'own-room'; delete metadata.ownStreamHumanReview; save();
+  test.each([false, true])('own rebuild forces actor review with optional attribution disabled, required flag=%s', async required => {
+    metadata.roomId = 'own-room'; delete metadata.ownStreamHumanReview;
+    if (!required) { delete metadata.attributionRequired; delete metadata.attributionReview; }
+    save();
     const publication = require('./clipping/own_automatic_publication');
     const actor = jest.spyOn(publication, 'reviewArtifactCopy').mockImplementation(async (value, _issues, context) => {
       expect(context.config.attribution).toMatchObject({ enabled: true });
@@ -179,6 +183,35 @@ describe('own-stream subtitle revisions', () => {
     await updateRevision(file, { ...options, action: 'prepare', sourceKind: 'live_speech' }, config);
     await renderRevision(file, { ...options, automaticReview: 'yes' }, config);
     expect(actor).toHaveBeenCalledTimes(1);
+  });
+
+  test('retry missing actor review without reburning, replacing operator title or reviewing published media', async () => {
+    metadata.roomId = 'own-room'; delete metadata.ownStreamHumanReview; save();
+    const publication = require('./clipping/own_automatic_publication');
+    const actor = jest.spyOn(publication, 'reviewArtifactCopy').mockImplementationOnce(async value => ({ ...value,
+      publicCopyPending: true, uploadReady: false, attributionReview: { status: 'needs_review', invalidated: 'review_or_copy_changed' } }));
+    jest.spyOn(publication, 'reviewFinals').mockImplementation(async values => values);
+    await updateRevision(file, { ...options, action: 'prepare', sourceKind: 'live_speech' }, config);
+    await renderRevision(file, { ...options, automaticReview: 'yes' }, config);
+    metadata = load(); metadata.renderedSubtitles.review.acceptanceMode = 'feedback'; save();
+    const registryPath = path.join(directory, 'registry.json');
+    const retry = { ...options, automaticReview: 'yes', registryPath, reviewExisting: 'yes' };
+    function register(status) {
+      fs.writeFileSync(registryPath, JSON.stringify({ clips: { 7: { status, metadataPath: file, reviewIndex: 4, mediaPath: metadata.output.mediaPath } } }));
+    }
+    register('uploaded');
+    await expect(renderRevision(file, retry, config)).rejects.toThrow('idle pending review');
+    register('needs_review');
+    await expect(renderRevision(file, retry, { ...config, ai: { text: { enabled: false } } })).rejects.toThrow('Text AI disabled');
+    expect(load()).toEqual(metadata);
+    actor.mockImplementationOnce(async value => ({ ...value, copy: { ...value.copy, title: 'Replacement' } }));
+    await expect(renderRevision(file, retry, config)).rejects.toThrow('operator title');
+    expect(load()).toEqual(metadata);
+    actor.mockImplementationOnce(async value => ({ ...value, attributionReview: { status: 'passed' } }));
+    await renderRevision(file, retry, config);
+    expect(load()).toMatchObject({ renderedSubtitles: metadata.renderedSubtitles, output: metadata.output,
+      attributionReview: { status: 'passed' }, publicCopyPending: false });
+    expect(render).toHaveBeenCalledTimes(1);
   });
 
   test.each([false, true])('keyword rebuild uses fresh topic review and preserves required attribution=%s', async required => {
@@ -276,6 +309,28 @@ describe('own-stream subtitle revisions', () => {
     expect(load().rebuildRequired).toBe(true);
     const history = path.join(directory, 'subtitle_revisions', '7', 'history');
     expect(fs.readdirSync(history).map(name => fs.readFileSync(path.join(history, name), 'utf8'))).toContain(before);
+  });
+
+  function denyLockCleanup() {
+    const unlink = fs.unlinkSync;
+    jest.spyOn(require('fs'), 'unlinkSync').mockImplementation((name: any) => {
+      if (String(name).endsWith('.cut.lock')) throw new Error('cleanup denied');
+      return unlink(name);
+    });
+    return jest.spyOn(console, 'warn').mockImplementation(() => {});
+  }
+
+  test('lock cleanup failure preserves a saved revision', async () => {
+    const warning = denyLockCleanup();
+    await expect(correct({ cue: 1 })).resolves.toMatchObject({ pendingRebuild: true, candidateRevision: 1 });
+    expect(warning).toHaveBeenCalledWith('Candidate lock cleanup failed:', expect.any(String), 'cleanup denied');
+  });
+
+  test('lock cleanup failure preserves the original validation error', async () => {
+    metadata.uploadId = 7;
+    save();
+    denyLockCleanup();
+    await expect(updateRevision(file, { ...options, candidateId: 8, action: 'draft' }, config)).rejects.toThrow('ID');
   });
 
   test('literal corrections preserve old artifacts, cue times, ID and revision history', async () => {

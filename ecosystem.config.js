@@ -260,6 +260,7 @@ module.exports = {
       name: 'background-clip-queue-runner',
       script: 'src/scripts/background_clip_runner.js',
       args: '--queue-worker --loop',
+      stop_exit_codes: [78],
       cwd: __dirname,
       instances: 1,
       exec_mode: 'fork',

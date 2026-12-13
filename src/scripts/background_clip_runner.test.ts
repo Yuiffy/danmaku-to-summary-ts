@@ -3,6 +3,31 @@ const topicClipper = require('./topic_clipper');
 const backgroundClipRunner = require('./background_clip_runner');
 
 describe('background_clip_runner', () => {
+  const interactiveEnv = {
+    NODE_OPTIONS: '--require="C:/Program Files/shim/node-language-shim.cjs"',
+    CODEBUDDY_SAFE_DELETE_BULK_GUARD: 'safe-delete-bulk-guard.cjs', CODEBUDDY_SAFE_DELETE_ENABLED: '1'
+  };
+
+  test.each([interactiveEnv.NODE_OPTIONS, String.raw`-r C:\shim\node-language-shim.cjs --trace-warnings`])(
+    'persistent worker rejects interactive deletion limits before queue access (%s)', async NODE_OPTIONS => {
+      const run = jest.spyOn(require('./background_clip_queue'), 'runQueueWorker').mockResolvedValue(undefined);
+      await expect(backgroundClipRunner.runBackgroundClipQueueWorker({ keepAlive: true, env: { ...interactiveEnv, NODE_OPTIONS } }))
+        .rejects.toMatchObject({ code: 'CLIP_WORKER_INTERACTIVE_ENV' });
+      expect(run).not.toHaveBeenCalled();
+    });
+
+  test.each([
+    { keepAlive: false, env: interactiveEnv },
+    { keepAlive: true, env: { ...interactiveEnv, NODE_OPTIONS: '--require=./monitor.cjs' } },
+    { keepAlive: true, env: { NODE_OPTIONS: interactiveEnv.NODE_OPTIONS } },
+    { keepAlive: true, env: {} }
+  ])('allows one-shot jobs and ordinary service environments %#', async options => {
+    jest.spyOn(configLoader, 'getConfig').mockReturnValue({});
+    const run = jest.spyOn(require('./background_clip_queue'), 'runQueueWorker').mockResolvedValue(undefined);
+    await backgroundClipRunner.runBackgroundClipQueueWorker(options);
+    expect(run).toHaveBeenCalledWith(expect.anything(), expect.any(Function), expect.objectContaining({ keepAlive: options.keepAlive }));
+  });
+
   test('absent archive kinds complete once and remain completed on a later invocation', async () => {
     const fs = require('fs'), os = require('os'), path = require('path');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'background-absent-'));
@@ -40,8 +65,10 @@ describe('background_clip_runner', () => {
     jest.spyOn(own, 'getOwnStreamClipsConfig').mockReturnValue({ enabled: true, roomIds: ['1'], campaignContentGate: { id: 'game' } });
     jest.spyOn(campaign, 'ensureCampaignContent').mockResolvedValue({ allowed: true });
     const generate = jest.spyOn(own, 'generateOwnStreamClips').mockResolvedValue([]);
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
     try {
       await backgroundClipRunner.generateOwnStreamClipsForMedia(media, 'source.srt', xml, '1');
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('本次未输出成片'));
       expect(repair).toHaveBeenCalledWith(media);
       expect(repair.mock.invocationCallOrder[0]).toBeLessThan(reserve.mock.invocationCallOrder[0]);
       repair.mockRejectedValueOnce(new Error('source packets do not match'));

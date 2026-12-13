@@ -4,6 +4,7 @@ const path = require('path');
 const fetch = require('node-fetch');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const { runFfmpeg } = require('./media_runtime');
+const { runEvidenceExtraction } = require('./stream_game_evidence');
 const { withSelectionCache } = require('./selection_cache');
 const { sha, parseEvents } = require('./stream_activity_plan');
 const { recordSelectionDiagnostic } = require('./selection_request');
@@ -236,7 +237,7 @@ Do not guess titles or transcript citations; those are bound separately from sou
         const response = await withSelectionCache({ directory: path.join(directory, 'temp', 'verification-cache'),
             phase: 'activity-media-v1', prompt, signature: { source, settings, model: settings.model || root.ai?.text?.gemini?.model },
             validate: response => { try { parseVerification(response, event, window, duration, audio); return true; } catch { return false; } } }, async () => {
-            const run = extract || runFfmpeg;
+            const run = (args, settings) => runEvidenceExtraction(extract || runFfmpeg, args, settings);
             for (const a of audio) await run(['-y', '-ss', String(a.start), '-i', source.mediaPath,
                 '-t', String(a.end - a.start), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '64k', a.path],
             { ffmpegPath: root.audio?.ffmpeg?.path || 'ffmpeg', stage: '活动原音频复核', timeoutMs: 120000 });

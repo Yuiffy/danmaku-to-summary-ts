@@ -27,6 +27,7 @@ test('retaining an omitted keep group still requires independent boundary approv
         ] }, [], {}, own.getOwnStreamClipsConfig({}), { ai: { text: { provider: 'daiYu' } } }, diagnostics, '主播', { selectedOnly: true });
         expect(result).toEqual([]);
         expect(diagnostics.validation.rejected[0].reason).toBe('topic_boundary_incomplete');
+        expect(generate.mock.calls[0][0]).toContain('不能只删引用却留下断言');
         expect(generate).toHaveBeenCalledTimes(6);
     } finally { generate.mockRestore(); }
 });

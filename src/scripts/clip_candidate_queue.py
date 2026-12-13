@@ -101,6 +101,44 @@ def preview_candidates(args, api):
     return 2 if failures else 0
 
 
+def sync_initial_replan(api, registry, clip_id):
+    """Recover a prepared user draft if the original process exited before registry sync."""
+    clip = registry.get("clips", {}).get(str(clip_id))
+    if not clip or clip.get("id") != clip_id or not clip.get("metadataPath"):
+        raise ValueError(f"Unknown candidate: {clip_id}")
+    api.sync_clip_statuses(registry, [clip_id])
+    if (clip.get("status") != "needs_review" or is_published(clip) or clip.get("editorialExclusion")
+            or clip.get("candidateRevision") is not None or clip.get("pendingCut") or clip.get("pendingRebuild")
+            or clip.get("candidateSrtPath") or clip.get("candidateSrtSha256") or clip.get("mediaPath")
+            or clip_id in active_ids(api.load_json(api.QUEUE_PATH, api.default_queue()))):
+        raise ValueError(f"{clip_id}: recovery requires an idle, unrendered candidate without a registered draft")
+    metadata = api.load_json(Path(clip["metadataPath"]), {})
+    replan = metadata.get("editorialReplan") or {}
+    draft = metadata.get("renderedSubtitles") or {}
+    review = draft.get("review") or {}
+    prepared = api.parse_utc_timestamp(replan.get("at"))
+    updated = api.parse_utc_timestamp(clip.get("updatedAt"))
+    if (not prepared or not updated or updated > prepared or metadata.get("uploadId") != clip_id
+            or metadata.get("status") != "selection_rejected" or not metadata.get("originalSelectionRejection")
+            or metadata.get("selectionRejection") or (metadata.get("output") or {}).get("mediaPath")
+            or metadata.get("rebuildRequired") is not True or metadata.get("uploadReady") is not False
+            or replan.get("authority") != "user" or replan.get("clipId") != clip_id
+            or not replan.get("note") or replan.get("note") != review.get("note")
+            or replan.get("acceptanceMode") != "feedback" or review.get("acceptanceMode") != "feedback"
+            or draft.get("clipId") != clip_id or draft.get("revision") != 0 or draft.get("approval") is not None
+            or not draft.get("path") or not draft.get("sha256") or not review.get("copy")
+            or review.get("copy") != metadata.get("copy")):
+        raise ValueError(f"{clip_id}: no matching initial user replan or registry is newer")
+    result = candidate_action(api, clip, "draft", timeout=120)
+    if (result.get("pendingRebuild") is not True or result.get("candidateRevision") != 0
+            or result.get("candidateSrtPath") != draft["path"] or result.get("candidateSrtSha256") != draft["sha256"]
+            or result.get("copy") != review["copy"] or api.load_json(Path(clip["metadataPath"]), {}) != metadata):
+        raise ValueError(f"{clip_id}: saved draft changed during recovery")
+    update_record(clip, result, api)
+    api.save_json(api.REGISTRY_PATH, registry)
+    print(f"[OK] {clip_id}: restored pending rebuild, no media rendered or uploaded")
+
+
 def edit_candidate(args, api):
     clip_id = int(args.id)
     action = "correct" if args.cmd == "correct" else "draft"
@@ -119,6 +157,9 @@ def edit_candidate(args, api):
     try:
         registry = api.load_json(api.REGISTRY_PATH, api.default_registry())
         clip = registry.get("clips", {}).get(str(clip_id))
+        if action == "draft" and getattr(args, "sync_draft", False):
+            sync_initial_replan(api, registry, clip_id)
+            return 0
         if clip and not clip.get("pendingCut") and action == "draft":
             metadata = api.load_json(Path(clip.get("metadataPath") or ""), {})
             if metadata.get("renderedSubtitles"):
@@ -240,10 +281,18 @@ def prepare_rebuild(args, api):
     return 0
 
 
+def register_subtitles_command(sub, edit_candidate):
+    p = sub.add_parser("subtitles", help="Show or prepare the editable candidate SRT by numeric ID")
+    p.add_argument("--id", required=True, type=int)
+    p.add_argument("--sync-draft", action="store_true", help="Recover an unregistered initial user replan without approving or enqueueing")
+    p.set_defaults(func=edit_candidate)
+
+
 def register_cut_command(sub, cut):
     p = sub.add_parser("cut", help="Render held topic candidates by their reserved short IDs; never auto-upload")
     p.add_argument("--precision-baseline", action="store_true", help="Render a local feedback precision baseline; final retained source spans are checked at enqueue")
     p.add_argument("--feedback-authorized", action="store_true", help="Apply explicit operator feedback publication authority; AI reviews remain advisory")
+    p.add_argument("--review-existing", action="store_true", help="Retry missing actor review on a rendered own-stream revision")
     p.add_argument("--automatic-review", action="store_true", help="Fresh independent AI review; do not record human approval")
     p.add_argument("--ids", required=True)
     p.add_argument("--review-note", required=True)
@@ -273,15 +322,25 @@ def cut_candidates(args, api):
         if not clip or not clip.get("metadataPath"):
             print(f"[ERROR] unknown JSON candidate: {clip_id}", file=sys.stderr)
             return 2
-        if not clip.get("pendingCut") and not clip.get("pendingRebuild"):
+        review_existing = getattr(args, "review_existing", False)
+        if review_existing:
+            if (not getattr(args, "automatic_review", False) or getattr(args, "require_approval", False)
+                    or getattr(args, "feedback_authorized", False) or clip.get("pendingCut") or clip.get("pendingRebuild")
+                    or clip.get("status") != "needs_review" or is_published(clip) or not clip.get("mediaPath")
+                    or not clip.get("publicCopyPending") or not clip.get("attributionRequired")):
+                print(f"[ERROR] {clip_id}: expected an unpublished rendered candidate pending automatic review", file=sys.stderr)
+                return 2
+        elif not clip.get("pendingCut") and not clip.get("pendingRebuild"):
             if clip.get("reviewPending") and not clip.get("mediaPath"):
                 print(f"[ERROR] {clip_id} is an unrendered/rejected own-stream candidate; inspect its source and rejection reason, then re-plan a valid window before rendering", file=sys.stderr)
                 return 2
             print(f"[OK] {clip_id} is already rendered ({clip.get('status')}); not cutting again")
             continue
         try:
-            rebuilding = bool(clip.get("pendingRebuild"))
+            rebuilding = review_existing or bool(clip.get("pendingRebuild"))
             options = {"review_note": args.review_note, **overrides}
+            if review_existing:
+                options["review_existing"] = "yes"
             options["automatic_review"] = "yes" if getattr(args, "automatic_review", False) else None
             options["feedback_authorized"] = "yes" if getattr(args, "feedback_authorized", False) else None
             if options["automatic_review"] and options["feedback_authorized"]:
@@ -308,7 +367,8 @@ def cut_candidates(args, api):
             )
             if duplicate and not precision_baseline:
                 raise ValueError("; ".join(duplicate))
-            print(f"[worker] candidate {clip_id}: burning subtitles and generating cover", flush=True)
+            stage = "reviewing existing media" if review_existing else "burning subtitles and generating cover"
+            print(f"[worker] candidate {clip_id}: {stage}", flush=True)
             candidate_action(api, clip, "render", options, timeout=getattr(args, "timeout_seconds", 1800))
             metadata_path = Path(clip["metadataPath"])
             if not rebuilding and (getattr(args, "require_approval", False) or getattr(args, "feedback_authorized", False)):
@@ -328,7 +388,13 @@ def cut_candidates(args, api):
                 include_pending=bool(getattr(args, "automatic_review", False)) and not getattr(args, "require_approval", False)))
             if imported:
                 return imported
-            print(f"[OK] {clip_id}: rendered and registered under the same ID", flush=True)
+            if review_existing:
+                reviewed = api.load_json(metadata_path, {})
+                actor = (reviewed.get("attributionReview") or {}).get("status", "unknown")
+                publication = (reviewed.get("publicationReview") or {}).get("status", "unknown")
+                print(f"[OK] {clip_id}: reviewed existing media, attribution={actor}, publication={publication}", flush=True)
+            else:
+                print(f"[OK] {clip_id}: rendered and registered under the same ID", flush=True)
         except (OSError, ValueError, api.subprocess.TimeoutExpired) as error:
             handle = api.acquire_queue_mutation_lock()
             try:

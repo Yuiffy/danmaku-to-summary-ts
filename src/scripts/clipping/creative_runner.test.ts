@@ -2,7 +2,7 @@ export {};
 const fs = require('fs'), os = require('os'), path = require('path'), sharp = require('sharp');
 const { runCreativeEnhancement, requestedLaugh } = require('./creative_runner');
 
-test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_plan', 'crop_repaired', 'crop_still_unsafe', 'many_moments', 'tutorial', 'performance', 'spatial_repaired', 'spatial_repair_twice', 'cover_protected', 'cover_allowed', 'cover_allowed_qa_rejected', 'visual_qa_repaired', 'visual_qa_persistent', 'focus_qa_repaired', 'content_only', 'content_only_forced', 'content_only_discarded_moments', 'content_only_topic_plan', 'context_only'])('creative pipeline %s binds the final artifact or returns the exact ordinary media/copy', async outcome => {
+test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_plan', 'sound_plan_circle', 'crop_repaired', 'crop_still_unsafe', 'many_moments', 'tutorial', 'performance', 'spatial_repaired', 'spatial_repair_twice', 'cover_protected', 'cover_allowed', 'cover_allowed_qa_rejected', 'visual_qa_repaired', 'visual_qa_persistent', 'focus_qa_repaired', 'content_only', 'content_only_forced', 'content_only_discarded_moments', 'content_only_topic_plan', 'context_only'])('creative pipeline %s binds the final artifact or returns the exact ordinary media/copy', async outcome => {
     const contentOnly = outcome.startsWith('content_only');
     const topicPlan = outcome === 'content_only_topic_plan';
     const profileCase = contentOnly || ['tutorial', 'performance'].includes(outcome);
@@ -43,14 +43,14 @@ test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_pl
                     expect(options.creativePlan.effects[0].zoom).toBeUndefined();
                     expect(options.creativePlan.effects[0].filter).toBe('monochrome');
                 }
-                if (outcome === 'sound_plan') expect(options.creativePlan.effects[0].sound).toEqual({ id: 'audience_laugh', offsetSeconds: 2.2, levelDb: -8 });
+                if (outcome.startsWith('sound_plan')) expect(options.creativePlan.effects[0].sound).toEqual({ id: 'audience_laugh', offsetSeconds: 2.2, levelDb: -8 });
                 fs.writeFileSync(target, 'edited artifact'); return { path: target, burnedSubtitles: true, creativeEffectsApplied: options.creativePlan.effects.length };
             }),
             generateClipCover: jest.fn(async (_video, _copy, _dir, options) => { fs.writeFileSync(options.outputPath, jpeg); return options.outputPath; }),
             resolveFfprobePath: () => 'ffprobe',
             getVideoResolution: jest.fn(async () => ({ width: 1920, height: 1080 }))
         } };
-    if (outcome === 'sound_plan') {
+    if (outcome.startsWith('sound_plan')) {
         const bytes = Buffer.from('fixture audio'), assetManifest = path.join(dir, 'assets.json');
         fs.writeFileSync(path.join(dir, 'laugh.wav'), bytes);
         fs.writeFileSync(assetManifest, JSON.stringify({ version: 1, cacheDirectory: dir, assets: [{
@@ -66,6 +66,7 @@ test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_pl
     }
     const spatialCase = outcome.startsWith('spatial_');
     if (spatialCase) context.config.enhancements.creative.focusPlacement = 'source';
+    if (outcome === 'sound_plan_circle') Object.assign(context.config.enhancements.creative, { focusPlacement: 'source', faceInsetDiameter: .6 });
     const coverCase = outcome.startsWith('cover_'), coverAllowed = outcome.startsWith('cover_allowed');
     if (coverCase) Object.assign(context.config.enhancements.creative, { focusPlacement: 'source', faceInsetDiameter: .6, allowCoverFaceOverlap: coverAllowed });
     if (profileCase) {
@@ -110,6 +111,7 @@ test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_pl
     const dependencies = {
         requestStage: jest.fn(async (_config, _budget, info, phase, prompt, images) => {
             stages.push(phase);
+            if (topicPlan && phase.includes('story') && !phase.includes('story-qa')) expect(prompt).toContain('把每个删口两侧的原话连读');
             if (outcome === 'context_only') expect(prompt).toContain('原观众提问补前情，不重复回答');
             let value;
             if (phase.includes('story-qa')) value = { approved: true, issues: [] };
@@ -132,6 +134,11 @@ test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_pl
                     reason: '三帧清楚显示重点', filter: cropCase || outcome.startsWith('visual_qa_') ? 'monochrome' : null,
                     zoom: outcome === 'crop_repaired' && repair ? null
                         : { scale: 1.3, x: .5, y: .4, target: 'detail', safeToCrop: !cropCase } }] };
+                if (outcome === 'sound_plan_circle') {
+                    value.effects[0].zoom = null;
+                    value.effects[0].faceInset = { sourceBox: { x: .32, y: .22, width: .17, height: .25 },
+                        placement: 'source', clearOfAction: true };
+                }
                 if (outcome === 'focus_qa_repaired') {
                     value.effects[0].filter = 'monochrome';
                     value.effects[0].focusInset = { target: 'detail', shape: 'rectangle', placement: 'source',
@@ -206,7 +213,7 @@ test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_pl
         const result = await runCreativeEnhancement(original, context, dependencies);
         if (outcome === 'context_only' && result.creativeResult.status !== 'edited') throw new Error(result.creativeResult.reason);
         if (outcome.startsWith('visual_qa_')) expect(result.creativeResult.history.filter(row => row.stage === 'error')).toEqual([]);
-        if (contentOnly || spatialCase || ['passed', 'sound_plan', 'crop_repaired', 'many_moments', 'tutorial', 'performance', 'cover_allowed', 'cover_protected', 'visual_qa_repaired', 'focus_qa_repaired', 'context_only'].includes(outcome)) {
+        if (contentOnly || spatialCase || ['passed', 'sound_plan', 'sound_plan_circle', 'crop_repaired', 'many_moments', 'tutorial', 'performance', 'cover_allowed', 'cover_protected', 'visual_qa_repaired', 'focus_qa_repaired', 'context_only'].includes(outcome)) {
             expect(result.creativeResult.status).toBe('edited'); expect(result.qaResult.status).toBe('passed');
             expect(result.qaResult.digests.video).toMatch(/^[a-f0-9]{64}$/);
             if (outcome === 'context_only') {
@@ -244,7 +251,8 @@ test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_pl
             expect(result.copy.title).toBe(original.copy.title);
             expect(result.copy.description).toContain('【AI精切说明】');
             expect(await require('../workflow-runtime').loadWorkflow('clipping/enhancement').qaIsCurrent(result)).toBe(true);
-            if (outcome === 'sound_plan') expect(result.copy.description).toContain('00:05.20-00:07.00 后期罐头笑声');
+            if (outcome === 'sound_plan_circle') expect(result.creativePlan.effects[0].faceInset.diameter).toBeGreaterThan(0);
+            if (outcome.startsWith('sound_plan')) expect(result.copy.description).toContain('00:05.20-00:07.00 后期罐头笑声');
             if (outcome === 'visual_qa_repaired') expect(result.copy.description).not.toContain('黑白滤镜');
             if (outcome === 'focus_qa_repaired') {
                 expect(context.topic.cutClipMedia).toHaveBeenCalledTimes(2);
@@ -274,7 +282,7 @@ test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_pl
             expect(context.topic.cutClipMedia.mock.calls[1][4].creativePlan.effects[0].zoom).toBeDefined();
             expect(result.creativeResult.history.filter(row => row.stage === 'qa')).toHaveLength(2);
         }
-        expect(stages).toHaveLength(outcome === 'content_only_forced' ? 4 : outcome.startsWith('visual_qa_') || outcome === 'focus_qa_repaired' ? 5 : spatialCase ? outcome === 'spatial_repair_twice' ? 5 : 4 : outcome === 'tutorial' ? 4 : profileCase ? 5 : outcome === 'render_failed' ? 2 : ['sound_plan', 'crop_repaired', 'crop_still_unsafe'].includes(outcome) ? 4 : 3);
+        expect(stages).toHaveLength(outcome === 'content_only_forced' ? 4 : outcome.startsWith('visual_qa_') || outcome === 'focus_qa_repaired' ? 5 : spatialCase ? outcome === 'spatial_repair_twice' ? 5 : 4 : outcome === 'tutorial' ? 4 : profileCase ? 5 : outcome === 'render_failed' ? 2 : ['sound_plan', 'sound_plan_circle', 'crop_repaired', 'crop_still_unsafe'].includes(outcome) ? 4 : 3);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }, 15000);
 

@@ -1,6 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { ownClipDirectory } = require('../../core/media/OwnClipOutput');
 const own = require('../own_stream_clipper');
 const asr = require('../asr/asr_backends');
 const { buildSubtitleEvidence } = require('./subtitle_evidence');
@@ -142,7 +143,8 @@ describe('selection result provenance', () => {
       const changed = await own.generateOwnStreamClips(options);
       expect(changed[0].grounding.status).toBe('needs_review');
       expect(changed[0].grounding.issues).toContain('source_changed');
-      const savedPlan = JSON.parse(fs.readFileSync(path.join(directory, 'own_stream_fun_clips', 'input-plan_ALIGNED.json'), 'utf8'));
+      const output = ownClipDirectory(path.join(directory, 'own_stream_fun_clips'), mediaPath);
+      const savedPlan = JSON.parse(fs.readFileSync(path.join(output, 'input-plan_ALIGNED.json'), 'utf8'));
       expect(savedPlan.config).toMatchObject({ subtitleEvidenceFormat: 'complete_grouped_v1', subtitleTruncation: false });
       expect(savedPlan.config).not.toHaveProperty('maxCandidateSubtitleChars');
       grounding.sourceSha256 = buildSubtitleEvidence(asr.parseSrt(srtPath).segments).sourceSha256;
@@ -150,7 +152,7 @@ describe('selection result provenance', () => {
       const trimmed = await own.generateOwnStreamClips(options);
       expect(trimmed[0].grounding.issues).toContain('subtitle_outside_clip:G1');
       expect(trimmed[0].grounding.status).toBe('needs_review');
-      const review = fs.readFileSync(path.join(directory, 'own_stream_fun_clips', 'REVIEW_input-plan.md'), 'utf8');
+      const review = fs.readFileSync(path.join(output, 'REVIEW_input-plan.md'), 'utf8');
       expect(review).toContain('subtitle_outside_clip:G1');
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });

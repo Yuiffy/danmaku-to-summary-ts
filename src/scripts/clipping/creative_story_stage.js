@@ -63,6 +63,7 @@ async function runCreativeStory(input, io) {
         protectedSpans, protectedCues, audience, speedHints, keepBeatSeconds, cutAfterSeconds, keepTailSeconds });
     const storyPrompt = `运营精切意见（按此选材，仍须保留完整原话及证据约束）：${JSON.stringify(editorialFeedback)}\n` + '先识别内容与语气再剪辑。游戏保留关键操作/路线和反应；杂谈、故事、连麦保留人物关系、铺垫和接话；教程保留步骤与解释；演唱、演奏、朗读等连续表演保留完整乐句和段落，不在内部乱剪。'
         + '删掉重复说明、无进展操作及支线，但不为了固定压缩比例删必要内容。只选给出的完整字幕句组，按原顺序，不改话、不挪因果，必须覆盖protectedSpans。'
+        + '把每个删口两侧的原话连读，检查指代、问答、否定和自我纠正是否变意，别把不同次尝试的反应接错。在既有keep、drop和硬切约束内保留必要的过渡原话，不能靠标题或弹幕代补。'
         + '反应前有必要的无字幕动作时，keep组可选actionBeforeSeconds（0到12秒），表示首句前保留的总时长；程序仍在上一句结束处截住，不截断或恢复已删对白。按已核实的动作选择，不给所有切点固定加时；需保留更早对白时扩展fromCue。'
         + '同时给出profile：kind=gameplay/conversation/story/tutorial/performance/mixed；tone=comic/neutral/serious；density=dense/moderate/light；preserveContinuity为布尔；music=playful/none；laughter为布尔；reason说明依据。中性/严肃内容不要笑声或轻快BGM，连续表演必须preserveContinuity=true且music=none、laughter=false。'
         + '纯走路、找路、重复刷怪、无信息量的操作这类"过程性"内容，如果删掉会破坏路线或因果，可以在该keep组加speed（1.2–3倍；需要明显快进感时可到4–6倍，上限10倍）和speedReason，让画面与原声同步加速通过，而不是整段删除。只能加速escalation/context/step/explanation这类过程组；setup/payoff/reaction/closing/performance必须原速，笑点、反转和收束前后的反应不能加速。2.5倍及以上该段原字幕不再上屏、改由画面角标显示倍率与时长，因此只有不需要读文字的过程画面才用高倍速；2.5倍以下加速后每条保留字幕仍须至少0.75秒可读，宁可降低倍速。'

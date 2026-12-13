@@ -10,6 +10,23 @@ describe('independent local game boundary audio', () => {
   beforeEach(() => { directory = fs.mkdtempSync(path.join(os.tmpdir(), 'game-local-audio-')); });
   afterEach(() => { fs.rmSync(directory, { recursive: true, force: true }); });
   const source = { mediaPath: 'original.flv', mediaBytes: '2000', mediaMtimeNs: '42' };
+  test('a closed seek timeout retries once within the ceiling and caches only completed evidence', async () => {
+    fs.mkdirSync(path.join(directory, 'packet'));
+    const out = path.join(directory, 'packet', 'audio.mp3');
+    const args = ['-y', '-ss', '1', '-i', source.mediaPath, out], settings = { timeoutMs: 120000, sourceIdentity: source };
+    const run = jest.fn().mockRejectedValueOnce(new Error('ffmpeg timed out after 120000ms'))
+      .mockImplementation(async () => fs.writeFileSync(out, Buffer.alloc(1280)));
+    await extractEvidence(run, args, settings);
+    await extractEvidence(run, args, settings);
+    expect(run.mock.calls.map(c => c[1].timeoutMs)).toEqual([120000, 180000]);
+  });
+  test.each(['invalid input', 'ffmpeg timed out after 60000ms and could not be terminated'])('does not retry %s', async message => {
+    fs.mkdirSync(path.join(directory, 'packet'));
+    const run = jest.fn().mockRejectedValue(new Error(message));
+    await expect(extractEvidence(run, ['-y', '-ss', '1', '-i', source.mediaPath, path.join(directory, 'packet', 'audio.mp3')],
+      { timeoutMs: 60000, sourceIdentity: source })).rejects.toThrow(message);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
   async function excerpt(start = 100, end = 130) {
     const span = { start, end, path: path.join(directory, 'audio.mp3'), mimeType: 'audio/mpeg' };
     await extractEvidence(async (args: string[]) => fs.writeFileSync(args.at(-1), Buffer.alloc(1280, 1)),

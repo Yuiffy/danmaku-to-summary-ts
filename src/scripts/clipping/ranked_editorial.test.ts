@@ -11,6 +11,7 @@ test('global cards explicitly mark excerpts and give local-only candidates actua
     expect(packet.cards[0].speechExcerpts.length).toBeGreaterThan(1);
     expect(unpackCandidateCards(packCandidateCards(packet.cards))).toEqual(packet.cards);
     expect(rankPrompt(packet.cards, {}, 6)).toContain('不写标题');
+    expect(rankPrompt(packet.cards, {}, 6)).toContain('各次尝试的变化和最后回应');
 });
 
 test('a short conversation retains the schedule answer even when recall only describes a name joke', () => {

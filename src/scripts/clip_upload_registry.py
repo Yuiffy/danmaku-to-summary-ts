@@ -2020,9 +2020,7 @@ def build_parser() -> argparse.ArgumentParser:
     precision_publish.register_commands(sub, sys.modules[__name__])
     clip_auto_recheck.register_commands(sub, sys.modules[__name__])
     clip_cover_editor.register_commands(sub, sys.modules[__name__])
-    p = sub.add_parser("subtitles", help="Show or prepare the editable candidate SRT by numeric ID")
-    p.add_argument("--id", required=True, type=int)
-    p.set_defaults(func=edit_candidate)
+    clip_candidate_queue.register_subtitles_command(sub, edit_candidate)
 
     p = sub.add_parser("correct", help="Revise candidate or own-stream subtitles; optionally queue rendering and upload")
     p.add_argument("--id", required=True, type=int)

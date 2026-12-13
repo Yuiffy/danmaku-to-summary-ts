@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { ownClipDirectory } from '../../core/media/OwnClipOutput';
 import request from 'supertest';
 import { AdminCampaignCandidates } from './AdminCampaignCandidates';
 import { AdminClipStore } from './AdminClipStore';
@@ -39,6 +40,18 @@ function fixture() {
   }
   return { candidates, clips, session, app, run, remux };
 }
+it.each([true, false])('finds separate same-day reviews alongside legacy reviews (early=%s)', early => {
+  const f = fixture(), s = f.session('100', '2026_10_23', early);
+  const directory = path.dirname(s.statePath), mediaPath = path.join(path.dirname(s.media), 'evening.mp4');
+  fs.writeFileSync(mediaPath, '0123456789');
+  const metadata = { ...s.metadata, recordedAt: '2026-10-23 20:00:00', source: { ...s.metadata.source, mediaPath } };
+  atomicJson(path.join(ownClipDirectory(directory, mediaPath), 'REVIEW_STATE.json'), { type: 'own_stream_review_state', metadata });
+  atomicJson(path.join(directory, 'backup', 'REVIEW_STATE.json'), { type: 'own_stream_review_state',
+    metadata: { ...metadata, source: { ...metadata.source, mediaPath: s.media + '.bak' } } });
+  const all = f.candidates.list({ view: 'all' });
+  expect(all.total).toBe(6);
+  expect(new Set(all.candidates.map(row => row.session)).size).toBe(2);
+});
 it('discovers zero-ID sessions and early batches, isolates repeated R labels and filters before paginating', () => {
   const f = fixture();
   f.session('100', '2026_10_23'); f.session('200', '2026_10_24', true);
