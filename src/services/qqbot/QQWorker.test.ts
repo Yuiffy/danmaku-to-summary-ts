@@ -380,6 +380,20 @@ test('image quota is durable before the paid tool and the artifact is archived b
   expect(state.images).toBe(1); expect(io.send).toHaveBeenCalledTimes(1);
 });
 
+test('sending checkpoint preserves packed source hashes without truncating media delivery', async () => {
+  const f = imageAgent();
+  const sourceHashes = Array.from({ length: 40 }, (_, index) => index.toString(16).padStart(64, '0'));
+  const image: QQImageResult = {
+    file: 'image.gif', model: images.model, sha256: 'a'.repeat(64), prompt: 'scene', sourceHashes, format: 'gif'
+  };
+  f.io.image.mockResolvedValue(image);
+  f.worker.receive(f.message('image', { content: `${QQ_IMAGE_CONFIRM_PREFIX}生成星空图片` })); await f.worker.idle();
+  const sending = f.io.record.mock.calls.find(([, update]) => update.status === 'sending' && update.image);
+  expect(sending?.[1].image).toEqual({ sha256: image.sha256, prompt: image.prompt, sourceHashes, format: 'gif' });
+  expect(f.io.send).toHaveBeenCalledWith(expect.anything(), expect.any(String), image);
+  expect(f.state.paused).toBe(false);
+});
+
 test('personal image window admits the configured count and refuses the next tool call', async () => {
   const { worker, message, io, state, advance } = imageAgent();
   for (let i = 0; i <= windowImages; i++) {

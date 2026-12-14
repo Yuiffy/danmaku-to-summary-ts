@@ -73,6 +73,7 @@ export class AdminQQRecords {
             const { version, id, appId, scope: recordScope, user, conversation, senderName, question, answer, status: recordStatus, requestedAt, updatedAt, model, error, image, agent, failure, sendFailure, queuedMs } = value;
             records.push({ version, id, appId, scope: recordScope, user, conversation, question, answer, status: recordStatus, requestedAt, updatedAt, model,
               ...(senderName ? { senderName } : {}), ...(error ? { error } : {}), ...(image ? { image: { sha256: image.sha256, prompt: image.prompt,
+                ...(image.sourceHashes ? { sourceHashes: image.sourceHashes } : {}),
                 ...(image.format ? { format: image.format } : {}) } } : {}),
               ...(failure ? { failure: projectQQDiagnostic(failure) } : {}), ...(queuedMs !== undefined ? { queuedMs } : {}),
               ...(sendFailure ? { sendFailure: projectQQDiagnostic(sendFailure) } : {}),

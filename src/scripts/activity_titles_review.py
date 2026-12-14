@@ -3,10 +3,10 @@ import re
 from pathlib import Path
 try:
     from .audit_bilibili_clip import parse_srt
-    from .activity_song_identity import check_catalog_title, check_independent_song_title
+    from .activity_song_identity import check_catalog_title, check_catalog_title_context, check_independent_song_title
 except ImportError:
     from audit_bilibili_clip import parse_srt
-    from activity_song_identity import check_catalog_title, check_independent_song_title
+    from activity_song_identity import check_catalog_title, check_catalog_title_context, check_independent_song_title
 
 
 def check_title_evidence(metadata, activities, digest):
@@ -30,6 +30,13 @@ def check_title_evidence(metadata, activities, digest):
                     or review.get('authority') != 'human' or review.get('acceptanceMode') != 'feedback'
                     or review.get('audioVisualReviewed') is not False):
                 raise ValueError('user-confirmed activity title requires explicit feedback publication acceptance')
+        elif item.get('method') == 'catalog_title_context_match':
+            transcript = metadata.get('transcript') or {}
+            if (item.get('transcriptPath') != transcript.get('path') or item.get('transcriptSha256') != transcript.get('sha256')
+                    or digest(item['transcriptPath']) != item['transcriptSha256']):
+                raise ValueError('activity public title transcript evidence changed')
+            rows = parse_srt(item['transcriptPath'])
+            check_catalog_title_context(item, event, rows)
         elif item.get('method') in ('source_transcript_reading', 'catalog_lyric_match'):
             transcript = metadata.get('transcript') or {}
             if (item.get('transcriptPath') != transcript.get('path') or item.get('transcriptSha256') != transcript.get('sha256')

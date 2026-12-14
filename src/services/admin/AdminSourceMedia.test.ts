@@ -138,3 +138,16 @@ it.each([
   expect(warning).toHaveBeenCalledWith('[admin/source-preview] process failed', expect.objectContaining({ stderr: 'specific diagnostic' }));
   expect(fs.readdirSync(cache)).toEqual([]);
 });
+it('keeps the media error when disposable cache cleanup fails', async () => {
+  const file = path.join(directory, 'source.flv'), cache = path.join(directory, 'cache');
+  fs.writeFileSync(file, 'source'); fs.mkdirSync(cache);
+  const stale = path.join(cache, `${'a'.repeat(64)}.mp4`);
+  fs.mkdirSync(stale); fs.utimesSync(stale, 1, 1);
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const media = new AdminSourceMedia(cache, () => 'ffmpeg', async (_, args) => {
+    fs.mkdirSync(args[args.length - 1]);
+    throw new Error('remux failed');
+  });
+  await expect(media.prepare(file, { start: 100, end: 120 })).rejects.toThrow('remux failed');
+  expect(warn).toHaveBeenCalledTimes(2);
+});

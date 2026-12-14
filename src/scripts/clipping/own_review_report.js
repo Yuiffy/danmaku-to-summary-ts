@@ -47,8 +47,21 @@ function automaticEnqueueIssue(result, metadata = {}) {
     return null;
 }
 
+function selectionFunnelLines(metadata = {}) {
+    const funnel = metadata.selectionFunnel;
+    if (!funnel) return [];
+    const count = key => Number.isFinite(Number(funnel[key])) ? Number(funnel[key]) : undefined;
+    const parts = [
+        ['本地信号', count('localSignals')], ['模型召回', count('modelRecall')],
+        ['合并后候选', count('recallPoolAfterMerge')], ['全局排序入选', count('globalSelected')],
+        ['边界校准后', count('afterBoundaryAlignment')], ['重叠过滤后', count('afterOverlapFilter')],
+        ['发布筛选后', count('afterPublicationPolicy')], ['已生成成片', count('rendered')]
+    ].filter(([, value]) => value !== undefined).map(([label, value]) => `${label} ${value}`);
+    return parts.length ? [`选材漏斗：${parts.join(' → ')}`] : [];
+}
+
 function summaryLines(results, metadata = {}) {
-    if (metadata.planOnly) return [];
+    if (metadata.planOnly) return selectionFunnelLines(metadata);
     if (metadata.automaticPublication?.enabled) {
         const status = result => metadata.uploadRegistry?.clipStatusByReviewIndex?.[result.reviewIndex];
         const uploaded = results.filter(result => status(result) === 'uploaded');
@@ -60,7 +73,7 @@ function summaryLines(results, metadata = {}) {
         const duplicates = remaining.filter(result => !cancelled.includes(result) && !rejected.includes(result) && automaticEnqueueIssue(result, metadata)?.kind === 'duplicate');
         const ready = remaining.filter(result => !cancelled.includes(result) && !rejected.includes(result) && uploadEligible(result)
             && !automaticEnqueueIssue(result, metadata) && !metadata.uploadRegistry?.reviewPendingByReviewIndex?.[result.reviewIndex] && status(result) !== 'failed');
-        return [`总候选 ${results.length} | 已投稿 ${uploaded.length} | 已排队 ${queued.length}${processing.length ? ` | 投稿处理中 ${processing.length}` : ''} | 待入队 ${ready.length} | 待人工复核或异常 ${remaining.length - ready.length - rejected.length - duplicates.length - cancelled.length}${duplicates.length ? ` | 重复已跳过 ${duplicates.length}` : ''}${cancelled.length ? ` | 已跳过 ${cancelled.length}` : ''} | 未通过 ${rejected.length}`,
+        return [...selectionFunnelLines(metadata), `总候选 ${results.length} | 已投稿 ${uploaded.length} | 已排队 ${queued.length}${processing.length ? ` | 投稿处理中 ${processing.length}` : ''} | 待入队 ${ready.length} | 待人工复核或异常 ${remaining.length - ready.length - rejected.length - duplicates.length - cancelled.length}${duplicates.length ? ` | 重复已跳过 ${duplicates.length}` : ''}${cancelled.length ? ` | 已跳过 ${cancelled.length}` : ''} | 未通过 ${rejected.length}`,
             'AI审核通过的切片自动入队，只需处理待复核或异常项。投稿状态在清单内展示，不另发成功通知。'];
     }
     const uploaded = results.filter(result => metadata.uploadRegistry?.clipStatusByReviewIndex?.[result.reviewIndex] === 'uploaded');
@@ -70,7 +83,7 @@ function summaryLines(results, metadata = {}) {
     const rejected = results.filter(result => result.selectionRejection && !result.clipIntent?.needsHumanReview);
     const readyIds = ready.map((result, index) => clipId(result, metadata, index)).filter(Boolean);
     const deferred = results.filter(result => result.preRenderHold).length;
-    return [`总候选 ${results.length}${uploaded.length ? ` | 已上传 ${uploaded.length}` : ''}${uploadActive.length ? ` | 投稿处理中 ${uploadActive.length}` : ''} | 成片待审核 ${ready.length} | 待复核或异常 ${results.length - ready.length - rejected.length - uploaded.length - uploadActive.length} | 剔除 ${rejected.length}`,
+    return [...selectionFunnelLines(metadata), `总候选 ${results.length}${uploaded.length ? ` | 已上传 ${uploaded.length}` : ''}${uploadActive.length ? ` | 投稿处理中 ${uploadActive.length}` : ''} | 成片待审核 ${ready.length} | 待复核或异常 ${results.length - ready.length - rejected.length - uploaded.length - uploadActive.length} | 剔除 ${rejected.length}`,
         ...(readyIds.length ? [`上传短ID: ${readyIds.join(',')}`] : []),
         ...(deferred ? [`${deferred}条已暂缓烧录，确认后按原编号制作。`] : []),
         ...(metadata.aiStatus?.attribution?.automaticallyRepaired ? [`AI复查已自动解决${metadata.aiStatus.attribution.automaticallyRepaired}条候选的问题。`] : []),
@@ -321,4 +334,4 @@ function diagnosticLines(metadata = {}) {
     return [...new Set(values)].map(value => `- ${String(value).replace(/(https?:\/\/[^\s?]+)\?[^\s]+/g, '$1?[redacted]')}`);
 }
 
-module.exports = { reviewIndex, chronologicalResults, numberedResults, withRegistryIndices, summaryLines, uploadEligible, reviewIssues, reviewStatus, explainIssue, clipId, reviewDetailLines, quickReviewLines, diagnosticLines };
+module.exports = { reviewIndex, chronologicalResults, numberedResults, withRegistryIndices, summaryLines, selectionFunnelLines, uploadEligible, reviewIssues, reviewStatus, explainIssue, clipId, reviewDetailLines, quickReviewLines, diagnosticLines };

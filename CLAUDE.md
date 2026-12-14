@@ -54,9 +54,10 @@ No tutorial-style explanation unless requested.
 
 ## Repository navigation
 
-Start with `AGENTS.md` and `docs/development.md` for the shared editing and
-verification workflow. Module ownership and the change guide live in
-`docs/architecture.md`; do not duplicate those contracts here.
+Use `AGENTS.md` as the project instruction entry point. Read `docs/development.md`
+for setup or validation work, and read the relevant section of
+`docs/architecture.md` when a change touches module ownership, dependency
+direction, or runtime contracts.
 
 Follow the file-placement and Git-hygiene rules in `AGENTS.md`. Task-specific
 Markdown reports, plans, probes, and captures belong in ignored `temp/<date>-<task>/`

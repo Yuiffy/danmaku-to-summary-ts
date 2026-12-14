@@ -1,9 +1,11 @@
 ## Start here
 
-- Read `docs/development.md` for setup, focused tests and the validation loop.
-  Read `docs/architecture.md` for ownership, dependency direction and runtime contracts.
-- Use the change guide in `docs/architecture.md` to pick an owner, then search that
-  directory with `rg`. Preserve CLI paths, module exports, sidecar fields and sentinels.
+- Read `docs/development.md` when setup, focused tests, or the validation loop is
+  relevant. Read the applicable section of `docs/architecture.md` when changing
+  ownership boundaries, dependency direction, or runtime contracts.
+- Use the change guide in `docs/architecture.md` when selecting an owner, then
+  search that directory with `rg`. Preserve CLI paths, module exports, sidecar
+  fields and sentinels.
 - Prefer small changes at existing ownership boundaries. Keep decisions separate
   from filesystem/network/process IO; inject external adapters in behavior tests.
   New Node logic uses TypeScript; existing source-executed JS extractions may stay JS.

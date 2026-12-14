@@ -56,6 +56,21 @@ it('serves authenticated read-only automatic clipping progress without launching
   expect(fs.existsSync(directory)).toBe(false);
   expect(f.run).not.toHaveBeenCalled();
 });
+it('shows automatic clip failures and requeues them through the authenticated admin action', async () => {
+  const f = fixture(), directory = path.join(f.root, 'background-queue'), payloadPath = path.join(f.root, 'retry.payload.json');
+  atomicJson(payloadPath, { originalMediaPath: path.join(f.root, 'source.flv') });
+  atomicJson(path.join(directory, 'failed-job.failed.json'), { jobId: 'failed-job', payloadPath, roomId: '25788785', attempts: 2, lastError: '全局排序失败：Invalid ranked selection size' });
+  const app = createAdminServer({ configs: f.configs, clips: f.clips, jobs: f.jobs,
+    clipProgress: new AdminClipProgress(f.root, { queueDirectory: directory }) }, token);
+  await request(app).get('/queues/clips').set(headers).expect(200).then(result => {
+    expect(result.body.recent[0]).toMatchObject({ id: 'failed-job', error: '全局排序失败：Invalid ranked selection size', retryable: true });
+  });
+  await request(app).post('/queues/clips/failed-job/retry').expect(403);
+  const retry = await request(app).post('/queues/clips/failed-job/retry').set(headers).send({}).expect(202);
+  expect(retry.body).toMatchObject({ id: 'failed-job', status: 'pending' });
+  expect(fs.existsSync(path.join(directory, 'failed-job.failed.json'))).toBe(false);
+  expect(fs.existsSync(path.join(directory, 'failed-job.pending.json'))).toBe(true);
+});
 it('streams a completed intermediate clip by job, index and version without waiting for the whole batch or launching work', async () => {
   const f = fixture(), directory = path.join(f.root, 'background-queue'), output = path.join(f.assets, 'own_stream_fun_clips');
   const source = path.join(f.assets, 'source.flv'), media = path.join(output, 'first.mp4'), metadata = path.join(output, 'first.json');
@@ -526,4 +541,14 @@ it('returns review details while source playback is still loading in its indepen
     expect(detail.subtitles).toContain('原字幕');
     expect(f.run).not.toHaveBeenCalled();
   } finally { finish(); await playback; }
+});
+it('reports cleanup quota failures without leaking paths or credentials', async () => {
+  const f = fixture(), log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    jest.spyOn(f.clips, 'record').mockImplementation(() => { throw new Error('SAFE_DELETE_BULK_CONFIRM_REQUIRED private-path'); });
+    const result = await request(f.app).get('/clips/1/source-playback').set(headers).expect(500);
+    expect(result.body.error).toContain('清理文件受限');
+    expect(JSON.stringify(log.mock.calls)).toContain('SAFE_DELETE_BULK_CONFIRM_REQUIRED');
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-path|a{64}/u);
+  } finally { log.mockRestore(); }
 });

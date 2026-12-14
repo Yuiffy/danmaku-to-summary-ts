@@ -26,6 +26,9 @@ export interface ClipProgressItem {
   nextAttemptAt?: string;
   logAvailable: boolean;
   progressAvailable: boolean;
+  error?: string;
+  warning?: string;
+  retryable?: boolean;
 }
 export interface ClipProgressStatus {
   observedAt: string;

@@ -49,6 +49,14 @@ test('transcript answer capacity includes the video review boundary and rejects 
   await expect(writer.write(req, { status: 'sending', answer: answer + '景' })).rejects.toThrow('Invalid QQ transcript');
 });
 
+test('transcript checkpoints preserve every original hash from a packed image request', async () => {
+  const writer = new QQRecords(root, '900000001', () => at), request = qqRequest(inbound, at)!;
+  const sourceHashes = Array.from({ length: 40 }, (_, index) => index.toString(16).padStart(64, '0'));
+  const image = { sha256: 'a'.repeat(64), prompt: 'packed scene', sourceHashes, format: 'gif' as const };
+  await writer.write(request, { status: 'sending', answer: '图片已生成', model: 'gpt-image-2.5-sunburst', image });
+  expect(new AdminQQRecords(root).view().rows[0].image).toEqual(image);
+});
+
 test('durable question and answer survive new reader, with filters and no raw identifiers', async () => {
   const request = qqRequest(inbound, at)!, writer = new QQRecords(root, '900000001', () => at + 1000);
   await writer.write(request, { status: 'accepted' });

@@ -1,5 +1,6 @@
 """Revalidate song-catalog lyric citations; these never approve a singer or boundary."""
 import hashlib
+import json
 import re
 import unicodedata
 
@@ -58,7 +59,8 @@ def check_independent_song_title(item, event, source):
         raise ValueError('independent song lyrics lack a citation within the original activity')
 
 
-def check_catalog_title(item, event, rows):
+def _catalog_work_name(item):
+    """Return the normalized catalog work name after checking catalog identity."""
     catalog = item.get('catalog') or {}
     name = str(catalog.get('name') or '').strip()
     prefix = re.match(r'^【([^】]+)】', name)
@@ -68,10 +70,55 @@ def check_catalog_title(item, event, rows):
     name = cover[1] if cover else re.sub(r'\s*[（(](?:[^）)]*\b(?:cover|live)\b[^）)]*|现场版|翻唱)[）)]\s*$', '', name, flags=re.I).strip()
     lyrics = catalog.get('lyrics')
     if (catalog.get('provider') != 'netease' or not re.fullmatch(r'[1-9]\d{0,14}', str(catalog.get('id') or ''))
-            or item.get('name') != name or not isinstance(lyrics, str) or len(lyrics) > 50000
+            or not isinstance(lyrics, str) or len(lyrics) > 50000
             or hashlib.sha256(lyrics.encode('utf-8')).hexdigest() != catalog.get('lyricSha256')
             or catalog.get('url') != f"https://music.163.com/song?id={catalog['id']}"):
         raise ValueError('invalid song catalog identity')
+    return name
+
+
+def check_catalog_title_context(item, event, rows):
+    """Validate a title bound to catalog identity plus spoken title-context citations.
+
+    Mirrors Node validateCatalogTitle's catalog_title_context_match branch: matches must be
+    empty and segments must be exact surrounding transcript rows that mention the work.
+    """
+    expected = _catalog_work_name(item)
+    alias = item.get('titleAlias') or {}
+    key = normalized(item.get('name') or expected)
+    work_key = normalized(expected)
+    if (item.get('method') != 'catalog_title_context_match' or not str(item.get('note') or '').strip()
+            or not key or key != work_key
+            or not (alias.get('source') == 'recording_summary_hint'
+                    and alias.get('value') == item.get('name')
+                    and normalized(alias.get('matchedWorkKey')) == work_key)
+            or item.get('matches') != [] or not isinstance(item.get('segments'), list)
+            or not item['segments']):
+        raise ValueError('invalid catalog title context evidence')
+    by_content = {}
+    for index, row in enumerate(rows, start=1):
+        by_content.setdefault(json.dumps({**row, 'index': index}, sort_keys=True, ensure_ascii=False), []).append(index)
+    context = []
+    for index, row in enumerate(rows, start=1):
+        if (row.get('end', 0) >= event['start'] - 180 and row.get('start', 0) <= event['end'] + 60
+                and not (row.get('start', 0) >= event['start'] and row.get('end', 0) <= event['end'])
+                and key in normalized(row.get('text') or '')
+                and re.search(r'歌|唱|听|首|这首|点', str(row.get('text') or ''))):
+            context.append({**row, 'index': index})
+    if not context:
+        raise ValueError('catalog title context differs from current source')
+    encoded = [json.dumps(seg, sort_keys=True, ensure_ascii=False) for seg in item['segments']]
+    expected_encoded = [json.dumps(seg, sort_keys=True, ensure_ascii=False) for seg in context]
+    if encoded != expected_encoded or any(len(by_content.get(value, [])) != 1 for value in encoded):
+        raise ValueError('catalog title context differs from current source')
+
+
+def check_catalog_title(item, event, rows):
+    catalog = item.get('catalog') or {}
+    name = _catalog_work_name(item)
+    if item.get('name') != name:
+        raise ValueError('invalid song catalog identity')
+    lyrics = catalog.get('lyrics')
     matches, lines, cited = item.get('matches'), lyric_lines(lyrics), set()
     if not isinstance(matches, list) or len(matches) > 300:
         raise ValueError('invalid catalog lyric matches')
