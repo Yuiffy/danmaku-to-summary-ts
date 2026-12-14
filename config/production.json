@@ -2488,6 +2488,7 @@
           "recallMaxClipsPerChunk": 8,
           "rankThenEdit": {
             "cardChars": 900,
+            "detailConcurrency": 4,
             "maxSkipped": 20,
             "model": "gpt-6.2-sol",
             "reasoningEffort": "high"

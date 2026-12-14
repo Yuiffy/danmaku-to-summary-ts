@@ -16,6 +16,22 @@ test.each([
     expect(() => parse(rows)).toThrow();
 });
 
+test('recovery drops only invalid extension constraints and keeps all rejections and grounded evidence', () => {
+    const rejected = (id, cue) => ({ candidateIndex: id, approved: false, issues: ['缺结尾'], requiredEndCueId: cue });
+    const recover = rows => parseBoundaryReviews(JSON.stringify({ clips: rows }), clips, evidence, allowed, { recoverRejectedExtensions: true });
+    for (const cue of ['G999', 'G4']) {
+        const rows = recover([rejected(7, cue), approved(11)]);
+        expect(rows[0]).toMatchObject({ approved: false, requiredEndCueId: '', issues: ['缺结尾', expect.stringContaining('编号无效')] });
+        expect(rows[1]).toEqual(approved(11));
+    }
+    const rows = recover([rejected(7, 'G3'), rejected(11, 'G3')]);
+    expect(rows[0]).toEqual(rejected(7, 'G3'));
+    expect(rows[1]).toMatchObject({ approved: false, requiredEndCueId: '' });
+    expect(() => recover([{ ...approved(7), requiredEndCueId: 'G999' }, approved(11)])).toThrow();
+    expect(() => recover([rejected(7, 'G999'), approved(7)])).toThrow();
+    expect(() => recover([rejected(7, 'G999')])).toThrow();
+});
+
 test('a grounded rejection remains valid review data, never an approval', () => {
     expect(parse([{ ...approved(7), approved: false, issues: ['下一组开头接上未完成的句子'], requiredEndCueId: 'G3' },
         approved(11)])[0]).toMatchObject({ approved: false, requiredEndCueId: 'G3' });

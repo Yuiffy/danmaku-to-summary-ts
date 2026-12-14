@@ -772,14 +772,14 @@ async function refineCandidatesWithAI(candidates, parsed, danmaku, info, config,
         }
         if (normalized.length) {
             const { boundaryReviewConfig, boundaryReviewPrompt, parseBoundaryReviews } = require('./clipping/topic_boundary_review');
-            const parseReview = text => parseBoundaryReviews(text, normalized, subtitleEvidence, packed.cueIds);
+            const parseReview = (text, options) => parseBoundaryReviews(text, normalized, subtitleEvidence, packed.cueIds, options);
             const reviewPhase = `${stage.phase || 'global-rerank'}-boundary-review`;
             const review = await requestSelectionText(boundaryReviewPrompt(normalized, packed.subtitleLines, subtitleEvidence),
                 { ...requestOptions, responseFormat: undefined }, boundaryReviewConfig(config, info, reviewPhase), rootConfig, info,
                 reviewPhase, diagnostics, value => {
                     try { parseReview(value.text); return true; } catch { return false; }
                 });
-            for (const row of parseReview(review.text)) {
+            for (const row of parseReview(review.text, { recoverRejectedExtensions: true })) {
                 const i = normalized.findIndex(c => String(c.candidateIndex) === String(row.candidateIndex));
                 if (row.approved) normalized[i].boundaryReview = { ...row, sourceSha256: subtitleEvidence.sourceSha256 };
                 else {

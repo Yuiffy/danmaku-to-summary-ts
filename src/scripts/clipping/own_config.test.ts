@@ -12,6 +12,14 @@ const root = { ownStreamClips: { enabled: true, roomIds: ['regular'], maxClips: 
             publicationPolicy: { mode: 'curated', minScore: 88, maxStandalone: 5, standoutScore: 100 },
             selectionPolicy: { excludedCategories: ['unrelated game/chat/song'], priorityCategories: ['clear independent hook'] } } }] } };
 
+test('detail concurrency overrides only the target room and preserves the batch size', () => {
+    const config = { ownStreamClips: { ai: { rankThenEdit: { detailConcurrency: 3, detailBatchSize: 3 } },
+        roomOverrides: { '25788785': { ai: { rankThenEdit: { detailConcurrency: 4 } } } } } };
+    const settings = id => getOwnStreamClipsConfig(config, id, undefined, now).ai.rankThenEdit;
+    expect(settings('25788785')).toMatchObject({ detailConcurrency: 4, detailBatchSize: 3 });
+    expect(settings('regular')).toMatchObject({ detailConcurrency: 3, detailBatchSize: 3 });
+});
+
 test('campaign settings apply only to the matching room and preserve nested production settings and exclusions', () => {
     const event = getOwnStreamClipsConfig(root, 'event', '2026-10-24 12:00:00', now);
     expect(event).toMatchObject({ enabled: true, maxClips: 5, maxCandidates: 25, ai: { maxCandidateLines: 25, fallbackToLocalRules: false },

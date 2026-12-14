@@ -40,7 +40,7 @@ function boundaryReviewPrompt(clips, subtitleLines, evidence) {
         + '\n完整字幕证据表：\n' + subtitleLines;
 }
 
-function parseBoundaryReviews(text, clips, evidence, allowedIds) {
+function parseBoundaryReviews(text, clips, evidence, allowedIds, { recoverRejectedExtensions = false } = {}) {
     const rows = parseModelJson(text)?.clips;
     const ids = new Set(clips.map(c => String(c.candidateIndex)));
     if (!Array.isArray(rows) || rows.length !== ids.size) throw new Error('Incomplete topic boundary review');
@@ -56,7 +56,12 @@ function parseBoundaryReviews(text, clips, evidence, allowedIds) {
         if (row.requiredEndCueId) {
             const cue = evidence.byId.get(row.requiredEndCueId);
             const clip = clips.find(c => String(c.candidateIndex) === id);
-            if (!cue || !allowedIds.has(cue.id) || cue.end <= clip.end) throw new Error('Invalid boundary extension evidence');
+            if (!cue || !allowedIds.has(cue.id) || cue.end <= clip.end) {
+                if (!recoverRejectedExtensions) throw new Error('Invalid boundary extension evidence');
+                // This row is already rejected. Never use an unverified cue as a repair constraint.
+                row.requiredEndCueId = '';
+                row.issues.push('原延长编号无效，请根据本候选的字幕证据重新核对结尾。');
+            }
         }
         seen.add(id);
     }
