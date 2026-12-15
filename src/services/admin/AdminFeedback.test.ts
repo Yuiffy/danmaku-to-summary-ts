@@ -54,6 +54,31 @@ function fixture(plan: any = {}, complete?: FeedbackCompletion, directFeedback =
   return { root, clips, run, jobs, planner, feedback, registryPath, metadataPath, srt, app, headers, input };
 }
 
+it('withdraws only the selected queued feedback and skips its execution even after resubmission', async () => {
+  const f = fixture();
+  let release!: () => void;
+  f.jobs.submitOperation('wait', 'other', {}, () => new Promise(resolve => { release = () => resolve(0); }));
+  const old = f.feedback.submit('3354', f.input('旧意见'));
+  const cancel = () => request(f.app).post('/clips/3354/actions').set(f.headers).send({ action: 'cancel-feedback', jobId: old.id });
+  expect((await cancel()).body).toMatchObject({ status: 'cancelled', note: '旧意见' });
+  expect((await cancel()).status).toBe(200);
+  const next = f.feedback.submit('3354', f.input('新意见'));
+  expect((await cancel()).status).toBe(409);
+  release(); await f.jobs.flush();
+  expect(f.planner).toHaveBeenCalledTimes(1);
+  expect(f.jobs.latest('feedback-publish', '3354')?.id).toBe(next.id);
+  expect(readJson(path.join(f.root, 'jobs', old.id + '.json')).status).toBe('cancelled');
+});
+
+it('refuses withdrawal once execution starts', async () => {
+  const f = fixture();
+  const old = f.feedback.submit('3354', f.input());
+  await Promise.resolve();
+  expect(f.jobs.feedbackStatus('3354')).toBe('running');
+  expect(() => f.jobs.cancelFeedback('3354', old.id)).toThrow('已开始处理');
+  await f.jobs.flush();
+});
+
 function songFixture(plan: any = {}) {
   const f = fixture(plan);
   fs.writeFileSync(f.srt, '1\n00:00:00,000 --> 00:00:02,000\n我唱过谢谢吗\n');

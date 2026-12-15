@@ -54,6 +54,17 @@ export class AdminJobs {
     return [...this.jobs.values()].reverse().filter(job => job.action === action && job.target === target)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   }
+  cancelFeedback(target: string, jobId: unknown): AdminJob {
+    const job = this.latest('feedback-publish', target);
+    if (!job || job.id !== jobId) throw new AdminError('反馈已更新，请刷新后核对', 409);
+    if (job.status === 'cancelled') return structuredClone(job);
+    if (job.status !== 'queued') throw new AdminError('反馈已开始处理，无法撤回。若已进入投稿队列，请查看取消投稿。', 409);
+    const cancelled: AdminJob = { ...job, status: 'cancelled', phase: '反馈已撤回', output: '已撤回，未执行修改或投稿。' };
+    this.persist(cancelled);
+    Object.assign(job, cancelled);
+    this.pending--;
+    return structuredClone(job);
+  }
   feedbackStatus(target: string): AdminJob['status'] | undefined {
     return this.latest('feedback-publish', target)?.status;
   }
@@ -84,6 +95,7 @@ export class AdminJobs {
       status: 'queued', createdAt: now, updatedAt: now, output: '' };
     this.jobs.set(job.id, job); this.persist(job); this.pending++;
     const runJob = async () => {
+      if (job.status === 'cancelled') return;
       try {
         validate(); job.status = 'running'; this.persist(job);
         const code = await execute(chunk => {

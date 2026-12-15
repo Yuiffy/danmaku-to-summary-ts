@@ -257,6 +257,10 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   });
   app.post('/clips/:id/actions', (req, res) => {
     const id = req.params.id, revision = req.body.revision;
+    if (req.body.action === 'cancel-feedback') {
+      adapters.clips.record(id);
+      res.json(adapters.jobs.cancelFeedback(id, req.body.jobId)); return;
+    }
     if (req.body.action === 'cancel-upload') {
       adapters.clips.record(id);
       res.status(202).json(adapters.jobs.submit(clipCommand(id, req.body))); return;
