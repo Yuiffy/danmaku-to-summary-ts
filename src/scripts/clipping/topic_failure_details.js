@@ -1,5 +1,5 @@
 'use strict';
-const { areDuplicateClipWindows, formatClock } = require('./topic_selection');
+const { areDuplicateClipWindows, dedupeClipsByStart, formatClock } = require('./topic_selection');
 const { previewReviewLines } = require('./candidate_preview');
 
 function bounds(window) {
@@ -37,6 +37,25 @@ function buildTopicDedupeFailures(candidates, selected, options = { dedupeMatchT
                 segment.end > range.start && segment.start < range.end)).slice(0, 3).map(segment => ({
                 start: segment.start, end: segment.end, text: segment.text })) };
     });
+}
+
+function selectTopicCandidates(aiSegmentedClips, { usePreflight, useEditorial }) {
+    const suppressed = [];
+    const renderableClips = usePreflight ? aiSegmentedClips.filter(clip => clip.preflight?.status === 'ready') : aiSegmentedClips;
+    const selectedRenderableClips = dedupeClipsByStart(renderableClips, { dedupeMatchText: !useEditorial });
+    let clipsToGenerate = selectedRenderableClips;
+    if (usePreflight) {
+        // Keep alternative review boundaries, but register identical footage only once.
+        const combined = [...selectedRenderableClips, ...aiSegmentedClips.filter(clip => clip.preflight?.status !== 'ready')];
+        const unique = dedupeClipsByStart(combined, { exactOnly: true });
+        suppressed.push(...buildTopicDedupeFailures(combined, unique, { exactOnly: true }));
+        clipsToGenerate = unique;
+    }
+    clipsToGenerate.sort((a, b) => a.window.start - b.window.start);
+    if (clipsToGenerate.length < aiSegmentedClips.length) {
+        if (useEditorial) suppressed.push(...buildTopicDedupeFailures(renderableClips, selectedRenderableClips, { dedupeMatchText: false }));
+    }
+    return { clipsToGenerate, suppressed };
 }
 
 function describeTopicIssue(issue) {
@@ -91,5 +110,5 @@ function buildTopicDedupeDetailLines(failure, results = []) {
     return lines;
 }
 
-module.exports = { buildTopicDedupeFailures, describeTopicIssue, isPendingTopicResult,
+module.exports = { selectTopicCandidates, buildTopicDedupeFailures, describeTopicIssue, isPendingTopicResult,
     buildPendingTopicBlock, buildTopicDedupeDetailLines };

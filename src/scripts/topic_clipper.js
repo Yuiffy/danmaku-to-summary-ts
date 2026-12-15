@@ -10,7 +10,7 @@ const { buildPreflightEvidence } = require('./clipping/preflight_evidence');
 const { ensureCandidateDraft } = require('./clipping/candidate_subtitles');
 const { ensureCandidatePreview, reusablePreview, previewReviewLines } = require('./clipping/candidate_preview');
 const { isPreflightEnabled, prepareTopicGroup, preflightSelections, sourceFileHash, persistPreflightPlan } = require('./clipping/preflight_runner');
-const { buildTopicDedupeFailures, isPendingTopicResult } = require('./clipping/topic_failure_details');
+const { selectTopicCandidates, isPendingTopicResult } = require('./clipping/topic_failure_details');
 const { resolvePythonBin } = require('./clipping/python_bin');
 const {
     findKeywordMatches,
@@ -1389,14 +1389,10 @@ async function generateTopicClips(options = {}) {
         return [];
     }
 
-    const renderableClips = usePreflight ? aiSegmentedClips.filter(clip => clip.preflight?.status === 'ready') : aiSegmentedClips;
-    const selectedRenderableClips = dedupeClipsByStart(renderableClips, { dedupeMatchText: !useEditorial });
-    const clipsToGenerate = [...selectedRenderableClips];
-    if (usePreflight) clipsToGenerate.push(...aiSegmentedClips.filter(clip => clip.preflight?.status !== 'ready'));
-    clipsToGenerate.sort((a, b) => a.window.start - b.window.start);
+    const { clipsToGenerate, suppressed } = selectTopicCandidates(aiSegmentedClips, { usePreflight, useEditorial });
+    failures.push(...suppressed);
     if (clipsToGenerate.length < aiSegmentedClips.length) {
         console.log(`i️  已过滤 ${aiSegmentedClips.length - clipsToGenerate.length} 段重复/重叠切片`);
-        if (useEditorial) failures.push(...buildTopicDedupeFailures(renderableClips, selectedRenderableClips, { dedupeMatchText: false }));
     }
 
     const curatedTopics = await require('./clipping/editorial_styles').curateSource(clipsToGenerate, 'topic', { rootConfig: options.config || {}, config, info, options: { ...options, mediaPath: source.mediaPath }, parsed, outputRoot });
