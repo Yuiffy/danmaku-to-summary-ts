@@ -3,7 +3,7 @@ import * as path from 'path';
 import { createHash } from 'crypto';
 import { execFileSync } from 'child_process';
 import { editingSkillPrompt, EDITING_SKILL_SOURCES, EDITING_SKILL_VERSION,
-    EditingSample, EditingReference, validateEditingSamples, measureEditingTimeline } from '../../workflows/clipping/editingSkillExperiment';
+    EditingSample, EditingRange, EditingReference, validateEditingSamples, measureEditingTimeline } from '../../workflows/clipping/editingSkillExperiment';
 import { StageConfig, Generation, validateStageRequest } from '../../workflows/clipping/stage';
 import { parseModelJson } from '../../workflows/text/json';
 import { buildEditingBoundaryReview } from '../../workflows/clipping/editingBoundaryReview';
@@ -44,7 +44,7 @@ export function loadEditingExperiment(file: string): { manifest: EditingExperime
 export async function runEditingPairs(manifest: EditingExperimentManifest, samples: FrozenSample[], io: {
     generate(prompt: string, sample: FrozenSample, key: string): Promise<Generation>;
     save(key: string, value: unknown): void;
-    validate(draft: any, evidence: any): { profile: unknown; timeline: { keep: Array<{ start: number; end: number }> } };
+    validate(draft: any, evidence: any): { profile: unknown; timeline: { keep: EditingRange[] } };
 }) {
     const rows: Array<Record<string, any>> = [];
     for (let repeat = 0; repeat < manifest.repetitions; repeat++) {
@@ -78,14 +78,37 @@ export async function runEditingPairs(manifest: EditingExperimentManifest, sampl
     return rows;
 }
 
+/** Inspect frozen source-clock timelines without model, media, queue or publish access. */
+export function reviewSavedEditingTimelines(samples: EditingSample[], input: unknown) {
+    if (!Array.isArray(input) || !input.length) throw new Error('Expected non-empty saved timeline array');
+    const seen = new Set<string>();
+    return input.map(row => {
+        const sample = samples.find(s => s.id === row?.sampleId);
+        if (!sample || typeof row.variant !== 'string' || !/^[a-z0-9_-]+$/.test(row.variant)) throw new Error('Unknown sample or invalid saved timeline variant');
+        const key = sample.id + ':' + row.variant;
+        if (seen.has(key)) throw new Error('Duplicate saved timeline: ' + key);
+        seen.add(key);
+        const keep = row.timeline?.keep as EditingRange[];
+        const metrics = measureEditingTimeline(sample, keep);
+        const boundaryReview = buildEditingBoundaryReview(keep, sample.cues, sample.duration);
+        return { sampleId: sample.id, variant: row.variant, status: metrics.missingBeats.length || metrics.mediaBeatCoverage.status === 'hold'
+            ? 'hold' : metrics.mediaBeatCoverage.status === 'not_labeled' ? 'needs_media_labels' : 'boundary_evidence_covered',
+        metrics, boundaryReview };
+    });
+}
+
 export async function main(args = process.argv.slice(2)) {
     if (args.includes('--help')) {
-        console.log('node -r ts-node/register src/tools/clipping/editingSkillExperiment.ts --manifest <frozen.json> --output <new-directory> [--execute]'); return;
+        console.log('node -r ts-node/register src/tools/clipping/editingSkillExperiment.ts --manifest <frozen.json> --output <new-directory> [--execute | --saved-timelines <file>]'); return;
     }
     const value = (flag: string) => args[args.indexOf(flag) + 1];
     if (!args.includes('--manifest') || !args.includes('--output')) throw new Error('Explicit --manifest and new --output required');
+    if (args.includes('--execute') && args.includes('--saved-timelines')) throw new Error('Saved-timeline review is strictly offline');
     const file = path.resolve(value('--manifest')), output = path.resolve(value('--output'));
     const { manifest, samples } = loadEditingExperiment(file);
+    const savedPath = args.includes('--saved-timelines') ? path.resolve(value('--saved-timelines')) : null;
+    const savedBuffer = savedPath ? fs.readFileSync(savedPath) : null;
+    const offline = savedBuffer ? reviewSavedEditingTimelines(samples, JSON.parse(savedBuffer.toString('utf8').replace(/^\uFEFF/, ''))) : null;
     const root = path.resolve(__dirname, '../../..');
     fs.mkdirSync(output, { recursive: false }); // Never overwrite a previous experiment.
     const save = (key: string, data: unknown) => write(path.join(output, key + '.json'), data);
@@ -97,8 +120,12 @@ export async function main(args = process.argv.slice(2)) {
         sources: EDITING_SKILL_SOURCES, manifestSha256: sha(fs.readFileSync(file)),
         sourceSha256: Object.fromEntries(sourceFiles.map(p => [p, sha(fs.readFileSync(path.join(root, p)))])),
         gitRevision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true }).trim(),
-        plannedRequests: samples.length * 2 * manifest.repetitions, execution: args.includes('--execute'),
+        ...(savedBuffer ? { savedTimelinesSha256: sha(savedBuffer) } : {}), plannedRequests: offline ? 0 : samples.length * 2 * manifest.repetitions, execution: args.includes('--execute'),
         scope: 'story planning only; no rendering, review approval, registry or queue mutations' });
+    if (offline) {
+        save('saved-timeline-review', offline);
+        console.log(JSON.stringify({ output, timelines: offline.length, networkRequests: 0, status: 'saved_timelines_reviewed' })); return;
+    }
     if (!args.includes('--execute')) {
         console.log(JSON.stringify({ output, samples: samples.length, networkRequests: 0, status: 'inputs_validated' })); return;
     }

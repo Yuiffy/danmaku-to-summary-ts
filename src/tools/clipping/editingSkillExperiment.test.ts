@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { createHash } from 'crypto';
-import { loadEditingExperiment, runEditingPairs } from './editingSkillExperiment';
+import { loadEditingExperiment, main, runEditingPairs } from './editingSkillExperiment';
 
 let directory: string;
 beforeEach(() => { directory = fs.mkdtempSync(path.join(os.tmpdir(), 'editing-skill-test-')); });
@@ -17,7 +17,7 @@ function fixture() {
         samples: [{ id: 'case', roomId: 'room', sessionId: 'session', split: 'screening' as const,
             promptPath: 'prompt.txt', promptSha256: save('prompt.txt', 'Frozen original prompt'),
             evidencePath: 'evidence.json', evidenceSha256: save('evidence.json', JSON.stringify(evidence)),
-            reference: { requiredBeats: [{ label: 'WITHHELD_LABEL', cueIds: ['C1'] }], redundantCueIds: [] } }] };
+            reference: { requiredBeats: [{ label: 'WITHHELD_LABEL', cueIds: ['C1'] }], redundantCueIds: [], requiredMediaBeats: [{ label: 'reaction', kind: 'reaction', evidence: 'audio', start: 2.2, end: 2.8 }] } }] };
     save('manifest.json', JSON.stringify(manifest));
     return path.join(directory, 'manifest.json');
 }
@@ -46,4 +46,23 @@ test('invalid plans are recorded, provider failures stop without manufacturing p
     expect(generate).toHaveBeenCalledTimes(2);
     const rows = save.mock.calls.filter(c => c[0] === 'results').at(-1)![1];
     expect(rows.map((r: any) => r.status)).toEqual(['invalid_plan', 'request_failed']);
+});
+
+test('saved-timeline CLI keeps missing reactions out of the covered set without requesting a model', async () => {
+    const manifest = fixture(), saved = path.join(directory, 'saved.json'), output = path.join(directory, 'review');
+    fs.writeFileSync(saved, JSON.stringify([
+        { sampleId: 'case', variant: 'old', timeline: { keep: [{ start: 0, end: 2 }, { start: 3, end: 5 }] } },
+        { sampleId: 'case', variant: 'proposal', timeline: { keep: [{ start: 0, end: 2.9 }, { start: 4, end: 5 }] } }
+    ]));
+    const args = ['--manifest', manifest, '--output', output, '--saved-timelines', saved];
+    await expect(main([...args, '--execute'])).rejects.toThrow('strictly offline');
+    expect(fs.existsSync(output)).toBe(false);
+    await main(args);
+    const results = JSON.parse(fs.readFileSync(path.join(output, 'saved-timeline-review.json'), 'utf8'));
+    expect(results.map((row: any) => row.status)).toEqual(['hold', 'boundary_evidence_covered']);
+    expect(results[0].metrics.mediaBeatCoverage.missing[0].label).toBe('reaction');
+    expect(results[1].metrics).toMatchObject({ mediaReviewed: false, publicationApproved: false });
+    const provenance = JSON.parse(fs.readFileSync(path.join(output, 'provenance.json'), 'utf8'));
+    expect(provenance).toMatchObject({ plannedRequests: 0, execution: false });
+    expect(provenance.savedTimelinesSha256).toHaveLength(64);
 });

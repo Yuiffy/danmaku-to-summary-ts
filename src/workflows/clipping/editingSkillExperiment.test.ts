@@ -47,3 +47,26 @@ test('equivalent complete wording establishes a beat without rewarding half a se
     invalid.reference.requiredBeats[0].alternativeCueIds = [['C3']];
     expect(() => validateEditingSamples([invalid])).toThrow('Contradictory');
 });
+
+test('caption-free comedic timing needs one continuous 1x media beat', () => {
+    const marked: EditingSample = { ...sample, reference: { ...sample.reference, requiredMediaBeats: [
+        { label: '看错门的停顿', kind: 'intentional_pause', evidence: 'video', start: 4.12, end: 4.85 },
+        { label: '反转后的干笑', kind: 'reaction', evidence: 'audio', start: 6.18, end: 7.1 }
+    ] } };
+    const harmful = measureEditingTimeline(marked, [{ start: 0, end: 4.4 }, { start: 4.6, end: 6.1 },
+        { start: 6.1, end: 7.3, speed: 2 }]);
+    expect(harmful.missingBeats).toEqual([]);
+    expect(harmful.mediaBeatCoverage).toMatchObject({ status: 'hold', required: 2,
+        missing: [{ label: '看错门的停顿' }, { label: '反转后的干笑' }] });
+    const intact = measureEditingTimeline(marked, [{ start: 0, end: 5 }, { start: 5, end: 7.5 }]);
+    expect(intact.mediaBeatCoverage).toEqual({ status: 'covered', required: 2, missing: [] });
+    expect(intact.mediaReviewed).toBe(false);
+});
+
+test('an unlabeled loud game window is not evidence of human reaction', () => {
+    const result = measureEditingTimeline(sample, [{ start: 0, end: 10 }]);
+    expect(result.mediaBeatCoverage).toEqual({ status: 'not_labeled', required: 0, missing: [] });
+    const invalid = { ...sample, reference: { ...sample.reference, requiredMediaBeats:
+        [{ label: 'game-audio spike', kind: 'reaction', evidence: 'loudness', start: 8, end: 9 }] } };
+    expect(() => validateEditingSamples([invalid as EditingSample])).toThrow('Invalid required media beat');
+});

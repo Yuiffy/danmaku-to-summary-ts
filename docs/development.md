@@ -115,6 +115,20 @@ Manifest 的 `version: 1`、`repetitions`、`stage`、`samples` 必填。`stage`
 例如同一方案有两种完整说法时不能要求两种都留。先冻结标注再生成；看完输出后修订标注，
 应另存为事后诊断，不能覆盖原结果或冒充留出集验证。时长、删减率、cue 命中均不能代替媒体审核。
 
+可另标 `reference.requiredMediaBeats`：`{label,kind,evidence,start,end}`。时间从同一份未精切底版起算，
+`kind` 是 `setup/payoff/reaction/intentional_pause`，`evidence` 是人工从原声或画面确认的
+`audio/video/audio_video`。整拍需要连贯原速覆盖；缺字幕不代表可剪，单凭音量也不算确认的反应。
+无媒体标注为 `needs_media_labels`，漏掉对白或媒体节拍为 `hold`；覆盖不代表媒体已复核。
+
+使用已经保存的 story-plan 时间轴可零请求复查：新 JSON 为
+`[{"sampleId":"case","variant":"old","timeline":{"keep":[{"start":0,"end":3.2}]}}]`；
+每项的 `timeline` 可取对应 story-plan.json 的同名字段。可为每个样本提供多份不同 variant。
+`--saved-timelines` 与 `--execute` 互斥，输出包括双侧剪口时间和来源摘要，不连生产。
+
+```powershell
+node -r ts-node/register src/tools/clipping/editingSkillExperiment.ts --manifest temp/<task>/manifest.json --output temp/<task>/saved-review --saved-timelines temp/<task>/saved.json
+```
+
 入口在首次调用前核对所有摘要与引用，保存配置、请求、响应、版本、指标和独立用量账本。
 dry-run 不请求模型。模型请求错误终止，结构无效的草案记录为失败；不自动改用其他模型。
 `costCny: null` 表示没有可核实计价，不表示免费。生产活动 workflow、dist 和上传注册表不变。
