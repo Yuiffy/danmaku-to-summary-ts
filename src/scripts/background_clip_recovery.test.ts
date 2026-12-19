@@ -11,7 +11,8 @@ function fixture() {
     fs.writeFileSync(payload, '{"originalMediaPath":"source.flv"}');
     const state = { version: 1, status: 'failed', completed: { topics: [], songs: { status: 'disabled' } } };
     fs.writeFileSync(`${payload}.progress.json`, JSON.stringify(state));
-    const entry = { jobId: id, payloadPath: payload, status: 'failed', attempts: 3, lastError: 'missing map' };
+    const entry = { jobId: id, payloadPath: payload, status: 'failed', attempts: 3, lastError: 'missing map',
+        heldStages: { watch: 'Viewing boundaries remain unresolved' }, failureKind: 'review_hold' };
     fs.writeFileSync(path.join(root, `${id}.failed.json`), JSON.stringify(entry));
     return { id, payload, state };
 }
@@ -20,6 +21,8 @@ test('retries the same job with immutable history and keeps successful stage rec
     const next = retryFailedBackgroundJob(root, id, 'repaired map and verified source');
     expect(next).toMatchObject({ jobId: id, payloadPath: payload, attempts: 0, status: 'pending', nextAttemptAt: 0 });
     expect(next).not.toHaveProperty('lastError');
+    expect(next).not.toHaveProperty('heldStages');
+    expect(next).not.toHaveProperty('failureKind');
     expect(next.recoveryHistory[0]).toMatchObject({ attempts: 3, lastError: 'missing map' });
     expect(JSON.parse(fs.readFileSync(`${payload}.progress.json`, 'utf8'))).toEqual(state);
     expect(fs.readdirSync(path.join(root, 'recovery-history'))).toHaveLength(1);

@@ -50,6 +50,19 @@ def align(text, timestamps, max_chars=16, speech_probe=None, tail_hold=SUBTITLE_
 
 
 class SubtitleGapSplitTests(unittest.TestCase):
+    def test_verified_media_end_caps_display_hold_only(self):
+        text, stamps = build("再见大家晚安")
+        result = {"text": text, "timestamp": stamps}
+        end = stamps[-1][1] / 1000
+        padded, _ = paraformer_full_text_alignment(result)
+        bounded, _ = paraformer_full_text_alignment(result, media_duration=end + 0.16)
+        self.assertGreater(padded[-1]["end"], end + 1)
+        self.assertEqual(bounded[-1], {**padded[-1], "end": end + 0.16})
+        self.assertEqual(bounded[:-1], padded[:-1])
+        # A real timestamp overrun must still fail the downstream coverage gate.
+        invalid, _ = paraformer_full_text_alignment(result, media_duration=end - 0.4)
+        self.assertEqual(invalid, padded)
+
     def test_splits_where_audio_actually_stops(self):
         text, stamps = build("今天天气不错我们出去走走吧", gaps={8: 2.4})
         segments, reason = align(text, stamps)

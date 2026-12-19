@@ -33,6 +33,23 @@ test('known sentence_info fallback rebuilds a source-bound transcript and reuses
     } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
 });
 
+test('the checked media end bounds short final cues without hiding actual ASR overruns', async () => {
+    const f = fixture();
+    try {
+        await expect(t.prepareActivityTranscript({ ...f.options, duration: NaN })).rejects.toThrow('Invalid recording duration');
+        expect(f.extract).not.toHaveBeenCalled();
+        await expect(t.prepareActivityTranscript({ ...f.options, probe: async () => NaN })).rejects.toThrow('Decoded activity audio timeline differs');
+        expect(f.transcribe).not.toHaveBeenCalled();
+        const run = end => t.prepareActivityTranscript({ ...f.options, transcribe: async (_wav, cfg) => {
+            expect(cfg.asr.paraformer.subtitle_media_duration_s).toBe(500);
+            return { backend: 'paraformer', segments: [{ start: 499.8, end, text: '再见' }] };
+        } });
+        await expect(run(501.2)).rejects.toThrow('cue 499.8–501.2s, recording 500s');
+        const record = await run(500);
+        expect(fs.readFileSync(record.path, 'utf8')).toContain('00:08:20,000');
+    } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
 test('speaker-enabled timing repair saves reusable row provenance and refuses another original source', async () => {
     const f = fixture();
     try {

@@ -64,7 +64,8 @@ def postprocess_paraformer(payload, audio_path, device, results, model, spk_mode
         segments = paraformer_timestamp_to_sentences(
             results,
             {"start": 0.0, "end": max(0.1, fallback_end_s),
-             "timing_diagnostics": timing_diagnostics},
+             "timing_diagnostics": timing_diagnostics,
+             "subtitle_media_duration_s": payload.get("subtitle_media_duration_s")},
             None,
             max_subtitle_chars=int(payload.get("max_subtitle_chars", 16) or 16),
             speech_probe=speech_probe,
@@ -227,7 +228,8 @@ def postprocess_paraformer(payload, audio_path, device, results, model, spk_mode
     max_subtitle_chars = int(payload.get("max_subtitle_chars", 16) or 16)
     tail_hold = _subtitle_tail_hold(payload)
     segments, alignment_reason = paraformer_full_text_alignment(
-        result, max_subtitle_chars, speech_probe, tail_hold
+        result, max_subtitle_chars, speech_probe, tail_hold,
+        media_duration=payload.get("subtitle_media_duration_s")
     )
     if segments:
         update_timing_diagnostics(timing_diagnostics, "char_timestamp")

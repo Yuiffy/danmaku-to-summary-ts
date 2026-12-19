@@ -1,4 +1,23 @@
-import { retryBoundaryRequest, transientActivityFailure, reusableActivityPart, retainWatchPartBoundaries } from './activityRecovery';
+import { failedJob, incompleteStages, retryBoundaryRequest, transientActivityFailure, reusableActivityPart, retainWatchPartBoundaries } from './activityRecovery';
+
+test('mixed stage failures preserve transport metadata and independent retry limits across restarts', () => {
+  const network = Object.assign(new Error('Service is not ready'), { code: 'ECONNRESET' });
+  const review = new Error('Viewing boundaries remain unresolved');
+  const error = incompleteStages(new Map([['songs', network], ['watch', review]]));
+  expect(error.message).toContain('Archive stages incomplete');
+  const first = failedJob({}, error, 0);
+  expect(first).toMatchObject({ status: 'pending', attempts: 1, heldStages: { watch: review.message }, nextAttemptAt: 60_000 });
+  expect(first.heldStages).not.toHaveProperty('songs');
+  const second = failedJob(JSON.parse(JSON.stringify(first)), error, 60_000);
+  expect(second).toMatchObject({ status: 'pending', attempts: 2, nextAttemptAt: 360_000 });
+  const third = failedJob(second, error, 360_000);
+  expect(third).toMatchObject({ status: 'failed', attempts: 3 });
+  expect(third).not.toHaveProperty('failureKind');
+  expect(failedJob(first, incompleteStages(new Map([['watch', review]])), 60_000))
+    .toMatchObject({ status: 'failed', failureKind: 'review_hold', attempts: 2 });
+  expect(failedJob({ ...first, attempts: 0 }, network, 0)).not.toHaveProperty('heldStages');
+  expect(failedJob({}, review, 0)).toMatchObject({ status: 'failed', failureKind: 'review_hold', attempts: 1 });
+});
 
 test('a later unrelated revision preserves the custom split of an already extended activity', () => {
   const part = (start: number, end: number) => ({ activityId: 'watch', start, end, duration: end - start });

@@ -34,6 +34,53 @@ function fixture() {
         scheduler: () => ({ acquire: async () => ({ release() {}, profile: {} }) }) };
     return { directory, raw, context, options, generateText, calibrate, renderPart };
 }
+test('an unavailable timing repair defers dependent work, and clean boundary verdicts still carry the timing hold', async () => {
+    const f = fixture();
+    try {
+        fs.writeFileSync(f.options.srtPath.replace(/\.srt$/, '.asr_meta.json'), JSON.stringify({ backend: 'paraformer',
+            speakerProcessing: { intervalSource: 'paraformer_sentence_info_fallback' } }));
+        const options = { ...f.options, kind: 'songs', planOnly: true,
+            calibrate: async events => ({ events: events.map(({ reviewIssues, ...e }) => ({ ...e, verification: { decision: 'keep' } })),
+                rejected: [], requests: 1, audioSeconds: 120, cacheHits: 0 }) };
+        await expect(workflow.generateStreamActivities({ ...options, deferUnreliableTiming: true }))
+            .rejects.toThrow('Waiting for the shared transcript timing repair');
+        expect(f.generateText).not.toHaveBeenCalled();
+        const result = await workflow.generateStreamActivities(options);
+        const plan = JSON.parse(fs.readFileSync(result.planPath, 'utf8'));
+        expect(plan.events).toHaveLength(1);
+        expect(plan.events[0]).toMatchObject({ kind: 'song', reviewIssues: ['source_transcript_timing_unreliable'] });
+        expect(f.renderPart).not.toHaveBeenCalled();
+    } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
+});
+
+test('new timing evidence replaces only the unrendered plan and leaves the published context and summary intact', async () => {
+    const f = fixture();
+    try {
+        const summaryPath = f.options.srtPath.replace(/\.srt$/, '_LIVE_CONTENT.json');
+        const contextPath = f.options.srtPath.replace(/\.srt$/, '_FULL_LIVE_CONTEXT.json');
+        const originalContext = fileDigest(contextPath);
+        const src = f.options.srtPath;
+        const options = { ...f.options, planOnly: true, kind: 'watch', summaryPath, fullLiveContextPath: contextPath };
+        const first = await workflow.generateStreamActivities({ ...options, prepareTranscript: async () =>
+            ({ path: src, sha256: fileDigest(src), mode: 'source_srt', timingReliable: false }) });
+        const published = fileDigest(summaryPath);
+        const aligned = path.join(f.directory, 'aligned.srt');
+        fs.writeFileSync(aligned, fs.readFileSync(src, 'utf8').replace('01:30,000', '01:31,000'));
+        f.options.config.streamActivityClips['verification'] = { model: 'current-route' };
+        const repaired = { ...options, prepareTranscript: async () =>
+            ({ path: aligned, sha256: fileDigest(aligned), mode: 'repaired_source_audio' }) };
+        await workflow.generateStreamActivities({ ...repaired, kind: 'songs' });
+        await workflow.generateStreamActivities(repaired);
+        const plan = JSON.parse(fs.readFileSync(first.planPath, 'utf8'));
+        expect(plan.summary.path).toBe(path.join(path.dirname(first.planPath), 'SUMMARY.json'));
+        expect(plan.verificationSettings.model).toBe('current-route');
+        expect(plan.events.map(row => row.reviewIssues)).toEqual([[], []]);
+        expect(f.generateText).toHaveBeenCalledTimes(2);
+        expect(fileDigest(summaryPath)).toBe(published);
+        expect(fileDigest(contextPath)).toBe(originalContext);
+    } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
+});
+
 test.each(['songs', 'watch', undefined])('absent %s completes without calibration, media work or repeated summary generation', async kind => {
     const f = fixture();
     f.raw.activityTimeline.events = kind === 'songs' ? [f.raw.activityTimeline.events[1]]
@@ -67,6 +114,9 @@ test('the existing summary request also supplies timestamps, while clips reuse i
         expect(f.generateText).toHaveBeenCalledTimes(1); expect(f.calibrate).toHaveBeenCalledTimes(1);
         const prompt = f.generateText.mock.calls[0][0];
         expect(prompt).toContain('activityTimeline');
+        expect(prompt).toContain('只在浏览选片，不生成 watch');
+        expect(prompt).toContain('区间不得跨越换片');
+        expect(prompt).toContain('单次快进或暂停本身不能否定实际观看');
         expect(prompt.startsWith(f.context.sharedPrefix)).toBe(true);
         await workflow.generateStreamActivities(f.options);
         expect(f.generateText).toHaveBeenCalledTimes(1); expect(f.calibrate).toHaveBeenCalledTimes(1);

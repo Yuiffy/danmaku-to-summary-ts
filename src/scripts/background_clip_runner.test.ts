@@ -332,6 +332,50 @@ describe('background_clip_runner', () => {
     }
   });
 
+  test('an automatic retry resumes own and songs without repeating completed games or an unresolved watch review', async () => {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'background-mixed-retry-'));
+    const media = path.join(dir, 'recording.flv'), xml = path.join(dir, 'recording.xml');
+    const payloadPath = path.join(dir, 'payload.json');
+    fs.writeFileSync(media, 'source'); fs.writeFileSync(xml, '<i/>');
+    fs.writeFileSync(payloadPath, JSON.stringify({ originalMediaPath: media, srtPath: 'source.srt',
+      xmlPath: xml, roomId: '25788785', videoPathToDelete: media }));
+    jest.spyOn(configLoader, 'getConfig').mockReturnValue({ clipTopics: { enabled: false },
+      ownStreamClips: { enabled: true, roomIds: ['25788785'] } });
+    const own = jest.spyOn(require('./own_stream_clipper'), 'generateOwnStreamClips')
+      .mockRejectedValueOnce(new Error('timing repair failed')).mockResolvedValue([]);
+    const activity = jest.spyOn(require('./clipping/stream_activity_clipper'), 'generateStreamActivities')
+      .mockRejectedValueOnce(new Error('calibration failed'))
+      .mockRejectedValueOnce(new Error('Viewing boundaries remain unresolved'))
+      .mockResolvedValue({ status: 'no_activities' });
+    const games = jest.spyOn(require('./clipping/stream_game_clipper'), 'generateStreamGames')
+      .mockResolvedValue({ status: 'no_gameplay' });
+    const recovery = require('./workflow-runtime').loadWorkflow('clipping/activityRecovery');
+    const queue = jest.spyOn(require('./background_clip_queue'), 'runQueueWorker')
+      .mockImplementation(async (_config, processJob: any) => processJob);
+    try {
+      const processJob = await backgroundClipRunner.runBackgroundClipQueueWorker({ keepAlive: false });
+      const first = await processJob({ payloadPath }).catch(error => recovery.failedJob({ payloadPath }, error, 0));
+      expect(first).toMatchObject({ status: 'pending', heldStages: { watch: 'Viewing boundaries remain unresolved' } });
+      const second = await processJob(JSON.parse(JSON.stringify(first))).catch(error => recovery.failedJob(first, error, 1));
+      expect(second).toMatchObject({ status: 'failed', failureKind: 'review_hold' });
+      expect(own).toHaveBeenCalledTimes(2);
+      expect(games).toHaveBeenCalledTimes(1);
+      expect(activity.mock.calls.map(([opts]) => [opts.kind, opts.deferUnreliableTiming]))
+        .toEqual([['songs', true], ['watch', true], ['songs', false]]);
+      const progress = () => JSON.parse(fs.readFileSync(`${payloadPath}.progress.json`, 'utf8'));
+      expect(progress().completed).not.toHaveProperty('watch');
+      expect(progress()).toMatchObject({ status: 'failed', stage: 'watch' });
+      expect(fs.existsSync(media)).toBe(true);
+      await processJob({ ...second, attempts: 0 });
+      expect(activity).toHaveBeenCalledTimes(4);
+      expect(activity.mock.calls[3][0].kind).toBe('watch');
+      expect(progress().status).toBe('completed');
+    } finally {
+      queue.mockRestore(); fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('failed own selection remains resumable while successful archives are reused on retry', async () => {
     const fs = require('fs'), os = require('os'), path = require('path');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'background-own-retry-'));
