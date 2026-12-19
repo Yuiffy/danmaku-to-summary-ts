@@ -1,3 +1,4 @@
+import { investigation } from './RecordingStats';
 import { QuestionRuntime } from './EvidenceQuery';
 import { QuestionCorpus } from './QuestionCorpus';
 import { RECORDING_QUESTION_TOOLS } from './QuestionAgent';
@@ -72,6 +73,7 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
           case 'read_context': return corpus.context(args);
           case 'read_recent': return corpus.recent(args);
           case 'read_recording_openings': return corpus.openings(args);
+          case 'recording_stats': return corpus.stats(args);
           case 'read_recording_calendar': return corpus.calendar(args);
           case 'list_recordings': return corpus.list(args);
           case 'read_recordings': return corpus.read(args);
@@ -80,7 +82,7 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
         }
       }
     }));
-    return { scope: scope + '姓名指配置主播；泛问近况先查最新概述，缺概述仍可查该主播ASR/弹幕。' + (publicEvidence ? PUBLIC_QUERY_GUIDANCE : ''),
+    return { scope: scope + investigation + '姓名指配置主播；泛问近况先查最新概述，缺概述仍可查该主播ASR/弹幕。' + (publicEvidence ? PUBLIC_QUERY_GUIDANCE : ''),
       tools, close: async () => { await corpus?.close(); } };
   };
 }

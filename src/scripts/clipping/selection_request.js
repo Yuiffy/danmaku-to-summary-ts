@@ -43,7 +43,8 @@ async function requestSelectionTextInPhase(prompt, requestOptions, config, rootC
     const editorial = config.ai?.rankThenEdit;
     const pinned = editorial?.enabled && editorial.model && !phase.endsWith('-boundary-review')
         && (/^global-rank(?:$|-quota-correction$)|^detail-|^(?:source|final)-boundary-repair/u.test(phase));
-    if (pinned) requestOptions = { ...requestOptions, primaryModel: editorial.model, apiMode: 'responses',
+    if (pinned) requestOptions = { ...requestOptions, primaryModel: process.env.CLIP_ASTRA !== '0' && editorial.repairModel === 'gpt-6.3-astra'
+        && /topic-repair|boundary-repair/u.test(phase) ? 'gpt-6.3-astra' : editorial.model, apiMode: 'responses',
         reasoningEffort: editorial.reasoningEffort, strictEvaluation: true };
     const retry = { ...config.ai?.retry, ...config.ai?.retryByStage?.[stageName], ...requestOptions.retry };
     requestOptions = { ...requestOptions, ...(Object.keys(retry).length ? { retry } : {}) };

@@ -1,12 +1,18 @@
+import { statsDescription } from './RecordingStats';
 import { QuestionSource } from './QuestionPolicy';
 import { PUBLIC_TOOL_NAMES } from './PublicSearchTools';
 
-export const QUESTION_TOOL_NAMES = ['read_live_overview', 'search_recordings', 'read_context', 'read_recent', 'read_recording_openings', 'read_recording_calendar', 'list_recordings', 'read_recordings', 'aggregate_evidence', ...PUBLIC_TOOL_NAMES] as const;
+export const QUESTION_TOOL_NAMES = ['read_live_overview', 'search_recordings', 'read_context', 'read_recent', 'read_recording_openings', 'read_recording_calendar', 'recording_stats', 'list_recordings', 'read_recordings', 'aggregate_evidence', ...PUBLIC_TOOL_NAMES] as const;
 export type QuestionToolName = typeof QUESTION_TOOL_NAMES[number];
 export function isQuestionToolName(name: unknown): name is QuestionToolName {
   return typeof name === 'string' && (QUESTION_TOOL_NAMES as readonly string[]).includes(name);
 }
 export const BROWSE_TOOLS = [
+  { type: 'function', function: { name: 'recording_stats', strict: true, description: statsDescription,
+    parameters: { type: 'object', additionalProperties: false, properties: {
+      fromDate: { type: 'string' }, toDate: { type: 'string' }, kind: { type: 'string', enum: ['subtitle', 'danmaku'] },
+      terms: { type: 'array', items: { type: 'string' }, maxItems: 5 }, gapSeconds: { type: 'integer', minimum: 0, maximum: 300 }
+    }, required: ['fromDate', 'toDate', 'kind', 'terms', 'gapSeconds'] } } },
   { type: 'function', function: { name: 'read_live_overview', strict: true,
     description: '读取选定主播最新可用或指定日的直播概述、晚安、漫画叙事。date=null取最新；区分概述日期和最新已见录制日期。只支持概括，不证明原话、说话者或完整历史；细节及历史事件继续查原录播。',
     parameters: { type: 'object', additionalProperties: false, properties: { date: { type: ['string', 'null'] } }, required: ['date'] } } },

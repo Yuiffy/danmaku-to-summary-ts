@@ -213,3 +213,12 @@ test('partial subtitle groups expose actual retained items and do not include th
     const [result]=await reviewOwnSourceCandidates([clips[0]],context,{snapshot:()=> 'source',request});
     expect(result.uploadReady).toBe(false);
 });
+
+test('splits malformed responses once without relaxing review or exceeding request budget', async () => {
+    const request = jest.fn().mockResolvedValueOnce({ text: '{"reviews":[]}' }).mockResolvedValueOnce({ text: JSON.stringify({
+        reviews: [{ clipId: 's1', status: 'passed', checks: { content: true, subtitles: true, policy: true }, issues: [] }]
+    }) });
+    const rows = await reviewOwnSourceCandidates(clips, { ...input(), maxRequests: 2 }, { snapshot: () => 'source', request });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(rows.map(row => row.sourceReview.status)).toEqual(['passed', 'unavailable']);
+});

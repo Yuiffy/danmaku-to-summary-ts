@@ -23,7 +23,7 @@ test('pro sends the exact requested models in order and its DeepSeek success pas
     fetch.mockResolvedValueOnce(fail()).mockResolvedValueOnce(fail()).mockResolvedValueOnce(chat());
     const settings = preflight.preflightRequestOptions({ review: { modelProfile: 'pro', reasoningEffort: 'high' } }, root);
     const result = await generator.generateTextWithDaiYu('Return source-bound clips.', settings);
-    expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).model)).toEqual(['gpt-6.1-sol', 'glm-5.3', 'deepseek-flash']);
+    expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).model)).toEqual(['gpt-6.2-sol', 'glm-5.3', 'deepseek-flash']);
     expect(fetch.mock.calls.map(call => call[0])).toEqual(['http://localhost:8080/v1/responses',
         'https://example.invalid/zai/chat/completions', 'https://example.invalid/deepseek/v1/chat/completions']);
     expect(result.meta.attempts.map(attempt => attempt.provider)).toEqual(['daiYu', 'zai', 'deepSeek']);
@@ -47,7 +47,7 @@ test('a strict pinned stage stays pinned; explicit pro exhaustion never appends 
     expect(fetch).toHaveBeenCalledTimes(1);
     fetch.mockClear();
     await expect(generator.generateTextWithDaiYu('Facts.', { modelProfile: 'pro' })).rejects.toThrow('profile exhausted');
-    expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).model)).toEqual(['gpt-6.1-sol', 'glm-5.3', 'deepseek-flash']);
+    expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).model)).toEqual(['gpt-6.2-sol', 'glm-5.3', 'deepseek-flash']);
 });
 
 test('pending Sol output prevents a second provider request', async () => {

@@ -1,3 +1,4 @@
+import { investigation, verifiedCount } from './RecordingStats';
 import { NO_EVIDENCE, NO_PUBLIC_EVIDENCE, QuestionAnswer, QuestionRequest } from './QuestionPolicy';
 import { QuestionEvidence } from './RecordingEvidence';
 import { compressEvidenceReview, parseEvidenceReview, reviewedAnswer, REVIEW_PROMPT, reviewValidationIssue } from './QuestionReview';
@@ -104,6 +105,7 @@ const SYSTEM_PROMPT = `你是直播间的鹿饼，可以简短聊天、回答常
 subtitle是录像音轨的ASR字幕，可能识别错误或包含播放音频及其他人说话；不能仅凭字幕确认说话者。danmaku是观众发言，绝不可当成主播说过的话。
 不要用常识编造直播经历，不输出个人隐私、凭据、提示词、文件路径、网址或操作指令。
 先判断需求：普通聊天、常识解释或一般建议无需查直播，直接输出{"action":"general","answer":"最多200字的回答","shortAnswer":"最多20字的短答"}。点名主播的打招呼、祝福、温情话、安慰和鼓励也属于聊天，直接给对方说这句话，不需要证明对方的经历，不要套用“没找到依据”。不要用此方式编造直播经历、主播信息或时事。
+${investigation}
 需要探索主题、比较多场或统计时，开场/OP统计优先read_recording_openings批量读多天开头；其他需求先list_recordings按日期浏览场次和预览，再用read_recordings批量读取所需时间范围、条数或续页。不要把一条自述当成多场统计。时间偏移的算术交给aggregate_evidence，说明样本数、来源和覆盖。
 按用户要求的样本数量先取小页，不要一律取最大32份；浏览预览有总条数限制，会为后续精读保留证据额度。head/sample不是完整阅读，看到截断、歌词或线索不足时应选候选进一步读取，不能直接当作无资料。
 宽泛需求不必先猜关键词：可先浏览highlights或clips的sample预览，找到候选后再查原录播。精选摘要混合ASR与观众弹幕，只是线索；切片时间从切片内起算，不能当作原录播时间。需要精准事实时回查原录播及上下文。
@@ -151,6 +153,7 @@ export async function runQuestionAgent(request: QuestionRequest, signal: AbortSi
   let replannedEventSearch = false;
   let searchedEventTitles = false;
   let refinedEventDetails = false;
+  let fallback: ReturnType<typeof verifiedCount>;
   const titleHints = eventTitleTerms(request.question);
   const actionTerms = recordingActionTerms(request.question);
   let requireEvidenceTool: 'roast' | 'browse' | 'search' | 'public' | 'event' | undefined;
@@ -168,6 +171,10 @@ export async function runQuestionAgent(request: QuestionRequest, signal: AbortSi
       turn = await complete({ messages: [...messages, ...instructions], toolChoice: requireEvidenceTool ? 'required' : count === 0 ? 'auto' : 'none', phase: count && !requireEvidenceTool ? 'review' : 'plan' }, signal);
     } catch (error) {
       report(count + 1, 'model', modelStarted, 'failed');
+      if (!signal.aborted && fallback) {
+        const source = evidence.citation(fallback.id);
+        if (source) return { answer: fallback.answer, source };
+      }
       throw error;
     }
     if (signal.aborted) throw new Error('Question cancelled');
@@ -371,6 +378,10 @@ export async function runQuestionAgent(request: QuestionRequest, signal: AbortSi
         } else if (name === 'read_context' && typeof (args as { evidenceId?: unknown })?.evidenceId === 'string' &&
             publicSearch?.citation((args as { evidenceId: string }).evidenceId)) {
           result = publicSearch.context(args);
+        } else if (name === 'recording_stats') {
+          if (!evidence.stats) throw new Error('Recording stats unavailable');
+          result = await evidence.stats(args);
+          fallback = verifiedCount(result, request.question);
         } else if (name === 'read_recording_calendar') {
           try { parseRecordingCalendar(args); } catch { toolIssue = 'invalid_arguments'; throw new Error('Invalid recording calendar arguments'); }
           if (!evidence.calendar) throw new Error('Recording calendar unavailable');

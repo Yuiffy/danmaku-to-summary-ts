@@ -780,7 +780,7 @@ async function refineCandidatesWithAI(candidates, parsed, danmaku, info, config,
                 });
             for (const row of parseReview(review.text, { recoverRejectedExtensions: true })) {
                 const i = normalized.findIndex(c => String(c.candidateIndex) === String(row.candidateIndex));
-                if (row.approved) normalized[i].boundaryReview = { ...row, sourceSha256: subtitleEvidence.sourceSha256 };
+                if (row.approved) normalized[i] = require('./clipping/topic_boundary_review').applyBoundaryReview(normalized[i], row, subtitleEvidence, danmaku);
                 else {
                     rejected.push({ ...normalized[i], candidateIndex: row.candidateIndex, reason: 'topic_boundary_incomplete', issues: row.issues,
                         minimumEnd: row.requiredEndCueId ? subtitleEvidence.byId.get(row.requiredEndCueId).end : null });

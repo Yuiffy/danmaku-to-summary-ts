@@ -3,7 +3,7 @@ import * as path from 'path';
 import { setImmediate as yieldTurn } from 'timers/promises';
 import { parseDanmaku, DanmakuCue } from './DanmakuEvidence';
 import { FtsChunk, FtsSource, RecordingFtsConfig, RecordingFtsWriter, ftsRootsKey } from './RecordingFtsIndex';
-import { MAX_SUBTITLE_BYTES, parseSubtitle, readSubtitle, recordingFolderDate, SubtitleCue, SubtitleSource } from './SubtitleCorpus';
+import { parseSubtitle, readSubtitle, recordingByteLimit, recordingFolderDate, SubtitleCue, SubtitleSource } from './SubtitleCorpus';
 
 interface Source extends SubtitleSource { kind: 'subtitle' | 'danmaku' }
 /** Same trusted top-level/date-folder contract, without the interactive directory-entry cap. */
@@ -66,7 +66,7 @@ export async function updateRecordingFts(config: RecordingFtsConfig, roomId: str
         signal.throwIfAborted(); result.files++;
         try {
           const stat = await fs.lstat(source.file), before = old.get(source.file);
-          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_SUBTITLE_BYTES || now - stat.mtimeMs < 30000) {
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > recordingByteLimit(source.file) || now - stat.mtimeMs < 30000) {
             result.skipped++; result.complete = false; continue;
           }
           if (before && before.parserKey === parserKey && before.size === stat.size && before.mtime === stat.mtimeMs && before.root === source.root) continue;

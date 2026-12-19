@@ -191,6 +191,12 @@ describe('game cuts preserve original media and publication identity', () => {
         sourceSnapshot({ source: { mediaPath, srtPath } }), { roomId: '25788785' }, { directory: dir, plan: planPath });
       expect(result.sessionId).toBe('reserved-episode-identity');
       expect(result.coverage.status).toBe('complete');
+      const request = jest.fn();
+      const resumed = await detectGames({ mediaPath, srtPath, probe: async () => 60, request, config: {} },
+        { ...getGameConfig({}), autoUpload: true, notify: { enabled: false } },
+        sourceSnapshot({ source: { mediaPath, srtPath } }), { roomId: '25788785' }, { directory: dir, plan: planPath });
+      expect(resumed.signature).toBe(result.signature);
+      expect(request).not.toHaveBeenCalled();
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

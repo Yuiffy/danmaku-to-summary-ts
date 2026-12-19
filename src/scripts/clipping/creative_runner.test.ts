@@ -25,7 +25,7 @@ test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_pl
             runFfmpeg: jest.fn(async args => {
                 if (args.at(-1).endsWith('.jpg')) fs.writeFileSync(args.at(-1), jpeg);
                 if (args.at(-1).endsWith('.pcm')) {
-                    const samples = new Float32Array((contentOnly ? 33 : 60) * 16000 * 2), rendered = args.at(-1).includes('audio-rendered');
+                    const samples = new Float32Array((topicPlan ? 25.34 : contentOnly ? 33 : 60) * 16000 * 2), rendered = args.at(-1).includes('audio-rendered');
                     for (let i = 0; i < samples.length; i++) {
                         const t = Math.floor(i / 2) / 16000;
                         samples[i] = .1 * Math.sin(2 * Math.PI * 200 * t) + (rendered && !contentOnly && outcome !== 'context_only' && t >= 5.2 && t < 7 ? .015 * Math.sin(2 * Math.PI * 900 * t) : 0);
@@ -211,9 +211,13 @@ test.each(['passed', 'qa_rejected', 'render_failed', 'source_changed', 'sound_pl
     };
     try {
         const result = await runCreativeEnhancement(original, context, dependencies);
-        if (outcome === 'context_only' && result.creativeResult.status !== 'edited') throw new Error(result.creativeResult.reason);
+        if ((topicPlan || outcome === 'context_only') && result.creativeResult.status !== 'edited') throw new Error(result.creativeResult.reason);
         if (outcome.startsWith('visual_qa_')) expect(result.creativeResult.history.filter(row => row.stage === 'error')).toEqual([]);
         if (contentOnly || spatialCase || ['passed', 'sound_plan', 'sound_plan_circle', 'crop_repaired', 'many_moments', 'tutorial', 'performance', 'cover_allowed', 'cover_protected', 'visual_qa_repaired', 'focus_qa_repaired', 'context_only'].includes(outcome)) {
+            if (topicPlan) {
+                expect(result.audioQa.seams).toHaveLength(1);
+                expect(context.topic.runFfmpeg.mock.calls.filter(([args]) => /qa-joins-\d+\.jpg$/.test(args.at(-1)))).toHaveLength(3);
+            }
             expect(result.creativeResult.status).toBe('edited'); expect(result.qaResult.status).toBe('passed');
             expect(result.qaResult.digests.video).toMatch(/^[a-f0-9]{64}$/);
             if (outcome === 'context_only') {

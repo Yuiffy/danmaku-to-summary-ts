@@ -210,3 +210,32 @@ it('allows the agent to cite catalog evidence while never exposing file/network 
   expect(result.source).toMatchObject({ roomId: '100', kind: 'gift-catalog', catalogMonth: '2026-10' });
   expect(result.answer).toContain('方形抱枕');
 });
+
+it('counts original cues by speaker room and recording day, keeping distinct comparisons and verifiable citations', async () => {
+  const question = '岁己近十天提到了几次七海';
+  const corpus = new QuestionCorpus(config, { roomId: '200', question, askedAt: Date.parse('2026-10-10') }, signal());
+  try {
+    const args = { fromDate: '2026-09-30', toDate: '2026-10-09', kind: 'subtitle', terms: ['提督', '已经', '提督'], gapSeconds: 30 };
+    const result = await corpus.stats(args);
+    expect(result.rooms).toHaveLength(1);
+    expect(result.rooms[0]).toMatchObject({ roomId: '100', scanned: 1, coveredDays: 1, cues: 2, limited: false,
+      ranking: [{ occurrences: 1, clusters: 1 }, { occurrences: 1, clusters: 1 }] });
+    expect(corpus.citation(result.rooms[0].hits[0].evidenceId)?.date).toBe('2026-10-06');
+    expect(questionScope(config, '100', '岁己和七海分别提到几次礼墨')).toHaveLength(2);
+    for (const change of [{ fromDate: '2025-01-01' }, { path: '../' }, { gapSeconds: -1 }, { terms: [''] }]) {
+      await expect(corpus.stats({ ...args, ...change })).rejects.toThrow();
+    }
+  } finally { await corpus.close(); }
+});
+
+it('looks up a corrected gift name without attributing an unrelated month', async () => {
+  const gifts = catalog();
+  gifts.months.push({ ...gifts.months[0], month: '2026-11', entries: [{ ...gifts.months[0].entries[0], items: ['立牌'] }] });
+  await fs.writeFile(config.giftCatalogs!['100'], JSON.stringify(gifts));
+  await fs.writeFile(path.join(config.recordingRoots['100'][0], '2026-12-10.srt'),
+    '1\n00:00:01,000 --> 00:00:02,000\n登机牌不是登机牌\n\n2\n00:00:03,000 --> 00:00:04,000\n行李牌行李牌\n');
+  const corpus = new QuestionCorpus(config, { roomId: '100', question: '登机牌是哪个月的舰长礼物' }, signal());
+  const result = await corpus.search({ terms: ['登机牌'], kind: 'subtitle', date: null });
+  expect(result.hits.filter(h => h.kind === 'gift-catalog').map(h => h.catalogMonth)).toEqual(['2026-10']);
+  expect(result.hits.some(h => h.excerpt.includes('不是登机牌'))).toBe(true);
+});

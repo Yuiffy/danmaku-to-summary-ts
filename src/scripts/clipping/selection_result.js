@@ -103,7 +103,8 @@ function normalizeAiClips(rawClips, candidates, totalDuration, config, streamerL
             }
             return {
                 ...boundaries,
-                ...(topicEditPlan ? { topicEditPlan } : {}),
+                ...(topicEditPlan ? { topicEditPlan,
+                    titleOptions: require('../workflow-runtime').loadWorkflow('clipping/editComparison').titleOptions(resolved) } : {}),
                 start: boundedStart,
                 end: boundedEnd,
                 duration,

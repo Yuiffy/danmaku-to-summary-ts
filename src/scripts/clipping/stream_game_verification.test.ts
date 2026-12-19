@@ -162,12 +162,12 @@ describe('original gameplay evidence review', () => {
       .toMatchObject({ provider: 'gemini', apiMode: 'gemini_native', model: 'native-model' });
   });
 
-  test.each(['spoken', 'silent', 'unbound', 'retained', 'silent_end', 'long_aftertalk', 'expanded', 'late_video', 'late_closing_window'])('default local boundary route and cached resume preserve starts (%s)', async (mode) => {
+  test.each(['spoken', 'extended_spoken', 'silent', 'unbound', 'retained', 'silent_end', 'long_aftertalk', 'expanded', 'late_video', 'late_closing_window'])('default local boundary route and cached resume preserve starts (%s)', async (mode) => {
     const lateVideo = mode === 'late_video';
     const lateClosing = mode === 'late_closing_window';
     const longAftertalk = mode === 'long_aftertalk';
     const silentEnd = mode === 'silent_end' || longAftertalk;
-    const silent = !['spoken', 'silent_end', 'long_aftertalk', 'late_video', 'late_closing_window'].includes(mode);
+    const silent = !['spoken', 'extended_spoken', 'silent_end', 'long_aftertalk', 'late_video', 'late_closing_window'].includes(mode);
     const expanded = mode === 'expanded', retained = mode === 'retained' || expanded;
     const candidateEnd = expanded ? 1300 : retained ? 500 : 300;
     const firstGame = expanded ? 907 : retained ? 307 : lateVideo ? 240 : silent ? 107 : 100;
@@ -191,6 +191,7 @@ describe('original gameplay evidence review', () => {
         expect(settings).toMatchObject({ provider: 'daiYu', apiMode: 'openai_chat' });
       };
       const options = { mediaPath, srtPath, config: {},
+        ...(mode === 'extended_spoken' ? { closingContextSeconds: 600 } : {}),
         ...(lateVideo ? { openingContextEndSeconds: 260, additionalFrameTimes: [240] } : {}),
         extract: async (args: string[]) => fs.writeFileSync(args.at(-1), Buffer.alloc(1280)),
         transcribe: jest.fn(async (audioPath: string) => {
@@ -259,7 +260,7 @@ describe('original gameplay evidence review', () => {
           return { text: JSON.stringify({ reason: 'Game has closed', frames: frames.map((frame: any) =>
             ({ index: frame.index, activity: 'other', description: 'Talking scene after closing' })) }) };
         }) };
-      const candidate = { id: 'game-1', gameId: 'elden-ring', start: expanded ? 900 : retained ? 300 : 100, end: candidateEnd, chapters: [], evidenceIds: ['T1', 'T2'],
+      const candidate = { id: 'game-1', gameId: 'elden-ring', start: expanded ? 900 : retained ? 300 : 100, end: mode === 'extended_spoken' ? 119 : candidateEnd, chapters: [], evidenceIds: ['T1', 'T2'],
         ...(lateClosing ? { visualWindow: { first: 100, last: 206 } } : {}) };
       const plan = { source: { mediaPath }, duration: candidateEnd + (longAftertalk ? 700 : 100), streamerName: 'Host' };
       const result = await verification.verifyGame(candidate, plan, options, config, { directory });

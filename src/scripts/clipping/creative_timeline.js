@@ -93,6 +93,7 @@ function validateStoryPlan(raw, cues, sourceDuration, protectedSpans = [], profi
         // groups meet at the same subtitle. The groups are merged below, so the
         // cue is retained once without weakening ordering for earlier repeats.
         if (a < lastCue || (a === lastCue && b <= lastCue)) throw new Error(`Keep ranges must be chronological and disjoint: ${row.fromCue} repeats or precedes C${lastCue + 1}`);
+        const keepPrevious = lastCue;
         lastCue = b;
         const actionBefore = row.actionBeforeSeconds === undefined ? .12 : row.actionBeforeSeconds;
         if (!Number.isFinite(actionBefore) || actionBefore < 0 || actionBefore > 12) throw new Error('actionBeforeSeconds must be finite and between 0 and 12');
@@ -103,8 +104,13 @@ function validateStoryPlan(raw, cues, sourceDuration, protectedSpans = [], profi
         const holdAfter = row.holdAfterSeconds === undefined || row.holdAfterSeconds === null
             ? (index === raw.keep.length - 1 ? endingHoldSeconds : .22) : Number(row.holdAfterSeconds);
         if (!Number.isFinite(holdAfter) || holdAfter < 0 || holdAfter > 12) throw new Error('holdAfterSeconds must be finite and between 0 and 12');
-        const start = Math.max(0, cues[a].start - Math.max(.12, actionBefore), a ? cues[a - 1].end : 0);
-        const end = Math.min(sourceDuration, cues[b].end + holdAfter, cues[b + 1]?.start ?? sourceDuration);
+        const { pausePadding } = require('../workflow-runtime').loadWorkflow('clipping/editComparison');
+        const lead = row.actionBeforeSeconds == null && a > 0 && a > (keepPrevious + 1)
+            ? pausePadding(cues[a].start - cues[a - 1].end, .12) : Math.max(.12, actionBefore);
+        const start = Math.max(0, cues[a].start - lead, a ? cues[a - 1].end : 0);
+        const tail = row.holdAfterSeconds == null && cues[b + 1] && index < raw.keep.length - 1 && raw.keep[index + 1].fromCue !== cues[b + 1].id
+            ? pausePadding(cues[b + 1].start - cues[b].end, holdAfter) : holdAfter;
+        const end = Math.min(sourceDuration, cues[b].end + tail, cues[b + 1]?.start ?? sourceDuration);
         const span = { start: round(start), end: Math.min(sourceDuration, round(end)), reason: row.reason, role: row.role, firstCue: a, lastCue: b };
         if (row.speed !== undefined && row.speed !== null && Number(row.speed) !== 1) {
             const speed = Number(row.speed), speedReason = String(row.speedReason || '').trim();

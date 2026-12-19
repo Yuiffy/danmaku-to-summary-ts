@@ -121,7 +121,7 @@ API 的 `-352` 按接口告警，不会冒充某个房间独有的问题。API �
 
 Text model tiers are configured separately under `ai.text.profiles`; `defaultProfile`
 is `flash`. Flash uses daiYu `gpt-6-luna` → zai `glm-5.3-flash` → deepSeek
-`deepseek-flash` → tuZi `gpt-6-luna`. Pro uses daiYu `gpt-6.1-sol` → zai
+`deepseek-flash` → tuZi `gpt-6-luna`. Pro uses daiYu `gpt-6.2-sol` → zai
 `glm-5.3` → deepSeek `deepseek-flash`, with no appended luna/tuZi route.
 An explicit profile takes precedence over legacy `daiYu.fallbackChain` and
 `fallbackProvider`. Legacy configurations without `defaultProfile` retain their

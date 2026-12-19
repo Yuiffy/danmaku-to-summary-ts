@@ -14,7 +14,7 @@ const window = { index: 1, start: 200, end: 400, from: 20, to: 580, rows };
 test('DaiYu GPT never receives raw audio or silently uses a native audio provider', async () => {
     fetch.mockClear();
     await expect(v.requestMediaVerification('Review', [{ path: 'not-read.mp3', mimeType: 'audio/mpeg' }], {},
-        { provider: 'daiYu', model: 'gpt-6.1-sol', apiMode: 'openai_chat' })).rejects.toThrow('DaiYu GPT audio inputs are unsupported');
+        { provider: 'daiYu', model: 'gpt-6.2-sol', apiMode: 'openai_chat' })).rejects.toThrow('DaiYu GPT audio inputs are unsupported');
     expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -37,7 +37,7 @@ test('pro media fallback preserves every original image and exact provider endpo
             { modelProfile: 'pro', timeoutMs: 5000 });
         expect(fetch.mock.calls.map(call => call[0])).toEqual(['http://localhost:8080/v1/chat/completions',
             'https://example.invalid/api/paas/v4/chat/completions', 'https://example.invalid/v1/chat/completions']);
-        expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).model)).toEqual(['gpt-6.1-sol', 'glm-5.3', 'deepseek-flash']);
+        expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).model)).toEqual(['gpt-6.2-sol', 'glm-5.3', 'deepseek-flash']);
         for (const call of fetch.mock.calls) expect(JSON.parse(call[1].body).messages[0].content[1].image_url.url)
             .toBe(`data:image/jpeg;base64,${Buffer.from('original-frame').toString('base64')}`);
         expect(result.meta).toMatchObject({ provider: 'deepSeek', model: 'deepseek-flash', modelProfile: 'pro', fallback: true });

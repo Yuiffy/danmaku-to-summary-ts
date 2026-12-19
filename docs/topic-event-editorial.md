@@ -1221,7 +1221,7 @@ This does not change the configured model, reasoning effort, evidence validation
 or approval gate, and retry-only changes do not invalidate successful model caches.
 
 Maintained configs select `clipTopics.review.modelProfile: "pro"`: daiYu
-`gpt-6.1-sol` → zai `glm-5.3` → deepSeek `deepseek-flash`. Explicit profiles
+`gpt-6.2-sol` → zai `glm-5.3` → deepSeek `deepseek-flash`. Explicit profiles
 override the legacy fixed review model and fallback prohibition. Only a successful
 attempt matching the configured provider, model and protocol passes the route
 check; all source, boundary, attribution and quality checks still apply. DaiYu

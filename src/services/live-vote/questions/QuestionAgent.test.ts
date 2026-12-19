@@ -474,7 +474,7 @@ it('pins daiYu/gpt-6-luna, keeps credentials outside context, prevents redirects
   const body = JSON.parse(options.body);
   expect(body).toMatchObject({ model: 'gpt-6-luna', tool_choice: 'required', parallel_tool_calls: false, max_tokens: 2048 });
   expect(options.body).not.toContain('provider-secret');
-  expect(body.tools.map((item: any) => item.function.name)).toEqual(['search_recordings', 'read_context', 'read_recent', 'read_live_overview', 'read_recording_calendar', 'read_recording_openings', 'list_recordings', 'read_recordings', 'aggregate_evidence',
+  expect(body.tools.map((item: any) => item.function.name)).toEqual(['search_recordings', 'read_context', 'read_recent', 'recording_stats', 'read_live_overview', 'read_recording_calendar', 'read_recording_openings', 'list_recordings', 'read_recordings', 'aggregate_evidence',
     'lookup_stock_quotes', 'search_web', 'read_web_page', 'search_stocks', 'get_stock_quotes', 'forecast_stock', 'search_places', 'get_weather', 'search_encyclopedia']);
   await complete({ ...input, toolChoice: 'none', phase: 'review' }, new AbortController().signal);
   expect(JSON.parse(transport.mock.calls[1][1].body).response_format).toEqual({ type: 'json_object' });
@@ -484,10 +484,10 @@ it('pins daiYu/gpt-6-luna, keeps credentials outside context, prevents redirects
 });
 
 it('accepts an explicitly configured question model for retrieval quality comparisons', async () => {
-  const settings = questionProviderSettings({ ai: { providers: { daiYu: { apiKey: 'provider-secret', model: 'gpt-6.1-sol' } } } });
+  const settings = questionProviderSettings({ ai: { providers: { daiYu: { apiKey: 'provider-secret', model: 'gpt-6.2-sol' } } } });
   const transport = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { role: 'assistant', content: '{}' } }] }) });
   await createDaiyuQuestionCompletion(settings, transport)({ messages: [{ role: 'user', content: '问题' }], toolChoice: 'none', phase: 'review' }, new AbortController().signal);
-  expect(JSON.parse(transport.mock.calls[0][1].body).model).toBe('gpt-6.1-sol');
+  expect(JSON.parse(transport.mock.calls[0][1].body).model).toBe('gpt-6.2-sol');
 });
 
 it('normalizes a daiYu tool-only message with omitted content to null', async () => {

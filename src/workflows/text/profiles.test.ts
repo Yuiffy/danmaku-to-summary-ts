@@ -2,7 +2,7 @@ import { DEFAULT_TEXT_PROFILES, matchesTextProfile, resolveMediaProfile, resolve
 
 test('pro is bounded to Sol, full GLM and DeepSeek; flash retains its four routes', () => {
     expect(resolveTextProfile({}, 'pro').map(route => `${route.provider}/${route.model}`))
-        .toEqual(['daiYu/gpt-6.1-sol', 'zai/glm-5.3', 'deepSeek/deepseek-flash']);
+        .toEqual(['daiYu/gpt-6.2-sol', 'zai/glm-5.3', 'deepSeek/deepseek-flash']);
     expect(resolveTextProfile({}, 'flash').map(route => `${route.provider}/${route.model}`))
         .toEqual(['daiYu/gpt-6-luna', 'zai/glm-5.3-flash', 'deepSeek/deepseek-flash', 'tuZi/gpt-6-luna']);
     expect(() => resolveTextProfile({ ai: { text: { profiles: { pro: { routes: [] } } } } }, 'pro')).toThrow('Empty');
@@ -12,7 +12,7 @@ test('only ordinary default-model calls inherit flash; explicit profiles and pin
     const root = { ai: { text: { defaultProfile: 'flash' as const, daiYu: { model: 'gpt-6-luna' } } } };
     expect(selectTextProfile(root, {})).toBe('flash');
     expect(selectTextProfile(root, { primaryModel: 'gpt-6-luna' })).toBe('flash');
-    expect(selectTextProfile(root, { primaryModel: 'gpt-6.1-sol' })).toBeUndefined();
+    expect(selectTextProfile(root, { primaryModel: 'gpt-6.2-sol' })).toBeUndefined();
     expect(selectTextProfile(root, { strictEvaluation: true })).toBeUndefined();
     expect(selectTextProfile(root, { allowProviderFallback: false })).toBeUndefined();
     expect(selectTextProfile(root, { modelProfile: 'pro', allowProviderFallback: false })).toBe('pro');

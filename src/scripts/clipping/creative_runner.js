@@ -587,7 +587,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
             const mediaPath = path.join(directory, `${name}.creative.mp4`);
             const mediaReview = await require('./creative_media_review').renderAndAuditCreative(plan, {
                 history,
-                forceAudioAudit: Boolean(baseline.candidateBundle) || contentOnly,
+                forceAudioAudit: Boolean(baseline.candidateBundle) || contentOnly || (timeline?.keep?.length || 0) > 1,
                 render: checkedPlan => withMedia(mediaProfile => topic.cutClipMedia(source, baseline.window, renderSrt, mediaPath,
                     { ...mediaConfig(mediaProfile), creativePlan: checkedPlan, creativeSettings: limits, creativeAssets: assets,
                         burnSubtitles: true, twoStageSubtitleBurn: true, twoStageMode: 'copy', preserveCoverSource: false,
@@ -620,7 +620,13 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                         for (const [index, input] of [baseline.output.mediaPath, mediaPath].entries()) await topic.runFfmpeg(
                             ['-v', 'error', '-y', '-i', input, ...(index === 0 && timeline ? ['-filter_complex', timelineTools.audioTimelineFilter(timeline), '-map', '[baseaudio]'] : ['-map', '0:a:0']),
                                 '-vn', '-ar', '16000', '-ac', '2', '-f', 'f32le', files[index]], mediaConfig(mediaProfile));
-                        const result = require('./creative_audio_audit').analyzeCreativeAudio(fs.readFileSync(files[0]), fs.readFileSync(files[1]), checkedPlan, assets, 16000, spedSpans);
+                        const pcm = fs.readFileSync(files[1]);
+                        const result = require('./creative_audio_audit').analyzeCreativeAudio(fs.readFileSync(files[0]), pcm, checkedPlan, assets, 16000, spedSpans);
+                        if (timeline) {
+                            const comparison = require('../workflow-runtime').loadWorkflow('clipping/editComparison');
+                            const cuts = comparison.joins(timeline.holds?.length ? reaction.reactionPieces(timeline) : timeline.keep);
+                            result.seams = comparison.seamAudio(pcm, cuts);
+                        }
                         // A failed comparison is only diagnosable with both tracks on disk; the PCM is
                         // deleted on success so a passing render leaves no multi-megabyte residue.
                         if (result.status !== 'passed') files.forEach((file, index) => {
@@ -677,6 +683,14 @@ async function runCreativeAttempt(baseline, context, dependencies) {
             }
             const before = await artifactDigests(current);
             const comparisonLabels = qaWindows.map(row => row.id);
+            const joins = [...(current.audioQa?.seams || [])].sort((a, b) => Number(b.suspect) - Number(a.suspect)
+                || (b.right - b.left) - (a.right - a.left)).slice(0, 4);
+            if (joins.length) {
+                const times = joins.flatMap(({ at }) => [Math.max(0, at - .32), at, Math.max(0, Math.min(duration - .15, at + .32))]);
+                const pictures = await strips(await capture(mediaPath, times, qaPrefix + '-joins'), qaPrefix + '-join-strip');
+                comparisons.push(...pictures);
+                comparisonLabels.push(...joins.map((_, i) => 'CUT' + (i + 1)));
+            }
             // 加速段单独出一页证据：审核要核对倍率角标，也要看加速段里有没有夹着该读的对白，
             // 只抽效果节点的帧会漏掉这些段落。
             for (const [index, window] of (timeline?.speedWindows || []).entries()) {
@@ -708,7 +722,8 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                 appliedVisualRepairs: history.filter(row => row.stage === 'visual_qa_repair').map(row => row.repair) };
             writeJsonAtomic(path.join(scratch, `${qaPrefix}-input.json`), qaInput);
             let qa = await request(visualAttempt === 0 ? 'qa' : 'qa-final', 'approved',
-                '独立核对实际成片效果。对比拼图按节点顺序，长图每个带M编号的区块有两行，上排源画面、下排成片；短图是一处节点。每行从左到右是开始/中间/结束；最后一张是封面。'
+                'CUT为高风险剪口前中后三帧，仅为成片。核查动作与语义连续性，结合audioQa.seams检查异常；suspect仅为信号异常线索，不可凭此断言吞字。核对最终保留内容能支撑标题、主客体和因果。'
+                + '独立核对实际成片效果。对比拼图按节点顺序，长图每个带M编号的区块有两行，上排源画面、下排成片；短图是一处节点。每行从左到右是开始/中间/结束；最后一张是封面。'
                 + '先对照上排源画面区分原直播界面与后期效果：源画面已有的聊天、礼物和弹幕不是新增弹幕卡，不因保留原界面而判计划外效果。新增弹幕卡的遮挡和可读性仍按 plan.effects 核对；若后期放大、裁切使原界面遮住主体或截掉眼睛、嘴部和下巴，仍须拒绝并指出实际节点。'
                 + (radioDanmakuSettings ? '' : '检查弹幕呈现：引用的聊天原话是否逐条可读、是否只讲一条重点、有没有一次堆三四条；弹幕是否避开人物脸和底部字幕。')
                 + (radioDanmakuSettings ? '画面上半透明横向滚动的弹幕文字是运营要求的通用弹幕层：全部真实观众弹幕按真实时间轴自动叠加，不属于 plan.effects，渲染时由通用工具生成，加速段内弹幕随倍速压缩滚动也是设计行为。不要把它当作计划外效果、弹幕卡或遮挡问题驳回，也不要检查它的逐条可读性或要求它出现在计划里；弹幕层半透明盖住画面局部属正常。' : '弹幕只在有真实观众聊天可引用的节点出现，某节点附近没有候选时省略属正常，不要因为没有弹幕或没有笑声判不通过——效果的取舍由程序按证据核对，你只判画面呈现。')

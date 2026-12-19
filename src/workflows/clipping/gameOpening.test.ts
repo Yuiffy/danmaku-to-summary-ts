@@ -1,5 +1,10 @@
 import { createHash } from 'crypto';
-import { openingBoundary, unresolvedSpokenOpening, validateVisualOpening, validateVisualOpeningEnvelope, verifyVisualOpening } from './gameOpening';
+import { expandedOpeningStart, openingBoundary, unresolvedSpokenOpening, validateVisualOpening, validateVisualOpeningEnvelope, verifyVisualOpening } from './gameOpening';
+
+test.each([[180, 0], [660, 0], [720, 0], [721, 121], [3600, 3000]])(
+  'bounded opening retry for event at %s starts at %s', (start, expected) => {
+    expect(expandedOpeningStart(start)).toBe(expected);
+  });
 
 type Data = Record<string, any>;
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');

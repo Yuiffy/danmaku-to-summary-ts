@@ -179,7 +179,10 @@ async function verifyGame(event, plan, options, config, files) {
         || openingContextEnd < firstChapter || openingContextEnd > Math.min(plan.duration, firstChapter + 600, event.end))) {
         throw new Error('Additional game opening context must end within the first ten minutes of the chapter');
     }
-    const intervals = [{ start: Math.max(0, event.start - openingContext),
+    const openingStart = options.expandedOpeningContext && localAudio
+        ? opening().expandedOpeningStart?.(event.start) ?? Math.max(0, event.start - openingContext)
+        : Math.max(0, event.start - openingContext);
+    const intervals = [{ start: openingStart,
         end: Math.min(plan.duration, Math.max(event.start + 120, firstChapter + 120, (event.visualWindow?.first || event.start) + 30, openingContextEnd || 0)) },
         { start: Math.max(0, event.end - context), end: retainRecordingEnd ? plan.duration : Math.min(plan.duration - .1, event.end + closingContext) }];
     const earlierClosingStart = options.earlierClosingStart;
@@ -213,8 +216,20 @@ async function verifyGame(event, plan, options, config, files) {
         // 180s search allowance. Only the original evidence envelope can rebase it.
         const start = value.decision === 'keep' && value.startFrameReview?.timingSource === 'original_visual_context'
             ? opening().validateVisualOpeningEnvelope(value, plan.source, audio[0], openingIO) : event.start;
-        const end = value.decision === 'keep' && value.endFrameReview?.timingSource === 'original_closing_context'
+        let end = value.decision === 'keep' && value.endFrameReview?.timingSource === 'original_closing_context'
             ? closing().validateClosingEnvelope(value, plan.source, audio[1], openingIO, plan.duration) : event.end;
+        if (localAudio && value.decision === 'keep' && value.end > event.end + 180 && end === event.end
+            && value.end <= audio[1].end && value.endFrameReview?.version === 1) {
+            const excerpt = value.boundaryReview.excerptReviews[1];
+            const bound = bindIndependentBoundary({ text: JSON.stringify(excerpt), meta: { localAudioEvidence: excerpt.localAudioEvidence } },
+                audio[1], 'end', rows, plan.source, parseBoundaryExcerpt);
+            const review = value.endFrameReview;
+            if (bound.decision !== 'keep' || bound.quoteSource.end !== review.spokenEnd
+                || review.spokenEnd !== value.boundaryReview.spokenEnd || value.boundaryReview.end !== value.end
+                || review.scanEnd !== Math.min(plan.duration - .1, audio[1].end)) throw new Error('Expanded closing evidence mismatch');
+            validateClosingReview(review, value.end);
+            end = value.end;
+        }
         return parseVerification(response, { ...event, start, end }, plan.duration, frames);
     };
     const ids = new Set([...event.evidenceIds, ...event.chapters.flatMap(c => c.evidenceIds)]);

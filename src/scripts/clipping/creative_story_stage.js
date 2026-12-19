@@ -196,6 +196,27 @@ async function runCreativeStory(input, io) {
     const validateDraft = (value, stage) => require('./creative_story').validateStoryDraft(value,
         { accept: acceptStory, request, prompt: storyPrompt, stage, history });
     ({ draft, timeline } = await validateDraft(draft, 'story-repair'));
+    const comparison = require('../workflow-runtime').loadWorkflow('clipping/editComparison');
+    if (process.env.CLIP_COMPACT !== '0' && sourceDuration >= 90 && timeline.duration > sourceDuration * .72
+        && !profile.preserveContinuity && !options.creativeResumeDirectory && !editorialFeedback && !speedHints.length
+        && !keepBeatSeconds.length && keepTailSeconds === null && cutAfterSeconds === null
+        && !protectedSpans.some(span => span.end - span.start >= sourceDuration * .95)) {
+        const original = profile;
+        let selected = false;
+        try {
+            const alternate = await request('story-compact', 'keep', storyPrompt
+                + '\n再做一个紧凑顺剪版本。比对下列初稿，删去重复铺垫和无进展等待，保留必要的动作、误判、两次不同提示、反转与反应。不破坏保护范围，无法缩短则保留原方案。'
+                + JSON.stringify(draft.keep));
+            const candidate = acceptStory(alternate);
+            selected = comparison.preferCompact(timeline, candidate);
+            history.push({ stage: 'story_comparison', original: timeline, alternate: candidate, selected });
+            if (selected) { draft = alternate; timeline = candidate; }
+        } catch (error) {
+            history.push({ stage: 'story_comparison', selected: false, issue: String(error.message).slice(0, 200) });
+        } finally {
+            if (!selected) { profile = original; updateProfile(profile); }
+        }
+    }
     await applyMusicSuitability();
     const reviewStory = stage => {
         const reviewEvidence = timelineTools.storyReviewEvidence(sourceCues, timeline, protectedSpans);
@@ -214,6 +235,7 @@ async function runCreativeStory(input, io) {
             }
         }
         return request(stage, 'approved', '按profile独立审核编辑后的内容。游戏/故事保留因果和收尾，联动保留人物关系和接话，教程保留必要步骤，表演保留乐句/段落连贯。判断语气、笑声和音乐选择是否符合原内容。合理删掉重复/支线，不要求保留所有原话，也不强求喜剧笑点或固定长度。'
+        + '逐一检查每个删口两侧各2秒的连续语义及动作，保留完整否定、笑声与回应。核对标题承诺能在kept找到，不能依赖删掉的铺垫。'
         + '原声本来就有的口吃/自我修正不等于剪辑造成断句，只有删减导致语义断裂才拒绝；不能要求删除protectedSpans保护的文案依据。'
         + protectionRules + '原素材已有的短暂话题过渡本身不是新剪辑造成的语义断裂；仍须核查实际起因、指代、转折和收尾，不因必留而自动批准。'
         + '注意时间基准：original、timeline、protectedSpans是原片时间；kept.start/end是精剪后时间，kept.sourceStart/sourceEnd才是原片位置。不得把两种时间直接比较而误报删句。'

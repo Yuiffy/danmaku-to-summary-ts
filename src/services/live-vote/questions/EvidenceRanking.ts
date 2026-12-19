@@ -1,8 +1,23 @@
+// Recall alternatives only. Keep the original transcript for citations and literal counts.
+export function speechTerms(terms: string[], question: string): string[] {
+  if (/逐字|原话|精确|字面|一字不差/u.test(question)) return terms;
+  const variants: Record<string, string[]> = {
+    '帕可': ['帕克'], '伊藤洋华堂': ['伊藤洋花糖', '伊藤洋华糖'],
+    '四糸乃': ['四四奶', '四蜜奶', '四细奶', '约会大作战']
+  };
+  const extra = Object.entries(variants).flatMap(([key, words]) =>
+    question.includes(key) && terms.some(term => term.includes(key)) ? words : []);
+  if (/玩|打到|进度/u.test(question) && /法环/u.test(question) && terms.some(t => t.includes('法环'))) {
+    extra.push('赐福', '亚坦高原', '亚坛高原', '黄金树', '大卢恩', '褪色者');
+  }
+  return [...new Set([...terms, ...extra])];
+}
+
 /** Prefer cues answering the requested detail; scores only recall, never establish a fact. */
 export function evidenceScorer(terms: string[], question = ''): (text: string) => number {
   // Overlapping variants (奶茶 / 喝奶茶 / 奶茶数量) are one concept, not three independent matches.
   const concepts = terms.filter(term => !terms.some(other => other !== term && term.includes(other)));
-  const unit = /(?:多少|几)\s*(杯|次|个|件|首|本|场|小时|分钟|天|元)/u.exec(question)?.[1] ||
+  const unit = /(?:多少|几)\s*(杯|次|个月|个|件|首|本|场|小时|分钟|天|元)/u.exec(question)?.[1] ||
     /(杯|次|个|件|首|本|场)数/u.exec(question)?.[1];
   const quantity = unit ? new RegExp(`(?:[0-9]+(?:\\.[0-9]+)?|[零一二两三四五六七八九十百千万]+)(?:多|余|来)?\\s*${unit}`, 'u') : undefined;
   const annual = /\d{4}年|今年|去年|全年|年度/u.test(question);

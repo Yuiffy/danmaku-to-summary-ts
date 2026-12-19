@@ -22,6 +22,18 @@ export function questionScope(config: LiveQuestionConfig, current: string, quest
     if (/^[a-z0-9_ -]+$/u.test(value)) return normalized.split(/[^a-z0-9_ -]+/u).some(part => part.split(/\s+/u).includes(value));
     return normalized.includes(value);
   }) || new RegExp(`(?:房间|直播间)\\s*${room.roomId}(?!\\d)`, 'u').test(normalized));
+  // An object after a speech verb is a search term, not another speaker.
+  const speech = /说给(?=.{2,6}(?:点|买|订|送|叫|带|做|准备))|提(?:到|过|及)|聊(?:到|过|起)|谈(?:到|过|起)|说起|评价/u.exec(normalized);
+  if (speech && !/互相|彼此/u.test(normalized) &&
+      !/提(?:到|过|及)|聊(?:到|过|起)|谈(?:到|过|起)|说起|评价/u.test(normalized.slice(speech.index + speech[0].length))) {
+    const prefix = normalized.slice(0, speech.index);
+    const subjects = selected.filter(room => room.aliases.some(alias => prefix.includes(alias.normalize('NFKC').toLowerCase()))
+      || prefix.includes(room.roomId));
+    if (!subjects.length && selected.length) return [local];
+    if (/(?:我|你|咱|本直播间|这里|这边).{0,5}(?:和|跟|比)|(?:和|跟|比).{0,5}(?:我|你|咱|本直播间|这里|这边)/u.test(prefix)
+        && !subjects.includes(local)) subjects.unshift(local);
+    if (subjects.length && subjects.length <= maxRooms) return subjects;
+  }
   if (!selected.length) return [local];
   if (/(?:我|你|咱|本|这里|这边).{0,5}(?:和|跟|比)|(?:和|跟|比).{0,5}(?:我|你|咱|本直播间|这里|这边)/u.test(normalized) && !selected.includes(local)) selected.unshift(local);
   if (selected.length > maxRooms) throw new Error(maxRooms === 3 ? 'At most three explicitly named rooms per question' :

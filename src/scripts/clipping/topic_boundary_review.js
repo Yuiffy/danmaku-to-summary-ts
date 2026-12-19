@@ -27,11 +27,12 @@ function boundaryReviewPrompt(clips, subtitleLines, evidence) {
         + '完整字幕证据表也不代表全部保留。如果一句话必须连接excludedAfter才完整，必须拒绝；不能把读到后续当成视频已包含后续。'
         + '不能把未完成的前半句当完整结尾，不能以最后一组标为closing代替核对原话。'
         + '合理删掉重复与无关支线，不强求固定时长；ASR原本的口吃、误字不等于断句。'
-        + '只核对素材外窗，不改文案、不重新排序。每个candidateIndex必须且只能返回一次。'
-        + '只返回JSON {"clips":[{"candidateIndex":1,"approved":true,"issues":[],"requiredEndCueId":""}]}。'
+        + require('../workflow-runtime').loadWorkflow('clipping/editComparison').titleReview
+        + 'titlePick填0保留原题，或1至3选择已有备选，不能改写。标题选择不得影响窗口是否批准。每个candidateIndex必须且只能返回一次。'
+        + '只返回JSON {"clips":[{"candidateIndex":1,"titlePick":0,"approved":true,"issues":[],"requiredEndCueId":""}]}。'
         + '边界缺少必要上下文时approved=false，issues写具体原话和G编号；若结尾应扩展，requiredEndCueId填已提供且严格晚于当前endCueId的真实G编号，否则填空。'
         + '拒绝时必须给理由；批准时issues必须为空、requiredEndCueId必须为空。\n'
-        + JSON.stringify(clips.map(c => ({ candidateIndex: c.candidateIndex, title: c.title,
+        + JSON.stringify(clips.map(c => ({ candidateIndex: c.candidateIndex, title: c.title, titleOptions: c.titleOptions, coverText: c.coverText, description: c.description,
             startCueId: c.startCueId, endCueId: c.endCueId, topicEditPlan: c.topicEditPlan,
             excludedBefore: evidence.cues.filter(cue => cue.end <= c.start).slice(-3),
             includedOpening: evidence.cues.filter(cue => cue.start >= c.start && cue.end <= c.end).slice(0, 2),
@@ -68,4 +69,13 @@ function parseBoundaryReviews(text, clips, evidence, allowedIds, { recoverReject
     return rows;
 }
 
-module.exports = { boundaryReviewConfig, boundaryReviewPrompt, parseBoundaryReviews };
+function applyBoundaryReview(clip, row, evidence, danmaku) {
+    const reviewed = { ...clip, boundaryReview: { ...row, sourceSha256: evidence.sourceSha256 } };
+    const title = require('../workflow-runtime').loadWorkflow('clipping/editComparison').alternateTitle(clip.titleOptions, row.titlePick,
+        (clip.grounding?.subtitles || []).map(cue => cue.text).filter(text => typeof text === 'string'));
+    if (!row.approved || !title || !clip.grounding || title === clip.title) return reviewed;
+    const candidate = require('./subtitle_evidence').revalidateClipEvidence({ ...reviewed, title }, evidence, danmaku);
+    return candidate.grounding.issues.length ? reviewed : candidate;
+}
+
+module.exports = { applyBoundaryReview, boundaryReviewConfig, boundaryReviewPrompt, parseBoundaryReviews };

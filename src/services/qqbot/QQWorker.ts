@@ -2,7 +2,7 @@ import { SAFETY_NOTICE, shanghaiDay, unsafeComment } from '../bilibili/comment-r
 import { QQConfig, QQInbound, QQRequest, QQ_FAILURE_REPLY, QQ_LIMITS, QQ_QUOTA_REPLY, publishableQQAnswer, publishableQQVideoReview, publishableQQReferenceReply, qqFixedReply, qqRequest, qqImageReplyTrigger, qqVideoConversation, qqBilibiliImageRequest, qqRequestImageGeneration } from './QQPolicy';
 import { QQState } from './QQState';
 import { QQRecordUpdate } from './QQRecords';
-import { QQ_MODEL } from './QQPolicy';
+import { qqAnswerModel } from './QQPolicy';
 import { QQExecuteImage, QQImageCommand, QQImageDelivery, QQImageResult, QQImageToolResult, QQ_IMAGE_LIMITS, qqImageFailureReply, qqImageCommandForRequest, qqImageCommandReply, qqImageQuota, qqImageModel, qqImageDuplicateConfirmed } from './QQImagePolicy';
 import { QQAgentTrace } from '../../core/admin/qqRecords';
 import { QQDiagnostic } from '../../core/admin/qqDiagnostics';
@@ -289,7 +289,7 @@ export class QQWorker {
           state.starts = state.starts.slice(-QQ_LIMITS.startsPerMinute);
           state.receipts[request.key].status = 'generating';
           await checkpoint(); // Reserve/dedupe and archive before any provider IO.
-          await this.io.record(request, { status: 'generating', model: QQ_MODEL });
+          await this.io.record(request, { status: 'generating', model: qqAnswerModel(request) });
           if (this.lifetime.signal.aborted) {
             state.receipts[request.key].status = 'skipped'; await checkpoint(); return;
           }

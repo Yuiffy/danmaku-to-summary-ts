@@ -22,6 +22,8 @@ function planSchema(cueIds) {
 
 function promptLines() {
     return [
+        require('../workflow-runtime').loadWorkflow('clipping/editComparison').titlePrompt,
+        '同时比较完整顺播与紧凑顺剪，前者作为外窗，后者用ranges表达。逐组审视到首次冲突的等待时间，若过长优先删无关操作、闲聊、重复解释；两次提示音、误判、反转、笑声和必要动作是不同事件，不能按字面重复删除。长静默先判断画面是否推进，别切掉无字幕的铺垫。keep区间将被锁定，避免把整段等待包进跨组keep。',
         '选材时同时制定topicEditPlan，不要先截一个笑点再让精切在狭窄窗口里补救。startCueId/endCueId界定完整话题素材窗口，允许明显长于最终成片。',
         'topicEditPlan.ranges按原顺序穷尽窗口内所有G组，每组startCueId/endCueId、action=keep/drop、role、reason。可把同一话题的铺垫、两次尝试、后续回应与结论拼成一个切片，中间无关等待或重复标drop并说明；不能拼无关事件或改变因果。',
         'G编号不连续（相邻多句会合成一组），必须逐字复制表中的实际ID，不能用编号加一推测下一组。段落首尾都用已提供的ID，下一段从上一段之后的实际下一组开始，不重叠不漏组。不要把全部话题无差别keep；逐段判断重复、无进展找图等可删部分，但必要澄清和收束要留。',
