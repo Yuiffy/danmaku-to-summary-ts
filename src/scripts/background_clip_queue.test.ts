@@ -130,6 +130,18 @@ describe('background_clip_queue', () => {
     });
   });
 
+  test('the terminal notification distinguishes an exhausted retry from a held sibling', () => {
+    const recovery = require('./workflow-runtime').loadWorkflow('clipping/activityRecovery');
+    const error = recovery.incompleteStages(new Map([
+      ['own', new Error('invalid coverage')], ['watch', new Error('Viewing boundaries remain unresolved')]
+    ]));
+    const failed = recovery.failedJob({ attempts: 2, jobId: 'failed' }, error, 0);
+    const text = require('./failed_job_notify').buildMarkdown(failed, error);
+    expect(text).toContain('重试耗尽');
+    expect(text).toContain('趣味切片失败，invalid coverage');
+    expect(text).toContain('同步视听待复核');
+  });
+
   test('failure survives restart, backs off, and becomes a visible terminal failure after three attempts', async () => {
     const job = enqueue('fails');
     const options = { directory: queueDirectory, pollMs: 1, idleGraceMs: 0, staleLockMs: 1000 };

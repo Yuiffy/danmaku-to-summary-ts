@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { readCookieSyncPlan } = require('./recorder_cookie_sync');
+const { isWatchdogState, readRuntimeState } = require('../src/services/monitoring/recorderRuntimeState.ts');
 
 const ROOT = path.resolve(__dirname, '..');
 const WINDOWS_HELPER = path.join(__dirname, 'recorder_watchdog_windows.ps1');
@@ -18,6 +19,7 @@ const DEFAULTS = {
   cookieSync: null
 };
 const LABELS = {
+  state_corrupt: '录播姬守护状态损坏，已隔离',
   credential_sync_required: '录播姬凭据需要同步',
   credential_sync_failed: '录播姬凭据同步失败',
   missing: '\u5f55\u64ad\u59ec\u8fdb\u7a0b\u6d88\u5931',
@@ -41,21 +43,16 @@ function readJson(file, fallback) {
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-  for (let attempt = 0; ; attempt++) {
-    try { fs.renameSync(temporary, file); return; }
-    catch (error) {
-      if (attempt >= 4) {
-        try { fs.copyFileSync(temporary, file); }
-        catch (copyError) { console.error(`[watchdog] state write failed for ${file}:`, error.message, copyError.message); }
-        finally { try { fs.unlinkSync(temporary); } catch (_) {} }
-        return;
+  try {
+    fs.writeFileSync(temporary, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', flush: true });
+    for (let attempt = 0; ; attempt++) {
+      try { fs.renameSync(temporary, file); return; }
+      catch (error) {
+        if (attempt >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
       }
-      const delay = 50 * (attempt + 1);
-      const until = Date.now() + delay;
-      while (Date.now() < until) {}
     }
-  }
+  } finally { try { fs.unlinkSync(temporary); } catch (_) {} }
 }
 
 function normalizeConfig(raw = {}) {
@@ -110,6 +107,11 @@ class RecorderWatchdog {
     this.control = dependencies.control || (() => ({}));
     this.log = dependencies.log || (() => {});
     this.cookiePlan = dependencies.cookiePlan || (() => readCookieSyncPlan(config.cookieSync));
+    this.recordingActive = dependencies.recordingActive || (async () => {
+      const result = await runHelper('CheckRecording', config, { recorderConfigPath: config.cookieSync.recorderConfigPath });
+      if (typeof result.active !== 'boolean') throw new Error('Unknown recording activity');
+      return result.active;
+    });
     this.syncCookie = dependencies.syncCookie || ((current, plan) => runHelper('SyncCookie', config, {
       executablePath: config.executablePath, workingDirectory: config.workingDirectory, arguments: config.arguments,
       ...config.cookieSync, ...plan, expectedPid: current.pid, expectedStartedAt: current.startedAt
@@ -163,11 +165,34 @@ class RecorderWatchdog {
         this.state.cookieSync = { status: 'waiting', checkedAt: now, failedAt: this.state.cookieSync?.failedAt, retryAt: now + this.config.restartCooldownMs };
         return false;
       }
+      const waitingSince = this.state.cookieSync?.waitingSince ?? now;
+      const defer = () => {
+        this.state.cookieSync = { status: 'waiting_for_idle', fingerprint: plan.fingerprint, waitingSince,
+          checkedAt: now, retryAt: this.state.cookieSyncNextCheckAt };
+        this.notice('credential_sync_required', `credential-deferred-${waitingSince}`,
+          '检测到录制中的文件，登录态将在录制空闲后自动同步。请留意弹幕连接状态。');
+        return false;
+      };
+      // The log reader requires a healthy PID. Keep publishing it throughout
+      // read-only checks, even when the monitor polls at this same interval.
+      const active = await this.recordingActive();
+      const control = this.control();
+      if (control.paused && (!control.until || this.now() < control.until)) {
+        this.phase('paused');
+        this.persist();
+        return true;
+      }
+      if (active) return defer();
       this.state.attempts.push(now);
       this.state.cookieSync = { status: 'applying', fingerprint: plan.fingerprint, failedAt: this.state.cookieSync?.failedAt, attemptedAt: now, retryAt: now + this.config.restartCooldownMs };
       this.phase('syncing_credential');
       this.persist();
       const result = await this.syncCookie(current, plan);
+      if (!result.changed && result.reason === 'recording_active') {
+        // A new stream started between the check and the guarded replacement.
+        this.state.attempts.pop();
+        return defer();
+      }
       this.state.cookieSync = { ...this.state.cookieSync, status: result.changed ? 'applied' : 'current', completedAt: this.now(), newPid: result.pid };
       this.log(`credential sync ${result.changed ? 'applied' : 'already current'}`);
       this.persist();
@@ -323,7 +348,7 @@ function runHelper(mode, config, input) {
   return new Promise((resolve, reject) => {
     const child = spawn(config.powershellPath, helperArguments(mode, config), { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error(`${mode} helper timed out`)); }, mode === 'SyncCookie' ? 30000 : 15000);
+    const timer = setTimeout(() => { child.kill(); reject(new Error(`${mode} helper timed out`)); }, ['CheckRecording', 'SyncCookie'].includes(mode) ? 30000 : 15000);
     child.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); });
     child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString('utf8')).slice(-2000); });
     child.on('error', error => { clearTimeout(timer); reject(error); });
@@ -387,14 +412,31 @@ async function sendNotification(content) {
   return sendWeChatMarkdown(config.wechatWork?.webhookUrl, content, { timeout: 10000 });
 }
 
+function restoreWatchdog(config, files, dependencies) {
+  const saved = readRuntimeState(files.state, isWatchdogState);
+  const guard = new RecorderWatchdog(config, dependencies, saved.value);
+  if (saved.status === 'corrupt') {
+    // Restart history is unknown. A pre-existing resume token cannot lift this block.
+    guard.state.blocked = true;
+    guard.state.resetToken = guard.control().resetToken || null;
+    guard.notice('state_corrupt', `state-corrupt-${guard.now()}`,
+      '已保留损坏文件。确认唯一录播进程稳定后恢复自动操作。若进程缺失，请人工核查后执行 recorder:resume。');
+    guard.persist();
+  }
+  return guard;
+}
+
 async function runWatchdog(config, files) {
   if (process.platform !== 'win32') throw new Error('Recorder watchdog requires Windows and PowerShell 7');
   const release = acquireLock(files.lock);
   const log = text => console.log(`[recorder-watchdog] ${new Date().toISOString()} ${text}`);
   let stopObserver = () => {}, serial = Promise.resolve(), stopping = false;
-  const guard = new RecorderWatchdog(config, {
-    save: state => writeJson(files.state, state), control: () => readJson(files.control, {}), notify: sendNotification, log
-  }, readJson(files.state, {}));
+  let guard;
+  try {
+    guard = restoreWatchdog(config, files, {
+      save: state => writeJson(files.state, state), control: () => readJson(files.control, {}), notify: sendNotification, log
+    });
+  } catch (error) { release(); throw error; }
   const stop = (code, error) => {
     if (stopping) return;
     stopping = true;
@@ -403,12 +445,12 @@ async function runWatchdog(config, files) {
     clearInterval(notifyTimer);
     guard.phase(code ? 'observer_failed' : 'stopped');
     const finish = () => {
-      try { guard.persist(); release(); } finally { process.exit(code); }
+      try { guard.persist(); } finally { try { release(); } finally { process.exit(code); } }
     };
     if (code && error) {
       const key = crypto.createHash('sha256').update(safeError(error)).digest('hex');
       guard.notice('observer_error', `fatal-${key}`, safeError(error));
-      guard.persist();
+      try { guard.persist(); } catch { finish(); return; }
       guard.flushNotifications().catch(() => {}).finally(finish);
       setTimeout(finish, 12000).unref();
     } else { finish(); }
@@ -473,5 +515,5 @@ async function main() {
   } else { throw new Error('Expected configure, run, check, status, pause, resume, or test-notification'); }
 }
 
-module.exports = { DEFAULTS, RecorderWatchdog, normalizeConfig, sameExecutable, safeError, runHelper, launchRecorder, observeProcesses, acquireLock, writeJson, readJson };
-if (require.main === module) main().catch(error => { console.error(safeError(error)); process.exitCode = 1; });
+module.exports = { DEFAULTS, RecorderWatchdog, restoreWatchdog, normalizeConfig, sameExecutable, safeError, runHelper, launchRecorder, observeProcesses, acquireLock, writeJson, readJson };
+if (require.main === module) main().catch(error => { console.error(safeError(error)); process.exit(1); });

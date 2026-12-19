@@ -1,3 +1,7 @@
+import { labelExperimentDescription } from './experiment';
+
+const disclosures = [false, true].map(edited => labelExperimentDescription('', true, edited));
+
 /** Acoustic similarity is a candidate, not a verified public speaker identity. */
 export function publicSpeakerIdentity(evidence: any): string | null {
     return evidence?.status === 'row_supported' && evidence.identityVerified === true
@@ -10,6 +14,10 @@ export const SPEAKER_IDENTITY_RULE = '声纹相似度、row_supported、accepted
 export function voiceOnlyCopyIssues(copy: Record<string, unknown>, cues: any[], people: any[] = [], sourceHost?: string): string[] {
     let description = String(copy.description || '');
     if (sourceHost) {
+        // A precision edit prepends one generated disclosure. Keep the story and all trailing details in scope.
+        description = description.replace(/\r\n/gu, '\n');
+        const disclosure = disclosures.find(line => description.startsWith(line));
+        if (disclosure) description = description.slice(disclosure.length);
         const host = sourceHost.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         // This generated source receipt identifies the recording, never a speaker of the story.
         const prefix = new RegExp('^来自 ' + host + ' 的直播《[^\\r\\n]+》，录制时间 \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}。\\r?\\n'
