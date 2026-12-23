@@ -46,6 +46,37 @@ describe('DanmuRiskControlMonitor from recorder logs', () => {
     await poll(); expect(sendMarkdown).not.toHaveBeenCalled();
   });
 
+  test.each([Buffer.alloc(188), Buffer.from('{"version":1,"incidents":{}}')])(
+    'quarantines corrupt state and delivers one durable warning without replaying old events %#', async bytes => {
+      monitor.stop();
+      await fs.writeFile(statePath, bytes);
+      sendMarkdown.mockResolvedValueOnce(false);
+      event('risk'); now += 5000;
+      monitor = new DanmuRiskControlMonitor({ sendMarkdown } as any, source);
+      await monitor.start();
+      const files = await fs.readdir(root);
+      const backup = files.find(file => file.includes('.corrupt-'));
+      expect(await fs.readFile(path.join(root, backup!))).toEqual(bytes);
+      expect(JSON.parse(await fs.readFile(statePath, 'utf8')).outbox).toHaveLength(1);
+      monitor.stop();
+      monitor = new DanmuRiskControlMonitor({ sendMarkdown } as any, source);
+      await monitor.start(); await poll();
+      expect(sendMarkdown).toHaveBeenCalledTimes(2);
+      expect(sendMarkdown.mock.calls[1][0]).toContain('监控状态损坏');
+      now += 5000; event('risk'); await poll();
+      expect(sendMarkdown).toHaveBeenCalledTimes(3);
+      expect(sendMarkdown.mock.calls[2][0]).toContain('接口: getDanmuInfo');
+    });
+
+  test('an unsupported schema cannot be overwritten or used to manufacture recovery', async () => {
+    monitor.stop();
+    await fs.writeFile(statePath, '{"version":2}');
+    monitor = new DanmuRiskControlMonitor({ sendMarkdown } as any, source);
+    await monitor.start();
+    expect(sendMarkdown).not.toHaveBeenCalled();
+    expect(await fs.readFile(statePath, 'utf8')).toBe('{"version":2}');
+  });
+
   test('restart resumes the cursor without duplicate alerts and preserves pending recovery', async () => {
     now += 1000; event('risk'); await poll();
     monitor.stop(); monitor = new DanmuRiskControlMonitor({ sendMarkdown } as any, source);

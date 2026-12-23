@@ -28,7 +28,8 @@ export function intervalSeconds(intervals: Array<[number, number]>): number | nu
 
 export async function recordingStats<T extends SubtitleSource, EvidenceHit>(v: Input, files: T[], read: (file: T) => Promise<SubtitleCue[]>,
   cite: (file: T, index: number) => EvidenceHit | undefined, check: () => void, limited: boolean, askedAt = Date.now(),
-  duration?: (file: T) => Promise<number | undefined>) {
+  duration?: (file: T) => Promise<number | undefined>,
+  onMatch?: (file: T, index: number, cue: SubtitleCue) => void) {
   const intervals: Array<[number, number]> = [];
   const groups = new Map<string, T>();
   const today = new Date(askedAt + 28800000).toISOString().slice(0, 10);
@@ -76,7 +77,7 @@ export async function recordingStats<T extends SubtitleSource, EvidenceHit>(v: I
         item.occurrences += count;
         day.counts[j] += count;
       });
-      if (matched) matchedCues++;
+      if (matched) { matchedCues++; onMatch?.(f, i, cue); }
       if (example && hits.length < 12) {
         const hit = cite(f, i);
         if (hit) hits.push(hit);

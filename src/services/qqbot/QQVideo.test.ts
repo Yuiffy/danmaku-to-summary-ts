@@ -25,7 +25,7 @@ test.each(['怎么生成视频？', '例如生成岁己的视频', '不要生成
 });
 test('video policy applies defaults, explicit model/ratio/duration and shared outfit replacement', () => {
   expect(qqVideoPlan('生成JK岁己转身的视频', { ...command, characters: [base.name] }, [base, jk])).toEqual({
-    model: 'seedance2.0fast_vip', ratio: '9:16', duration: 15, references: [jk] });
+    model: 'seedance2.6flash', resolution: '720p', ratio: '9:16', duration: 15, references: [jk] });
   expect(qqVideoPlan('生成岁己转身的视频', command, [base], false, true, 5108)).toMatchObject({ duration: 5 });
   expect(qqVideoPlan('生成岁己转身的视频', command, [base], false, true, 3000)).toMatchObject({ duration: 4 });
   expect(qqVideoPlan('直接生成单马尾无外套JK的视频，mini 横屏16:9 10秒', command, [base, jk])).toMatchObject({ model: 'seedance2.0mini', ratio: '16:9', duration: 10, references: [jk] });
@@ -118,6 +118,55 @@ function fixture() {
   const queue = new QQVideoQueue(root, '900000001', { ...config, queuePath: path.join(root, 'queue.json') }, [base, jk], io);
   return { queue, io };
 }
+
+test.each([
+  ['', 'seedance2.6flash', '720p'],
+  ['Seedance 2.6 Flash 720P', 'seedance2.6flash', '720p'],
+  ['480p', 'happywan', '480p'],
+  ['HappyWan', 'happywan', '480p'],
+  ['2.0fastvip', 'seedance2.0fast_vip', '480p'],
+  ['Kling 4.5 Preview 样片模式', 'kling4.5preview_draft', '480p'],
+])('user profile %s controls draft and enqueue even if agent suggests Kling', async (setting, model, resolution) => {
+  const { queue, io } = fixture();
+  const result = await queue.enqueue(request('生成动作视频，' + setting), { ...command, model: 'kling4.5preview_draft' }, signal());
+  expect(result.status).toBe('draft');
+  expect(result.message).toContain(resolution.toUpperCase());
+  expect(io.bridge.mock.calls.at(-1)![0]).toMatchObject({ model, resolution, draft: { command: { model, resolution } } });
+});
+
+test('Kling rejects video references before enqueue', async () => {
+  const { queue, io } = fixture(), req = request('可灵4.5样片模式，生成动作视频');
+  req.videoInput = { urls: ['https://multimedia.nt.qq.com.cn/video'] };
+  expect((await queue.enqueue(req, command, signal())).message).toContain('首尾帧');
+  expect(io.bridge).toHaveBeenCalledTimes(1);
+});
+
+test.each(['岁己', ''])('an uploaded character replaces the video actor without inferred wardrobe (%s)', async name => {
+  const { queue, io } = fixture();
+  const req = request('将视频里的角色替换成图片参考图人物', 'replace', true);
+  req.mediaIntent = 'video';
+  req.videoInput = { urls: ['https://multimedia.nt.qq.com.cn/video'] };
+  io.load.mockResolvedValueOnce([Buffer.from('fan art')]);
+  const result = await queue.enqueue(req, { ...command, characters: name ? [name] : [],
+    instruction: '替换为岁己SUI，穿默认校服。' }, signal());
+  expect(result).toMatchObject({ status: 'draft' });
+  const payload = io.bridge.mock.calls.at(-1)![0];
+  expect(payload.images).toHaveLength(1);
+  expect(payload.draft.materials).toEqual(['图片1：用户附图1', '视频1：用户参考视频（3秒）']);
+  expect(payload.draft.command.characters).toEqual([]);
+  expect(payload.prompt).toContain('@Image 1');
+  expect(payload.prompt).toContain('@Video 1');
+  expect(JSON.stringify(payload.draft)).not.toMatch(/岁己|校服|@Image 2/u);
+});
+
+test('a voice name does not add artwork to an attached image', async () => {
+  const { queue, io } = fixture();
+  await queue.enqueue(request('生成图中人物说话的视频，用岁己的声线', 'voice', true), command, signal());
+  const payload = io.bridge.mock.calls.at(-1)![0];
+  expect(payload.images).toHaveLength(2);
+  expect(payload.audio).toHaveLength(1);
+  expect(payload.draft.command.characters).toEqual([]);
+});
 
 test('default preview contains every attachment/outfit/voice and exact prompt without paid account IO', async () => {
   const { queue, io } = fixture();

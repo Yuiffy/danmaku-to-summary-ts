@@ -69,7 +69,7 @@ export function createQQAgentModel(settings: ReturnType<typeof questionProviderS
           return { type: 'function', function: { name: definition.name, description: definition.description,
             parameters: definition.parameters, strict: true } };
         });
-        let body = { model: answerModel, messages, max_tokens: 768,
+        let body = { model: answerModel, messages, max_tokens: request.outputType !== 'text' && request.outputType.name === 'qq_answer' ? QQ_LIMITS.answerTokens : 768,
           ...(tools.length ? { tools, tool_choice: budget.turns >= QQ_LIMITS.agentTurns - 1 ? 'none' : 'auto', parallel_tool_calls: false } : {}),
           ...(request.outputType !== 'text' ? { response_format: { type: 'json_schema', json_schema: {
             name: request.outputType.name, schema: request.outputType.schema, strict: true } } } : {}) };

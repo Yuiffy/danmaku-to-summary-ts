@@ -156,13 +156,26 @@ describe('independent silent visual game opening', () => {
   });
 
   test('unreadable earlier pixels and later scene brackets are rejected', async () => {
-    const unknown = harness({}, 112);
+    const unknown = harness({}, 100);
     await expect(verifyVisualOpening(unknown.options, unknown.io)).rejects.toThrow(/pixels remain uncertain/);
     const { options, io } = harness(), review = await verifyVisualOpening(options, io);
     review.frames[1].activity = 'game';
     expect(() => openingBoundary(review)).toThrow(/first unambiguous/);
     review.frames[1].activity = 'other'; review.bracket.start = 117.25;
     expect(() => openingBoundary(review)).toThrow(/first unambiguous/);
+  });
+
+  test.each([true, false])('two-second ambiguity needs complete context and a real earlier cue (%s)', async retain => {
+    const lead = { transcriptIndex: 2, start: 110, end: 115, text: 'Still unrelated.' };
+    const { options, io } = harness({ retainedLeadIn: retain ? lead : null }, 112);
+    options.audio.start = options.localAudioEvidence.primary.start = 20;
+    if (!retain) await expect(verifyVisualOpening(options, io)).rejects.toThrow(/method changed/);
+    else {
+      const review = await verifyVisualOpening(options, io);
+      expect(review.samples.map((s: Data) => s.time)).toEqual([20, 50, 80, 110, 112, 114, 116, 118]);
+      expect(review.frames[4].activity).toBe('uncertain');
+      expect(validateVisualOpening(review, source, options.audio, io)).toBe(110);
+    }
   });
 
   test.each([true, false])('a faint fade found only at quarter-second sampling requires real earlier preparation (%s)', async retain => {

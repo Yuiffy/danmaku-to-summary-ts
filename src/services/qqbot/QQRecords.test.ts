@@ -20,7 +20,7 @@ const inbound: QQInbound = { kind: 'group', rawEventType: 'GROUP_AT_MESSAGE_CREA
 test('a full video review survives real transcript checkpoints, admin reads and the next question', async () => {
   let now = at;
   const writer = new QQRecords(root, '900000001', () => now), state = newQQState('900000001');
-  const review = '视频草稿\nprompt：\n' + '镜头展示角色的动作。'.repeat(100);
+  const review = '视频草稿\nprompt：\n' + '镜头展示角色的动作。'.repeat(180);
   expect(publishableQQVideoReview(review)).toBe(review);
   expect(publishableQQAnswer(review)).toBeUndefined();
   const send = jest.fn(async () => {});

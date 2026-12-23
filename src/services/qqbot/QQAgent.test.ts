@@ -1,3 +1,4 @@
+import { qqReplyParts } from './QQReplyDelivery';
 import { createQQAnswerer } from './QQAgent';
 import { QQRequest } from './QQPolicy';
 import { QQQuestionTools } from './QQKnowledge';
@@ -17,7 +18,7 @@ test('uses the fixed small model, dedicated credential and no arbitrary tools or
   const call = (transport.mock.calls as any)[0];
   expect(call[1].headers.Authorization).toBe('Bearer dedicated-qq-secret');
   const body = JSON.parse(call[1].body);
-  expect(body.model).toBe('gpt-6-luna'); expect(body.tools).toBeUndefined(); expect(body.max_tokens).toBe(768);
+  expect(body.model).toBe('gpt-6-luna'); expect(body.tools).toBeUndefined(); expect(body.max_tokens).toBe(3072);
   expect(body.response_format.type).toBe('json_schema');
   expect(call[1].body).not.toMatch(/secret-group-openid|secret-message-id|dedicated-qq-secret/u);
 });
@@ -105,4 +106,31 @@ test('rejects private model use, leaked secrets, tool calls, truncated and unsaf
     const send = jest.fn(async () => response(message, finish as string));
     await expect(createQQAnswerer(settings, undefined, send as any)(request, signal())).rejects.toThrow('QQ generation failed');
   }
+});
+
+test.each([357, 1200, 1201, 1500])('delivers a %i-character answer intact with no extra model call', async length => {
+  const text = '甲'.repeat(Math.floor(length / 2)) + '\n' + '🌙'.repeat(length - Math.floor(length / 2) - 1);
+  const transport = jest.fn(async () => response(final(text)));
+  const answer = await createQQAnswerer(settings, undefined, transport as any)(request, signal());
+  expect(answer).toBe(text);
+  const parts = qqReplyParts(answer);
+  expect(parts).toHaveLength(length > 1200 ? 2 : 1);
+  expect(parts.map(part => part.replace(/^（\d+\/\d+）/u, '')).join('')).toBe(text);
+  expect(transport).toHaveBeenCalledTimes(1);
+});
+
+test.each(['精简后的结论', 'https://example.org', '超'.repeat(1501)])('rechecks one tool-free rewrite', async rewritten => {
+  const transport = jest.fn().mockResolvedValueOnce(response(final('长'.repeat(1501))))
+    .mockResolvedValueOnce(response({ content: rewritten }));
+  const result = createQQAnswerer(settings, undefined, transport)(request, signal());
+  if (rewritten === '精简后的结论') await expect(result).resolves.toBe(rewritten);
+  else await expect(result).rejects.toThrow('QQ generation failed');
+  expect(transport).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(transport.mock.calls[1][1].body).tools).toBeUndefined();
+});
+
+test('does not forward an unsafe long answer for rewriting', async () => {
+  const transport = jest.fn(async () => response(final('长'.repeat(1501) + '@群友')));
+  await expect(createQQAnswerer(settings, undefined, transport as any)(request, signal())).rejects.toThrow();
+  expect(transport).toHaveBeenCalledTimes(1);
 });

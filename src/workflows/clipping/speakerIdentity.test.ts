@@ -1,4 +1,5 @@
 import { publicSpeakerIdentity, voiceOnlyCopyIssues } from './speakerIdentity';
+import { labelExperimentDescription } from './experiment';
 
 const voice = (identityVerified?: unknown) => ({ status: 'row_supported', label: '灰泽满Hazel', identityVerified,
     observations: [{ label: '灰泽满Hazel', scope: 'row', row: { accepted: true, score: .99 } }] });
@@ -32,4 +33,18 @@ test('an exact source-host receipt is provenance, while named story actions and 
         .toEqual(['unverified_voice_person:description:灰泽满Hazel']);
     expect(voiceOnlyCopyIssues({ title: '灰泽满提问', description: prefix + '聊到一个问题。' }, cues(false), [], '灰泽满Hazel'))
         .toEqual(['unverified_voice_person:title:灰泽满Hazel']);
+});
+
+test.each([true, false])('generated precision disclosure preserves the exact host receipt and checks all other claims (edited=%s)', edited => {
+    const host = '灰泽满Hazel';
+    const receipt = `来自 ${host} 的直播《日常聊天》，录制时间 2026-10-14 23:20:22。\n片段时间 00:27:21-00:28:22。\n\n`;
+    const generated = labelExperimentDescription(receipt + '聊到一个问题。', true, edited, '【AI精切说明】\n00:02 头像放大');
+    const check = (description: string, source = host) => voiceOnlyCopyIssues({ description }, cues(false), [], source);
+    const issue = ['unverified_voice_person:description:灰泽满Hazel'];
+    expect(check(generated)).toEqual([]);
+    expect(check(generated.replace(/\n/g, '\r\n'))).toEqual([]);
+    expect(check(generated, '其他房主')).toEqual(issue);
+    expect(check(generated.replace('聊到', '灰泽满聊到'))).toEqual(issue);
+    expect(check(generated + '\n灰泽满说话')).toEqual(issue);
+    expect(check(generated.replace('【精切实验模式】', '【任意说明】'))).toEqual(issue);
 });

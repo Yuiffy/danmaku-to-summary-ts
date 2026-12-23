@@ -23,7 +23,11 @@ async function summaryInputs({ options, source, transcript, info, directory, dur
         const contextPath = path.join(directory, 'temp', 'summary-source', `${sha(inputs)}.json`);
         fs.mkdirSync(path.dirname(contextPath), { recursive: true });
         writeJsonAtomic(contextPath, context);
-        return { context, contextPath, inputs, highlightPath, summaryPath: options.summaryPath || path.join(directory, 'SUMMARY.json') };
+        // A timing repair changes the evidence. Keep the original live summary and its publication receipt intact.
+        const original = options.summaryPath && !path.relative(`${base}_LIVE_CONTENT.json`, options.summaryPath);
+        const summaryPath = options.summaryPath && !(original && transcript.mode === 'repaired_source_audio')
+            ? options.summaryPath : path.join(directory, 'SUMMARY.json');
+        return { context, contextPath, inputs, highlightPath, summaryPath };
     }
     return { context, contextPath: suppliedPath, inputs, highlightPath,
         summaryPath: options.summaryPath || suppliedPath.replace(/_FULL_LIVE_CONTEXT\.json$/iu, '_LIVE_CONTENT.json') };

@@ -59,14 +59,21 @@ function nextSteps(message, entry, payload) {
 function buildMarkdown(entry, error, logPath) {
     const payload = readPayload(entry);
     const message = String(error?.message || entry.lastError || error || '');
-    const label = labelFor(message);
+    const mixed = entry.heldStages && Object.keys(entry.heldStages).length && entry.failureKind !== 'review_hold';
+    const label = mixed ? '❌ 后台切片重试耗尽，另有阶段待复核' : labelFor(message);
+    const stages = { own: '趣味切片', songs: '歌切', games: '游戏', watch: '同步视听' };
+    const details = error?.stageErrors instanceof Map && error.stageErrors.size > 1
+        ? [...error.stageErrors].map(([key, reason]) => {
+            const status = entry.heldStages?.[key] ? '待复核' : '失败';
+            return `> ${stages[key] || key}${status}，${clamp(reason?.message || reason, 120)}`;
+        }) : [`> 原因：${clamp(message, 220)}`];
     const date = recordedDate(entry, payload);
     const name = recordingLabel(entry, payload);
     const lines = [
         `## ${label}`,
         `> 日期：${date}`,
         `> 场次：${clamp(name, 60)}`,
-        `> 原因：${clamp(message, 220)}`
+        ...details
     ];
     if (entry.attempts) lines.push(`> 尝试：${entry.attempts} 次后停止自动重试`);
     if (logPath) lines.push(`> 日志：${clamp(logPath, 120)}`);

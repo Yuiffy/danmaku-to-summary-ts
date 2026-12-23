@@ -20,6 +20,7 @@ export class LiveQuestionSession {
   private lastStartedAt = -Infinity;
   private lastNoticeAt = -Infinity;
   private readonly users = new Map<string, number>();
+  private readonly recent = new Map<string, { at: number; question: string; date: string }>();
   private readonly hourlyStarts: number[] = [];
   private readonly limits;
 
@@ -64,6 +65,11 @@ export class LiveQuestionSession {
       notice('查询频率较高，请稍后再问。');
       return true;
     }
+    const key = message.roomId + ':' + message.uid;
+    for (const [id, entry] of this.recent) if (now - entry.at >= 300000 || now < entry.at) this.recent.delete(id);
+    const previous = this.recent.get(key);
+    this.recent.delete(key);
+    const followUp = previous && /^(?:那|还有|然后|所以|再问)|也(?:是|会|要|吃|喝|喜欢|爱|不)|一样吗|呢[?？]?$/u.test(question);
     const task: ActiveQuestion = {
       request: { roomId: message.roomId, uid: message.uid, question, askedAt: now },
       controller: new AbortController(), valid: true, isRoomCurrent
@@ -83,10 +89,18 @@ export class LiveQuestionSession {
     }, this.limits.timeoutMs);
     this.work = Promise.resolve().then(() => {
       if (!current()) return null;
-      return this.answer(task.request, task.controller.signal);
+      // Keep the hint out of the publication request and its idempotency key.
+      return this.answer(followUp ? { ...task.request, previousRecording: {
+        question: previous.question, date: previous.date
+      } } : task.request, task.controller.signal);
     }).then(async result => {
       if (!result || !current()) return;
       clearTimeout(timeout);
+      const source = result.source;
+      if (source?.kind === 'subtitle' && source.date && (!source.roomId || source.roomId === message.roomId)) {
+        this.recent.set(key, { at: now, question, date: source.date });
+        if (this.recent.size > 100) this.recent.delete(this.recent.keys().next().value!);
+      }
       for (const part of formatQuestionAnswerParts(result, this.maxChars)) {
         if (!current()) break;
         this.announce(task.request.roomId, part, current);
@@ -106,12 +120,14 @@ export class LiveQuestionSession {
   }
 
   cancelRoom(roomId: string): void {
+    for (const key of this.recent.keys()) if (key.startsWith(roomId + ':')) this.recent.delete(key);
     if (this.active?.request.roomId !== roomId) return;
     this.active.valid = false;
     this.active.controller.abort();
   }
 
   disconnect(): void {
+    this.recent.clear();
     if (this.active) this.cancelRoom(this.active.request.roomId);
   }
 

@@ -22,4 +22,4 @@ $backupTriggers = @(
 )
 $backupPrincipal = New-ScheduledTaskPrincipal -UserId $backupUser -LogonType Interactive -RunLevel Limited
 $backupSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2)
-Register-ScheduledTask -TaskName $backupTaskName -Action $backupAction -Trigger $backupTriggers -Principal $backupPrincipal -Settings $backupSettings -Description 'Expire bak videos after seven days only with matching merged source map, media identities, duration and reference checks; preserve editorial evidence.' -Force | Select-Object TaskName, State
+Register-ScheduledTask -TaskName $backupTaskName -Action $backupAction -Trigger $backupTriggers -Principal $backupPrincipal -Settings $backupSettings -Description 'Expire bak videos after three days only with matching merged source map, media identities, duration and reference checks; preserve editorial evidence.' -Force | Select-Object TaskName, State

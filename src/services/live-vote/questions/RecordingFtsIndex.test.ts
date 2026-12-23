@@ -20,6 +20,21 @@ beforeEach(async () => {
 });
 afterEach(async () => { jest.restoreAllMocks(); await fs.rm(directory, { recursive: true, force: true }); });
 
+it('keeps the action after the keyword and retrieves opposing habits despite many incidental mentions', async () => {
+  for (let i = 1; i <= 20; i++) await fs.writeFile(path.join(root, '2024-01-' + String(i).padStart(2, '0') + '.srt'), srt('边吃披萨边看电视'));
+  await fs.writeFile(path.join(root, '2024-05-07.srt'), srt('我不喜欢吃披萨的底座，我就喜欢各种馅儿。'));
+  await fs.writeFile(path.join(root, '2025-01-13.srt'), ['我最喜欢吃披萨的底', '你吃馅儿我吃底', '我每次会剩很多馅儿',
+    '我吃蛋挞也会剩中间', '主要吃酥皮', '沿着一圈吃', '翻过来吃靠近锡纸的脆皮'].map((line, i) =>
+    srt(line, '00:00:' + (10 + i * 5))).join('\n'));
+  await update();
+  const query = (question: string, term: string) => new QuestionCorpus(runtime.questions, { roomId: '100', question }, signal())
+    .search({ terms: [term], kind: 'subtitle', date: null });
+  const pizza = await query('披萨也吃边边不吃中间吗', '披萨');
+  expect(pizza.hits.slice(0, 2).map(hit => hit.date).sort()).toEqual(['2024-05-07', '2025-01-13']);
+  const egg = await query('蛋挞怎么吃', '蛋挞');
+  expect(egg.hits[0].context).toContainEqual(expect.objectContaining({ evidenceId: expect.any(String), text: '翻过来吃靠近锡纸的脆皮' }));
+});
+
 it('serves the shared skill CLI and bot corpus with Chinese short terms, filters, and verified SC identities', async () => {
   await fs.writeFile(path.join(root, '2024-09-30.srt'), srt('昨天体检，测量身高体重'));
   await fs.writeFile(path.join(root, '2026-06-17.xml'), sc('原作者'));

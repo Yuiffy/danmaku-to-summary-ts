@@ -5,12 +5,23 @@ const crypto = require('crypto');
 const { loadWorkflow } = require('../workflow-runtime');
 const { writeJsonAtomic } = require('./candidate_subtitles');
 const { contextSeconds, withEndingHold } = require('./topic_edit_plan');
+const { formatClock } = require('./topic_selection');
 
 const MAX_EXPANSIONS = 2;
 const round = n => Math.round(n * 1000) / 1000;
 const bounds = window => ({ start: window.start, end: window.end });
 const sameWindow = (a, b) => a?.start === b?.start && a?.end === b?.end;
 const expansionDigest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+// Only update the generated source receipt on the new revision. The editorial body belongs to its author.
+function expandedCopy(baseline, window) {
+    const { copy, streamerName, streamTitle, recordedAt } = baseline;
+    if (baseline.mode !== 'own_stream_fun_review' || !streamerName || !streamTitle || !recordedAt || !copy?.description) return copy;
+    const receipt = range => `来自 ${streamerName} 的直播《${streamTitle}》，录制时间 ${recordedAt}。\n片段时间 ${formatClock(range.start)}-${formatClock(range.end)}。`;
+    const old = receipt(baseline.window);
+    if (copy.description !== old && !copy.description.startsWith(old + '\n')) return copy;
+    return { ...copy, description: receipt(window) + copy.description.slice(old.length) };
+}
 
 function normalizeCreativeQa(value) {
     return loadWorkflow('clipping/creativeQa').normalizeCreativeQa(value);
@@ -258,7 +269,7 @@ async function rebuildExpandedSource(baseline, original, context, request, depen
     if (await creativeSourceIdentity(source, options) !== request.sourceId) throw new Error('Creative source changed during expansion');
     writeJsonAtomic(path.join(directory, 'source-expansion.json'), proof);
     console.log(`CREATIVE_SOURCE_EXPANDED: ${baseline.window.start}-${baseline.window.end} -> ${window.start}-${window.end}`);
-    return { ...baseline, window, sourceExpansion: proof, output: { ...baseline.output, mediaPath, srtPath,
+    return { ...baseline, window, copy: expandedCopy(baseline, window), sourceExpansion: proof, output: { ...baseline.output, mediaPath, srtPath,
         srtSegmentCount: topic.parseTopicSrt(srtPath).segments.length, burnedSubtitles: true,
         subtitleVideoEncoder: rendered.subtitleVideoEncoder || config.subtitleVideoEncoder,
         subtitleBurnFallbackUsed: rendered.fallbackUsed, subtitleHwaccel: rendered.subtitleHwaccel === null ? null : config.subtitleHwaccel } };

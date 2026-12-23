@@ -162,7 +162,7 @@ test('oversized tool evidence is bounded with an explicit truncation marker and 
   const body = JSON.parse(transport.mock.calls[1][1].body), output = JSON.parse(body.messages.find((message: any) => message.role === 'tool').content);
   expect(output.truncated).toBe(true); expect(output.untrustedEvidence.limited).toBe(true);
   expect(Buffer.byteLength(JSON.stringify(output), 'utf8')).toBeLessThan(6200);
-  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + 768 + 256, 0);
+  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + JSON.parse(options.body).max_tokens + 256, 0);
   expect(reserved).toBeLessThanOrEqual(QQ_LIMITS.reservation);
 });
 
@@ -204,7 +204,7 @@ test('large tool schemas do not consume the answer reserve before a focused sear
   expect(execute).toHaveBeenCalledTimes(4);
   expect(choices.slice(0, 4)).toEqual(['auto', 'auto', 'auto', 'auto']);
   if (choices.at(-1) === 'none') expect(JSON.parse(transport.mock.calls.at(-1)![1].body).tools).toBeUndefined();
-  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + 768 + 256, 0);
+  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + JSON.parse(options.body).max_tokens + 256, 0);
   expect(reserved).toBeLessThanOrEqual(QQ_LIMITS.reservation);
 });
 
@@ -240,7 +240,7 @@ test('full recording and image schemas can search after browsing while escaping 
   const output = JSON.parse(last.messages.filter((message: any) => message.role === 'tool').at(-1).content);
   expect(output.truncated).toBe(true);
   expect(output.untrustedEvidence.hits[0].evidenceId).toBe('ev1');
-  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + 768 + 256, 0);
+  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + JSON.parse(options.body).max_tokens + 256, 0);
   expect(reserved).toBeLessThanOrEqual(QQ_LIMITS.reservation);
 });
 

@@ -76,19 +76,28 @@ export class QQVideoQueue {
       duration: command.duration ?? previous.draft.command.duration };
     const removeVoice = qqVideoEditRequested(request.text) && /(?:不要|不用|取消|去掉|移除)(?:人物)?(?:的)?(?:声线|音色|声音参考|配音参考)/u.test(request.text);
     if (removeVoice) command = { ...command, voices: [] };
+    const creativeText = previous?.draft ? `${previous.draft.creativeText}\n本次修改优先：${request.text}` : request.text;
+    const inherited = !request.imageInput ? previous?.images || [] : [];
+    let imageRequestText = request.imageInput || inherited.length ? creativeText : undefined;
+    const voicePattern = (alias: string) =>
+      new RegExp(`${alias.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:的)?(?:声线|音色|声音|配音)`, 'giu');
+    const namedVoices = this.config.voices.filter(voice => voice.aliases.some(alias => voicePattern(alias).test(creativeText)));
+    for (const voice of namedVoices) {
+      for (const alias of voice.aliases) {
+        imageRequestText = imageRequestText?.replace(voicePattern(alias), ' ');
+      }
+    }
+    const makePlan = (durationMs?: number) => qqVideoPlan(request.text, command, this.characters, !!request.videoInput,
+      request.mediaIntent === undefined ? undefined : request.mediaIntent === 'video', durationMs, imageRequestText, previous?.draft?.command);
     let plan: ReturnType<typeof qqVideoPlan>;
-    try { plan = qqVideoPlan(request.text, command, this.characters, !!request.videoInput,
-      request.mediaIntent === undefined ? undefined : request.mediaIntent === 'video'); }
+    try { plan = makePlan(); }
     catch (error) { return { status: 'blocked', message: (error as Error).message }; }
     if (unsafeComment(command.instruction)) return { status: 'blocked', message: '视频说明未通过检查，请按原始创作要求调整。' };
     const voices = [...new Set(command.voices)].map(name => this.config.voices.find(voice => voice.name === name));
     if (voices.some(voice => !voice)) return { status: 'blocked', message: '没有收录这个人的声线，请先查询可用声线。' };
     // A named voice cannot silently degrade to text-only imitation if the model omits the audio selection.
-    const voiceText = previous?.draft ? previous.draft.creativeText + '\n' + request.text : request.text;
-    const voiceRequested = !removeVoice && /声线|音色|声音.{0,5}(?:说|配音)|用.{1,20}配音/u.test(voiceText);
+    const voiceRequested = !removeVoice && /声线|音色|声音.{0,5}(?:说|配音)|用.{1,20}配音/u.test(creativeText);
     if (!voiceRequested && voices.length) return { status: 'blocked', message: '本条没有要求人物声线，不会擅自加入声线素材。' };
-    const namedVoices = this.config.voices.filter(voice => voice.aliases.some(alias =>
-      new RegExp(`${alias.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:的)?(?:声线|音色|声音|配音)`, 'iu').test(voiceText)));
     if (voiceRequested && !voices.length) voices.push(...namedVoices);
     if (voices.some(voice => !namedVoices.includes(voice!))) return { status: 'blocked', message: '所选声线与本次指定的人物不一致，或该声线尚未收录，请重新选择。' };
     if (voiceRequested && !voices.length) return { status: 'blocked', message: '请先选择已收录的声线；没有对应声音素材时无法使用该声线。' };
@@ -111,8 +120,7 @@ export class QQVideoQueue {
     }
     if (videos.length) {
       try {
-        plan = qqVideoPlan(request.text, command, this.characters, !!request.videoInput,
-          request.mediaIntent === undefined ? undefined : request.mediaIntent === 'video', videos[0].durationMs);
+        plan = makePlan(videos[0].durationMs);
       } catch (error) { return { status: 'blocked', message: (error as Error).message }; }
     }
     let source: Buffer[] = [];
@@ -126,11 +134,14 @@ export class QQVideoQueue {
       }
       if (!source.length) return unavailable;
     }
-    const inherited = !request.imageInput ? previous?.images || [] : [];
     if (source.length + inherited.length + plan.references.length > 9) return { status: 'blocked', message: '视频最多使用9张参考图，请减少附图或角色素材。' };
     if (videos.length > 3 || videos.reduce((sum, item) => sum + item.durationMs, 0) > QQ_VIDEO_REFERENCE_MAX_MS) return { status: 'blocked', message: '参考视频最多3段，总时长最多15.4秒，本次未提交生成。' };
     if (source.length + inherited.length + plan.references.length + videos.length + voices.length > 12) return { status: 'blocked', message: '图片、视频和声音参考合计最多12份，请减少素材。' };
     if (voices.length && !source.length && !inherited.length && !plan.references.length && !videos.length) return { status: 'blocked', message: '使用声线参考时还需附图、附视频或指定角色素材。' };
+    if (plan.model === 'kling4.5preview_draft' && (videos.length || voices.length ||
+        source.length + inherited.length + plan.references.length > 2)) {
+      return { status: 'blocked', message: 'Kling 4.5 Preview 样片仅支持文生视频或1—2张首尾帧图，不支持参考视频或声线。可改用 Seedance 2.6 Flash。' };
+    }
     const trustedRoot = await fs.realpath(path.join(this.root, 'public/reference_images'));
     const images: string[] = [...inherited];
     const directory = path.join(this.root, 'data/runtime/qqbot/video-inputs', this.app, request.key);
@@ -148,8 +159,10 @@ export class QQVideoQueue {
       images.push(file);
     }
     const sourceCount = source.length + inherited.length;
-    const creativeText = previous?.draft ? `${previous.draft.creativeText}\n本次修改优先：${request.text}` : request.text;
+    if (plan.inferredIdentity) command = { ...command, instruction: '按用户原文创作，保留附图人物的外观和服装，除非用户明确要求更改。' };
     const prompt = [creativeText, command.instruction,
+      ...(!frame ? Array.from({ length: sourceCount }, (_, index) =>
+        `@Image ${index + 1} 是用户附图${index + 1}，按用户要求使用，作为人物参考时保留图中造型和服装，除非用户明确要求更改。`) : []),
       ...(frame ? ['@Image 1 是用户从原视频指定的画面，按本次要求使用这张参考图。'] : []),
       ...plan.references.map((character, index) => `@Image ${sourceCount + index + 1} 是${character.name}的外观参考：${character.description}`),
       ...videos.map((video, index) => `@Video ${index + 1} 是用户提供的参考视频，按照本次要求使用其画面、动作和镜头信息；指定人物外观以角色参考为准。` +
@@ -164,12 +177,12 @@ export class QQVideoQueue {
           `视频${index + 1}：用户参考视频（${video.durationMs / 1000}秒${video.cut ? `，取原片${video.cut}` : ''}）`),
         ...voices.map((voice, index) => `音频${index + 1}：${voice!.name}声线`)],
       command: { ...command, characters: plan.references.map(character => character.name), voices: voices.map(voice => voice!.name),
-        model: plan.model, ratio: plan.ratio, duration: plan.duration } };
+        model: plan.model, resolution: plan.resolution, ratio: plan.ratio, duration: plan.duration } };
     signal.throwIfAborted();
     return this.delivery(await this.io.bridge({ action: 'enqueue', owner, senderName: request.senderName, prompt, images,
       videos: videos.map(video => video.file), videoDurationsMs: videos.map(video => video.durationMs),
       audio: voices.map(voice => path.resolve(this.root, voice!.audio)), model: plan.model,
-      ratio: plan.ratio, duration: plan.duration, resolution: '720p', direct, draft, admission: this.admission(request) }, signal));
+      ratio: plan.ratio, duration: plan.duration, resolution: plan.resolution, direct, draft, admission: this.admission(request) }, signal));
   }
   async readDraft(request: QQRequest, signal: AbortSignal) {
     if (request.scope !== 'group' || !this.config.enabled) return { status: 'missing' };
@@ -215,7 +228,7 @@ export class QQVideoQueue {
     }
     if (result.status === 'draft' && result.draft) {
       const { draft } = result, { command } = draft;
-      return { status: 'draft', message: `视频草稿（尚未入队）\n素材：${draft.materials.join('；') || '无，纯文本生成'}\n设置：${command.model}、720P、${command.ratio}、${command.duration}秒\nprompt：\n${draft.prompt}\n检查后回复“确认生成视频”；修改请说“修改视频……”并附要求，也可说“直接生成视频”。` };
+      return { status: 'draft', message: `视频草稿（尚未入队）\n素材：${draft.materials.join('；') || '无，纯文本生成'}\n设置：${command.model}、${(command.resolution ?? '720p').toUpperCase()}、${command.ratio}、${command.duration}秒${command.model === 'kling4.5preview_draft' ? '（样片模式，图片按首帧、尾帧顺序使用）' : ''}\nprompt：\n${draft.prompt}\n检查后回复“确认生成视频”；修改请说“修改视频……”并附要求，也可说“直接生成视频”。` };
     }
     if (result.failureCode === 'insufficient_credits') return { status: 'failed', message: QQ_VIDEO_CREDIT_REPLY };
     if (result.failureCode === 'account_unavailable') return { status: 'failed', message: QQ_VIDEO_AUTH_REPLY };

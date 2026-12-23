@@ -60,6 +60,15 @@ test('boundary reasoning receives only source cues overlapping short audio, not 
   expect(prompt).not.toContain('movie middle must not be sent');
 });
 
+test('interior viewing evidence asks for separate works to be held and keeps the full enclosure constraint', () => {
+  const video = { ...batch.events[0].event, kind: 'watch', mediaKind: 'video', start: 100, end: 580 };
+  const packet = { events: [{ ...batch.events[0], event: video, intervals: [{ start: 200, end: 240 }] }] };
+  const prompt = localBoundaryPrompt(packet, { audio: [], frames: [] }, evidence, { streamerName: '主播' }, []);
+  expect(prompt).toContain('Multiple actual works in a single candidate');
+  expect(prompt).toContain('A new greeting or a seek alone proves no change');
+  expect(() => bindLocalReply(response(), packet, evidence)).toThrow('would omit observed performance');
+});
+
 test('independent lyrics can bind despite corrupt source Chinese ASR, with real original time origins', () => {
   validateLocalEvidence(evidence, request);
   expect(JSON.parse(bindLocalReply(response(), batch, evidence).text).results[0].audibleEvidence).toEqual(['original sung lyric']);

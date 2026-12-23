@@ -249,11 +249,11 @@ Return ONLY JSON {"reason":"actual pixels","frames":[{"index":original index,"ac
         frameObservations: [...options.frameObservations, ...observations] }, io);
     }
   }
-  const retainedUncertainty = first >= 1 && options.retainedOpeningProbed && known[0].activity === 'other'
+  let retainedUncertainty = first >= 1 && options.retainedOpeningProbed && known[0].activity === 'other'
     && Math.abs(known[0].time - audio.start) < .001 && known.slice(0, first).some((f: Data) => ['black', 'uncertain'].includes(f.activity));
   if (!retainedUncertainty && (first < 1 || known[first - 1].activity !== 'other' || known[first].time - known[first - 1].time > 30
     || known.slice(0, first).some((f: Data) => f.activity !== 'other'))) throw new Error('No bounded earliest original opening transition');
-  const bracket = { start: retainedUncertainty ? audio.start : known[first - 1].time, end: known[first].time };
+  let bracket = { start: retainedUncertainty ? audio.start : known[first - 1].time, end: known[first].time };
   const transcript = io.readTranscript(localAudioEvidence.primary, source);
   const samples: Data[] = [], frames: Data[] = [], batches: Data[] = [], attempts: Data[] = [];
   const inspect = async (times: number[]) => {
@@ -286,7 +286,22 @@ Return ONLY JSON {"reason":"specific observed pixels","frames":[{"index":origina
   await inspect([...times].sort((a, b) => a - b));
   const ordered = () => [...samples].sort((a, b) => a.time - b.time);
   const beforeFine = ordered(), gameIndex = beforeFine.findIndex(s => frames.find(f => f.index === s.index)?.activity === 'game');
-  if (gameIndex < 1 || !retainedUncertainty && frames.some(f => f.activity === 'uncertain')) throw new Error('Opening original pixels remain uncertain');
+  if (gameIndex < 1) throw new Error('Opening original pixels remain uncertain');
+  // Preserve ambiguous dense frames and fill only missing earlier context.
+  if (!retainedUncertainty && frames.some(f => f.activity === 'uncertain')) {
+    if (gameIndex !== beforeFine.length - 1 || frames[0].activity !== 'other') {
+      throw new Error('Opening original pixels remain uncertain');
+    }
+    const gaps: number[] = [];
+    for (let i = 1; i <= gameIndex; i++) {
+      const start = beforeFine[i - 1].time, span = beforeFine[i].time - start;
+      const steps = Math.ceil(span / 30);
+      for (let j = 1; j < steps; j++) gaps.push(start + span * j / steps);
+    }
+    await inspect(gaps);
+    retainedUncertainty = true;
+    bracket = { start: audio.start, end: beforeFine[gameIndex].time };
+  }
   const left = beforeFine[gameIndex - 1].time, right = beforeFine[gameIndex].time;
   const fine = [];
   if (!retainedUncertainty) for (let time = left + RESOLUTION_SECONDS; time < right - .001; time += RESOLUTION_SECONDS) fine.push(time);

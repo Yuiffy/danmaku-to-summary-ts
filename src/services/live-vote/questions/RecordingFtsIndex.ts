@@ -12,7 +12,7 @@ export interface FtsChunk { cue: number; endCue: number; seconds: number; clock:
 export interface FtsMatch extends SemanticMatch { dialogueLead?: boolean; kind: RecordingKind; endCue: number }
 export interface FtsResult { available: boolean; complete: boolean; limited?: boolean; indexedFiles: number; matches: FtsMatch[] }
 export type FtsSearch = (date: string | null, terms: string[], focus: SemanticFocus & {
-  kind: 'all' | RecordingKind; earliest: boolean; latest?: boolean; recipient?: string; durationUnit?: string;
+  kind: 'all' | RecordingKind; earliest: boolean; latest?: boolean; recipient?: string; durationUnit?: string; habit?: boolean;
 }) => Promise<FtsResult>;
 
 type Value = string | number | null;
@@ -118,9 +118,10 @@ export function createFtsSearch(config: RecordingFtsConfig, room: string, roots:
         ORDER BY ${focus.earliest ? 'c.clock,c.seconds,c.id' : focus.latest ? 's.date DESC,s.file DESC,c.seconds DESC,c.id DESC' : 'rank'} LIMIT 129`);
       const expression = normalized.map(phrase).join(' OR ');
       const rows = lookup.all(expression, ...values) as Array<FtsMatch & { rank: number }>;
-      if (focus.durationUnit && !focus.earliest && !focus.latest) {
-        const unit = phrase(focus.durationUnit);
-        const ranked = lookup.all('(' + expression + ') AND ' + unit, ...values) as typeof rows;
+      if ((focus.durationUnit || focus.habit) && !focus.earliest && !focus.latest) {
+        const detail = focus.durationUnit ? phrase(focus.durationUnit) :
+          ['我最喜欢', '不喜欢', '我每次', '我爱吃', '我会剩', '我习惯'].map(phrase).join(' OR ');
+        const ranked = lookup.all('(' + expression + ') AND (' + detail + ')', ...values) as typeof rows;
         const preferred = ranked.slice(0, 8);
         const rest = rows.filter(row => !preferred.some(hit => row.file === hit.file && row.cue === hit.cue));
         rows.splice(0, rows.length, ...preferred, ...rest);

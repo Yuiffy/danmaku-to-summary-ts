@@ -1,12 +1,14 @@
+import { readOpeningLevels } from '../OpeningAudio';
 import { parseStats, recordingStats } from './RecordingStats';
+import { groupReactions, isSpeechReaction, nearbySpeech, ReactionSummary, ReactionWindow } from './SpeechReactions';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { QuestionAnswer, QuestionClue, QuestionSource } from './QuestionPolicy';
 import { expandGiftTerms } from './QuestionScope';
-import { evidenceScorer, speechTerms } from './EvidenceRanking';
+import { asksHabit, evidenceScorer, speechTerms } from './EvidenceRanking';
 import { SemanticSearch } from './SubtitleIndex';
 import { parseSubtitle, readSubtitle, recordingByteLimit, recordingFolderDate, recordingSessionKey } from './SubtitleCorpus';
-import { activeRecording, recentMinutes } from './RecentRecording';
+import { activeRecording, recentMinutes, sampleRecent } from './RecentRecording';
 import { DanmakuAttribution, hasDanmakuText, parseDanmaku } from './DanmakuEvidence';
 import { FtsMatch, FtsSearch } from './RecordingFtsIndex';
 import { BrowseResult, BrowseSource, OpeningResult, RecordingBrowser, RecordingCollection } from './RecordingBrowser';
@@ -34,6 +36,7 @@ export interface QuestionEvidence {
   read?(args: unknown): Promise<BrowseResult>;
   openings?(args: unknown): Promise<OpeningResult>;
   stats?(args: unknown): Promise<unknown>;
+  speechReactions?(window: ReactionWindow): Promise<ReactionSummary<EvidenceHit> | undefined>;
   calendar?(args: unknown): Promise<RecordingCalendar | { calendars: RecordingCalendar[]; limited: boolean }>;
   context(args: unknown): StoredEvidence | { error: string };
   citation(id: string): QuestionAnswer['source'] | undefined;
@@ -112,6 +115,7 @@ export class RecordingEvidence {
   private readonly origins = new Map<string, { file: RecordingFile; index: number }>();
   private readonly ids = new Map<string, string>();
   private readonly browser = new RecordingBrowser({
+    openingLevels: file => (this.options.openingLevels ?? readOpeningLevels)(file.file, this.signal),
     files: (date, kind, collection) => collection === 'recordings' ? this.files(date, kind) : curatedSources(this.roots, date, collection,
       folder => this.entries(folder), this.signal, () => { this.enumerationLimited = true; }),
     cues: file => this.browseCues(file), register: (file, index) => this.register(file, index),
@@ -119,7 +123,8 @@ export class RecordingEvidence {
   });
 
   constructor(private readonly roots: string[], private readonly signal: AbortSignal,
-    private readonly options: { botUid?: string; semanticSearch?: SemanticSearch; indexedSearch?: SemanticSearch; ftsSearch?: FtsSearch; question?: string; roomId?: string; askedAt?: number } = {}) {}
+    private readonly options: { botUid?: string; semanticSearch?: SemanticSearch; indexedSearch?: SemanticSearch; ftsSearch?: FtsSearch; question?: string; roomId?: string; askedAt?: number;
+      openingLevels?: typeof readOpeningLevels } = {}) {}
 
   list(args: unknown): Promise<BrowseResult> { return this.browser.list(args); }
   openings(args: unknown): Promise<OpeningResult> { return this.browser.openings(args); }
@@ -135,14 +140,53 @@ export class RecordingEvidence {
       return Number.isFinite(seconds) && seconds > 0 && seconds <= 86400 ? seconds : undefined;
     } catch { this.checkAbort(); return undefined; }
   }
-  async stats(args: unknown) {
+  async stats(args: unknown, onMatch?: (file: RecordingFile, index: number, cue: Cue) => void) {
     const input = parseStats(args);
     const files: RecordingFile[] = [];
     for (const month of new Set([input.fromDate.slice(0, 7), input.toDate.slice(0, 7)])) {
       files.push(...await this.files(month, input.kind));
     }
+    if (onMatch) files.sort((a, b) => b.date!.localeCompare(a.date!));
     return recordingStats(input, files, file => this.browseCues(file), (file, i) => this.register(file, i)?.hit,
-      () => this.checkAbort(), this.enumerationLimited || this.directoryEntries >= MAX_DIRECTORY_ENTRIES, this.options.askedAt, f => this.mediaSeconds(f));
+      () => this.checkAbort(), this.enumerationLimited || this.directoryEntries >= MAX_DIRECTORY_ENTRIES, this.options.askedAt, f => this.mediaSeconds(f), onMatch);
+  }
+  async speechReactions({ fromDate, toDate }: ReactionWindow): Promise<ReactionSummary<EvidenceHit> | undefined> {
+    if (this.options.roomId !== '25788785') return;
+    const alerts: { file: RecordingFile; index: number; seconds: number }[] = [];
+    const gapSeconds = 30;
+    const stats = await this.stats({ fromDate, toDate, kind: 'danmaku', terms: ['藏话', '脏话', '髒話', '赃话'], gapSeconds },
+      (file, index, cue) => {
+        if (isSpeechReaction(cue.text)) alerts.push({ file, index, seconds: cue.seconds });
+      });
+    const groups = groupReactions(alerts, gapSeconds);
+    const examples: ReactionSummary<EvidenceHit>['examples'] = [];
+    let checked = 0, paired = 0;
+    const deadline = Date.now() + 10000;
+    // Exact sidecars only. An unrelated continuation or merged export has a different time base.
+    const subtitles = new Map<string, RecordingFile>();
+    for (const month of new Set(groups.map(g => g.file.date!.slice(0, 7)))) {
+      for (const f of await this.files(month, 'subtitle')) subtitles.set(f.file.replace(/(?:\.live)?\.srt$/iu, ''), f);
+    }
+    for (const group of groups.slice(0, 250)) {
+      this.checkAbort();
+      if (Date.now() >= deadline) break;
+      const subtitle = subtitles.get(group.file.file.replace(/\.xml$/iu, ''));
+      let match: EvidenceHit | undefined;
+      if (subtitle) {
+        try {
+          const rows = await this.browseCues(subtitle);
+          if (rows.some(row => row.seconds <= group.seconds && row.seconds >= group.seconds - 25)) checked++;
+          const index = nearbySpeech(rows, group.seconds);
+          if (index >= 0) { paired++; match = this.register(subtitle, index)?.hit; }
+        } catch { this.checkAbort(); subtitles.delete(group.file.file.replace(/\.xml$/iu, '')); }
+      }
+      if (examples.length < 3) {
+        const chat = this.register(group.file, group.index)?.hit;
+        if (chat) examples.push({ chat, subtitle: match });
+      }
+    }
+    return { scanned: stats.scanned, coveredDays: stats.coveredDays, skipped: stats.skipped,
+      alerts: alerts.length, groups: groups.length, checked, paired, examples };
   }
   calendar(args: unknown): Promise<RecordingCalendar> { return this.browser.calendar(args); }
   read(args: unknown): Promise<BrowseResult> {
@@ -204,9 +248,7 @@ export class RecordingEvidence {
         if (file.kind === 'subtitle') subtitleThrough = Math.max(subtitleThrough, cues.at(-1)?.seconds || 0);
         const indices = cues.flatMap((cue, index) => cue.seconds >= from && cue.seconds <= active.end ? [index] : []);
         limited ||= indices.length > 48;
-        // Even sampling bounds context while covering the whole requested interval.
-        for (let n = 0; n < Math.min(48, indices.length); n++) {
-          const index = indices[Math.floor(n * indices.length / Math.min(48, indices.length))];
+        for (const index of sampleRecent(indices, cues, file.kind === 'danmaku')) {
           const stored = this.register(file, index);
           if (stored) hits.push({ ...stored.hit, context: [{ evidenceId: stored.hit.evidenceId, time: stored.hit.time, text: stored.hit.excerpt }] });
           else limited = true;
@@ -333,7 +375,8 @@ export class RecordingEvidence {
     const question = this.options.question || input.query || '';
     const terms = input.kind === 'danmaku' ? original : speechTerms(original, question);
     const recipient = /(?:给|帮|替|送给)([\p{Script=Han}]{2,6}?)(?:点|买|订|送|叫|带|做|准备)/u.exec(question)?.[1];
-    const lexicalScore = evidenceScorer(terms, input.query || question);
+    const habit = input.kind !== 'danmaku' && asksHabit(question);
+    const lexicalScore = evidenceScorer(terms, habit ? question : input.query || question);
     const scoreText = (text: string) => {
       const score = lexicalScore(text);
       return score && recipient && (text.includes(recipient) || /给[他她]|给.{0,4}点了/u.test(text)) ? score + 2 : score;
@@ -351,6 +394,7 @@ export class RecordingEvidence {
     const focus = { query: input.query || undefined, session: anchor?.file, files: titleScope };
     const durationUnit = /(?:多少|几)(个月|小时|分钟|天)/u.exec(question)?.[1];
     const fast = await this.options.ftsSearch?.(input.date, terms, { ...focus, kind: input.kind, earliest,
+      ...(habit ? { habit } : {}),
       ...(!earliest && !latest && recipient && !anchor && !titleScope ? { recipient } : {}),
       ...(durationUnit ? { durationUnit } : {}), ...(latest ? { latest: true } : {}) });
     let invalidIndexedSource = false;
@@ -557,8 +601,9 @@ export class RecordingEvidence {
       hit.context = [];
       const followUp = recipient && file.kind === 'subtitle' && indexedMatches.some(row =>
         row.dialogueLead && row.file.file === file.file && row.index === index);
-      for (let i = Math.max(0, index - 2); i <= Math.min(cues.length - 1, index + (followUp ? 8 : 2)); i++) {
-        if (i > index + 2 && cues[i].seconds - cues[index].seconds > 60) break;
+      const detail = habit && file.kind === 'subtitle';
+      for (let i = Math.max(0, index - 2); i <= Math.min(cues.length - 1, index + (followUp ? 8 : detail ? 5 : 2)); i++) {
+        if (i > index + 2 && cues[i].seconds - cues[index].seconds > (detail ? 90 : 60)) break;
         const item = this.register(file, i);
         if (!item) { limited = true; break; }
         const { seconds: _seconds, text: _text, ...attribution } = cues[i];

@@ -448,6 +448,7 @@ def paraformer_full_text_alignment(
     max_subtitle_chars=16,
     speech_probe=None,
     tail_hold=SUBTITLE_TAIL_HOLD,
+    media_duration=None,
 ):
     """Return subtitle segments plus the reason precision alignment failed.
 
@@ -499,6 +500,12 @@ def paraformer_full_text_alignment(
         }
         for cue in _settle_subtitle_timing(cues, max_chars, tail_hold)
     ]
+    # Only shorten display padding. A timestamp outside the verified source
+    # must remain visible to the caller's coverage check.
+    if (segments and media_duration is not None
+            and segments[-1]["start"] < media_duration < segments[-1]["end"]
+            and all(float(stamp[1]) / 1000.0 <= media_duration for stamp in timestamps)):
+        segments[-1]["end"] = media_duration
     return segments, None
 
 
@@ -676,7 +683,7 @@ def paraformer_timestamp_to_sentences(results, meta, punc_model, max_subtitle_ch
         "raw_text": raw_text,
         "display_text": text,
         "timestamp": item.get("timestamp"),
-    }, max_subtitle_chars, speech_probe)
+    }, max_subtitle_chars, speech_probe, media_duration=meta.get("subtitle_media_duration_s"))
     if segments:
         update_timing_diagnostics(diagnostics, "char_timestamp")
         offset = float(meta["start"])

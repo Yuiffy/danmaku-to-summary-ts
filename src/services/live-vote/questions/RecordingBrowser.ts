@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { openingSignal } from './OpeningSignal';
 import { QuestionClue } from './QuestionPolicy';
 import { SubtitleSource } from './SubtitleCorpus';
 import { OpeningCoverage, openingDates, openingSourceKey, openingSourcePriority, parseReadOpenings, recordingClock } from './RecordingOpenings';
@@ -6,7 +7,10 @@ import { nextCalendarDate, parseRecordingCalendar, RecordingCalendar, summarizeR
 
 export type RecordingCollection = 'recordings' | 'highlights' | 'clips';
 export interface BrowseSource extends SubtitleSource { kind: 'subtitle' | 'danmaku' | 'highlight' | 'clip-subtitle' }
-export interface BrowseHit extends QuestionClue { evidenceId: string; context: Array<{ evidenceId?: string; time: string; text: string }> }
+export interface BrowseHit extends QuestionClue {
+  evidenceId: string; context: Array<{ evidenceId?: string; time: string; text: string }>;
+  audio?: ReturnType<typeof openingSignal>;
+}
 export interface BrowseEntry {
   recordingId: string; sessionId: string; date: string | null; kind: BrowseSource['kind'];
   roomId?: string; roomName?: string;
@@ -25,6 +29,7 @@ export interface ReadRecordings {
   recordingIds: string[]; startSeconds: number; endSeconds: number | null; offset: number; limitPerRecording: number;
 }
 export interface BrowseAdapters {
+  openingLevels?(file: BrowseSource): Promise<number[]>;
   files(date: string | null, kind: string, collection: RecordingCollection): Promise<BrowseSource[]>;
   cues(file: BrowseSource): Promise<Array<{ seconds: number; text: string }>>;
   register(file: BrowseSource, index: number): { hit: Omit<BrowseHit, 'context'>; context: BrowseHit['context'] } | undefined;
@@ -58,6 +63,7 @@ export function parseReadRecordings(args: unknown): ReadRecordings {
 
 /** Per-question opaque IDs; generic listing, chronological reads and representative previews. */
 export class RecordingBrowser {
+  private readonly levels = new Map<string, number[]>();
   private readonly sources = new Map<string, BrowseSource>();
   private readonly ids = new Map<string, string>();
   private readonly sessions = new Map<string, string>();
@@ -113,6 +119,17 @@ export class RecordingBrowser {
       for (const group of byDate.values()) if (group[index]) files.push(group[index]);
     }
     const selected = files.slice(input.offset, input.offset + input.limit);
+    if (this.io.openingLevels) {
+      const pending = selected.filter(file => !this.levels.has(file.file)).slice(0, 12 - this.levels.size);
+      for (let i = 0; i < pending.length; i += 2) {
+        this.io.checkAbort();
+        await Promise.all(pending.slice(i, i + 2).map(async file => {
+          const levels = await this.io.openingLevels!(file).catch(() => []);
+          this.io.checkAbort();
+          this.levels.set(file.file, levels);
+        }));
+      }
+    }
     const page = selected.length ? await this.read({ recordingIds: selected.map(file => this.idFor(file)), startSeconds: 0,
       endSeconds: input.endSeconds, offset: 0, limitPerRecording: input.cuesPerRecording }) :
       { recordings: [], total: 0, nextOffset: null, limited: this.io.limited() };
@@ -168,7 +185,11 @@ export class RecordingBrowser {
         const indices = cues.flatMap((cue, index) => cue.seconds >= input.startSeconds && (input.endSeconds === null || cue.seconds <= input.endSeconds) ? [index] : []);
         for (const index of indices.slice(input.offset, input.offset + input.limitPerRecording)) {
           const stored = this.io.register(file!, index);
-          if (stored) entry.preview.push({ ...stored.hit, excerpt: stored.hit.excerpt.slice(0, 160), context: [] }); else result.limited = true;
+          const levels = this.levels.get(file!.file);
+          const audio = levels?.length ? openingSignal(levels, cues[index].seconds,
+            cues.slice(index + 1, index + 81).map(cue => cue.seconds)) : undefined;
+          if (stored) entry.preview.push({ ...stored.hit, excerpt: stored.hit.excerpt.slice(0, 160), context: [],
+            ...(audio ? { audio } : {}) }); else result.limited = true;
         }
         entry.nextCueOffset = input.offset + input.limitPerRecording < indices.length ? input.offset + input.limitPerRecording : null;
         result.limited ||= entry.nextCueOffset !== null;

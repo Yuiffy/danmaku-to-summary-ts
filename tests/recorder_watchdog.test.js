@@ -7,7 +7,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const {
   DEFAULTS, RecorderWatchdog, normalizeConfig, sameExecutable, safeError,
-  launchRecorder, observeProcesses, runHelper, acquireLock
+  launchRecorder, observeProcesses, runHelper, acquireLock, restoreWatchdog, writeJson, readJson
 } = require('../scripts/recorder_watchdog');
 
 const executablePath = 'C:\\Recorder\\BililiveRecorder.WPF.exe';
@@ -49,6 +49,48 @@ test('a healthy existing recorder is neither restarted nor announced repeatedly'
   assert.equal(f.guard.state.phase, 'healthy');
   assert.equal(f.launches.length, 0);
   assert.equal(f.messages.length, 0);
+});
+
+test('damaged watchdog history blocks restarts until verified stability and preserves one warning', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-damaged-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const state = path.join(directory, 'guard.json');
+  const bytes = Buffer.alloc(120);
+  fs.writeFileSync(state, bytes);
+  const f = fixture();
+  const deps = { now: f.guard.now, launch: f.guard.launch, notify: f.guard.notify,
+    control: () => ({ resetToken: 'preexisting' }), save: value => writeJson(state, value) };
+  const first = restoreWatchdog(f.config, { state }, deps);
+  assert.equal(first.state.blocked, true);
+  assert.equal(readJson(state).notices[0].kind, 'state_corrupt');
+  const backup = fs.readdirSync(directory).find(file => file.includes('.corrupt-'));
+  assert.deepEqual(fs.readFileSync(path.join(directory, backup)), bytes);
+  const guard = restoreWatchdog(f.config, { state }, deps);
+  await guard.observe(missing);
+  f.advance(f.config.startupGraceMs + f.config.missingGraceMs);
+  await guard.observe(missing);
+  assert.equal(guard.state.phase, 'manual_action_required');
+  assert.equal(f.launches.length, 0);
+  await guard.flushNotifications();
+  await guard.flushNotifications();
+  assert.equal(f.messages.filter(text => text.includes('状态损坏')).length, 1);
+  await guard.observe(running());
+  assert.equal(guard.state.blocked, true);
+  f.advance(f.config.stableMs);
+  await guard.observe(running());
+  assert.equal(guard.state.blocked, false);
+  assert.equal(guard.state.phase, 'healthy');
+});
+
+test('unknown state versions and IO errors are never silently reset', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-state-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const state = path.join(directory, 'guard.json');
+  writeJson(state, { version: 2 });
+  assert.throws(() => restoreWatchdog(fixture().config, { state }, {}), /version/i);
+  assert.throws(() => restoreWatchdog(fixture().config, { state: directory }, {}));
+  assert.deepEqual(fs.readdirSync(directory), ['guard.json']);
+  assert.deepEqual(readJson(state), { version: 2 });
 });
 
 test('confirmed absence launches once and emits one missing notification', async () => {
@@ -303,6 +345,7 @@ test('Windows native observer and launcher recover a disposable fixture, not the
     process.kill(first.pid);
     await until(() => children.size === 2 && guard.state.phase === 'healthy' && guard.state.lastSeen.pid !== first.pid);
     await guard.flushNotifications();
+    assert.deepEqual(guard.state.notices.map(n => n.kind), ['missing', 'recovered']);
     assert.equal(messages.length, 2);
     const recoveredPid = guard.state.lastSeen.pid;
     stop();

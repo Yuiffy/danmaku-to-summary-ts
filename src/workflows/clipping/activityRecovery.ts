@@ -76,12 +76,26 @@ export function reviewHoldFailure(error: unknown): boolean {
     .test(message);
 }
 
-/** Bounded job retries survive process restart; review holds are successful jobs. */
+/** Keep the individual errors until the queue has classified transport errors and review holds. */
+export function incompleteStages(failures: Map<string, unknown>): Error {
+  const messages = [...failures].map(([name, error]) => [name, error instanceof Error ? error.message : String(error)]);
+  const group = failures.has('own') ? 'Clip' : 'Archive';
+  return Object.assign(new Error(`${group} stages incomplete: ${JSON.stringify(messages)}`), { stageErrors: failures });
+}
+
+/** A held sibling must neither stop independent retries nor spend its own review budget again. */
 export function failedJob(entry: Record<string, any>, error: unknown, now: number): Record<string, any> {
   const attempts = Number(entry.attempts || 0) + 1;
-  const hold = !transientActivityFailure(error) && reviewHoldFailure(error);
+  const held = (reason: unknown) => !transientActivityFailure(reason) && reviewHoldFailure(reason);
+  const stages = (error as { stageErrors?: Map<string, unknown> })?.stageErrors;
+  const priorHolds = entry.attempts > 0 ? entry.heldStages : undefined;
+  const heldStages = stages?.size ? Object.fromEntries([...stages].filter(([, reason]) => held(reason))
+    .map(([name, reason]) => [name, reason instanceof Error ? reason.message : String(reason)])) : priorHolds || {};
+  const hold = stages?.size ? Object.keys(heldStages).length === stages.size : held(error);
   const settled = attempts >= 3 || hold;
-  return { ...entry, attempts, status: settled ? 'failed' : 'pending',
+  const { failureKind: _previousKind, heldStages: _previousHolds, ...rest } = entry;
+  return { ...rest, attempts, status: settled ? 'failed' : 'pending',
+    ...(Object.keys(heldStages).length ? { heldStages } : {}),
     ...(hold ? { failureKind: 'review_hold' } : {}),
     lastError: error instanceof Error ? error.message : String(error),
     updatedAt: new Date(now).toISOString(), nextAttemptAt: now + (attempts === 1 ? 60_000 : 300_000) };
@@ -95,8 +109,9 @@ export interface StageProgress {
 }
 
 export async function resumeStage<T>(state: StageProgress, stage: string,
-  save: (state: StageProgress) => void, run: () => Promise<T>): Promise<T> {
+  save: (state: StageProgress) => void, run: () => Promise<T>, heldStages?: Record<string, string>): Promise<T> {
   if (Object.prototype.hasOwnProperty.call(state.completed, stage)) return state.completed[stage] as T;
+  if (heldStages && Object.prototype.hasOwnProperty.call(heldStages, stage)) throw new Error(heldStages[stage]);
   state.status = 'running'; state.stage = stage; save(state);
   const result = await run();
   state.completed[stage] = result;

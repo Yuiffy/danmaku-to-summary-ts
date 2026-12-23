@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Watch', 'Snapshot', 'Launch', 'SyncCookie')][string]$Mode = 'Snapshot',
+    [ValidateSet('Watch', 'Snapshot', 'Launch', 'CheckRecording', 'SyncCookie')][string]$Mode = 'Snapshot',
     [string]$ProcessName = 'BililiveRecorder.WPF',
     [ValidateRange(1000, 60000)][int]$IntervalMs = 5000
 )
@@ -40,6 +40,56 @@ function Start-RecorderFromSpec($Spec) {
     foreach ($argument in @($Spec.arguments)) { [void]$start.ArgumentList.Add([string]$argument) }
     $launched = [Diagnostics.Process]::Start($start)
     try { return $launched.Id } finally { $launched.Dispose() }
+}
+
+# BililiveRecorder writes beneath the directory containing config.json using
+# <room>_<name>/yyyy_MM_dd. Include yesterday for sessions crossing midnight.
+function Test-RecorderWriting([string]$Root) {
+    $today = [datetime]::Today
+    $cutoff = [datetime]::UtcNow.AddMinutes(-2)
+    $skip = [IO.FileAttributes]::ReparsePoint
+    $days = @(0..2 | ForEach-Object { $today.AddDays(-$_).ToString('yyyy_MM_dd') })
+    $folders = [Collections.Generic.List[IO.DirectoryInfo]]::new()
+    $folders.Add([IO.DirectoryInfo]::new($Root))
+    foreach ($room in $folders[0].EnumerateDirectories('*_*')) {
+        if ($room.Name -notmatch '^\d+_' -or ($room.Attributes -band $skip)) { continue }
+        $folders.Add($room)
+        foreach ($name in $days) {
+            $day = [IO.DirectoryInfo]::new([IO.Path]::Combine($room.FullName, $name))
+            try { $attributes = [IO.File]::GetAttributes($day.FullName) }
+            catch [IO.DirectoryNotFoundException], [IO.FileNotFoundException] { continue }
+            if (($attributes -band [IO.FileAttributes]::Directory) -and -not ($attributes -band $skip)) { $folders.Add($day) }
+        }
+    }
+    $older = [Collections.Generic.List[IO.FileInfo]]::new()
+    foreach ($folder in $folders) {
+        foreach ($file in $folder.EnumerateFiles()) {
+            if ($file.Extension -notin @('.flv', '.mp4', '.mkv', '.ts', '.m4s', '.part') -or ($file.Attributes -band $skip)) { continue }
+            if ($file.LastWriteTimeUtc -ge $cutoff) { return $true }
+            $older.Add($file)
+        }
+    }
+    # NTFS can defer timestamps until close. Only open older files if no
+    # recent write already proved the recorder busy.
+    foreach ($file in $older) {
+        try { $file.Open([IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read).Dispose() }
+        catch [IO.IOException] { return $true }
+    }
+    return $false
+}
+
+if ($Mode -eq 'CheckRecording') {
+    try {
+        $spec = [Console]::In.ReadToEnd() | ConvertFrom-Json
+        if (-not [IO.Path]::IsPathFullyQualified([string]$spec.recorderConfigPath)) { throw 'Expected an absolute path' }
+        $target = (Resolve-Path -LiteralPath $spec.recorderConfigPath).Path
+        $active = Test-RecorderWriting ([IO.Path]::GetDirectoryName($target))
+        Write-Result @{ active = $active }
+    } catch {
+        [Console]::Error.WriteLine('Recorder activity could not be determined.')
+        exit 1
+    }
+    exit 0
 }
 
 if ($Mode -eq 'SyncCookie') {
@@ -83,6 +133,11 @@ if ($Mode -eq 'SyncCookie') {
             $expectedStart = ([datetime]$spec.expectedStartedAt).ToUniversalTime().ToString('o')
             $existing = @(Get-RecorderProcesses $name)
             if ($existing.Count -ne 1 -or $existing[0].pid -ne $spec.expectedPid -or $existing[0].startedAt -ne $expectedStart -or $existing[0].executablePath -ne $executable) { throw 'Recorder process identity changed' }
+            $syncStage = 'check_recording'
+            if (Test-RecorderWriting ([IO.Path]::GetDirectoryName($target))) {
+                Write-Result @{ changed = $false; reason = 'recording_active' }
+                return
+            }
             $recorderConfig.global.Cookie.Value = $newCookie
             # Prepare the entire file before stopping. The candidate and backup
             # stay beside the explicitly configured target for atomic replacement.

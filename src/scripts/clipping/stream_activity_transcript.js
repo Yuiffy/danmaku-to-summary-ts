@@ -66,6 +66,7 @@ async function prepareActivityTranscript({ source, root, directory, duration, tr
                 && fs.existsSync(record.evidencePath) && fileDigest(record.evidencePath) === record.evidenceSha256)) return record;
     }
     if (reuseOnly) return { path: source.srtPath, sha256: source.srtSha256, mode: 'source_srt', timingReliable: false, reason };
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error('Invalid recording duration for activity transcript timing repair');
     fs.mkdirSync(folder, { recursive: true });
     const audioPath = path.join(folder, 'SOURCE.wav');
     console.log(`[activity] ${reason}: 从原音频重建临时转写，保留原 SRT`);
@@ -74,11 +75,15 @@ async function prepareActivityTranscript({ source, root, directory, duration, tr
         '-af', 'aresample=async=1:first_pts=0,apad', '-t', String(duration),
         '-c:a', 'pcm_s16le', audioPath], { ffmpegPath, stage: '活动转写时间轴修复', timeoutMs: 900000 });
     const audioDuration = await (probe || probeMediaDuration)(audioPath, resolveFfprobePath(ffmpegPath));
-    if (Math.abs(audioDuration - duration) > .25) throw new Error('Decoded activity audio timeline differs from the recording; cannot repair by guessing an offset');
+    if (!Number.isFinite(audioDuration) || Math.abs(audioDuration - duration) > .25) throw new Error('Decoded activity audio timeline differs from the recording; cannot repair by guessing an offset');
+    settings.asr.paraformer.subtitle_media_duration_s = duration;
     const result = await (transcribe || asr.transcribeParaformer)(audioPath, settings, {
         resolvedBackend: { backend: 'paraformer', reason: 'activity_transcript_timing_repair' } });
-    const segments = asr.normalizeAsrResult(result).segments;
-    if (!segments.length || segments.some(s => s.start < 0 || s.end > duration + .25)) throw new Error('Activity transcript timing repair returned invalid coverage');
+    // Paraformer already set display durations. A second minimum here can extend the final cue past EOF.
+    const segments = asr.normalizeAsrResult(result, { min_duration: 0 }).segments;
+    const invalid = segments.find(s => s.start < 0 || s.start >= duration || s.end > duration + .25);
+    if (!segments.length || invalid) throw new Error('Activity transcript timing repair returned invalid coverage: '
+        + (invalid ? `cue ${invalid.start}–${invalid.end}s, recording ${duration}s` : 'empty transcript'));
     asr.writeSrt({ ...result, segments }, srtPath, { ...asr.getSubtitleConfig(root), write_evidence: true,
         proofreading: { enabled: false }, corrections: {} });
     const evidencePath = require('../asr/evidence_sidecar').evidencePath(srtPath);

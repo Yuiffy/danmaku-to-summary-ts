@@ -13,6 +13,10 @@ export function speechTerms(terms: string[], question: string): string[] {
   return [...new Set([...terms, ...extra])];
 }
 
+export function asksHabit(question: string): boolean {
+  return /习惯|偏好|爱好|口味|吃法|喝法|爱吃|爱喝|喜欢吃|喜欢喝|怎么吃|怎么喝|(?:吃|喝).{0,20}(?:剩|留下|不吃|不喝|吃完|喝完|只吃|边边|中间)/u.test(question);
+}
+
 /** Prefer cues answering the requested detail; scores only recall, never establish a fact. */
 export function evidenceScorer(terms: string[], question = ''): (text: string) => number {
   // Overlapping variants (奶茶 / 喝奶茶 / 奶茶数量) are one concept, not three independent matches.
@@ -21,11 +25,13 @@ export function evidenceScorer(terms: string[], question = ''): (text: string) =
     /(杯|次|个|件|首|本|场)数/u.exec(question)?.[1];
   const quantity = unit ? new RegExp(`(?:[0-9]+(?:\\.[0-9]+)?|[零一二两三四五六七八九十百千万]+)(?:多|余|来)?\\s*${unit}`, 'u') : undefined;
   const annual = /\d{4}年|今年|去年|全年|年度/u.test(question);
+  const habit = asksHabit(question);
   const named = /哪家|什么店|哪(?:个|种)?(?:牌子|品牌)|什么(?:牌子|品牌)|店名|叫什么/u.test(question);
   return raw => {
     const text = raw.toLowerCase(), matched = concepts.filter(term => text.includes(term)).length;
     if (!matched) return 0;
-    return matched + (named && /叫|名为|名字|店名|品牌|就是|这家|那家/u.test(text) ? 2 : 0) +
+    const preference = habit && /我.{0,8}(?:喜欢|爱吃|爱喝|每次|习惯|会剩|不吃|不喝)/u.test(text);
+    return matched + (preference ? 3 : 0) + (named && /叫|名为|名字|店名|品牌|就是|这家|那家/u.test(text) ? 2 : 0) +
       (quantity?.test(text) ? 3 + (annual && /今年|去年|前年|全年|一年|年度|年终|\d{4}年/u.test(text) ? 2 : 0) : 0);
   };
 }

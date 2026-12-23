@@ -7,6 +7,27 @@ const { getGameConfig } = require('./stream_game_plan');
 const { mediaSettings } = require('./stream_game_verification');
 
 describe('independent full gameplay timeline', () => {
+  test('a partial FLV scan preserves cached frames and seeks only missing timestamps', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'game-scan-'));
+    try {
+      const samples = Array.from({ length: 13 }, (_, i) => ({ time: i * 120, path: path.join(directory, i + '.jpg') }));
+      const jpeg = await sharp({ create: { width: 480, height: 270, channels: 3, background: '#000000' } }).jpeg().toBuffer();
+      fs.writeFileSync(samples[0].path, jpeg);
+      const scanFlv = jest.fn(async (_source: string, missing: typeof samples) => {
+        for (const frame of missing.slice(0, -1)) fs.writeFileSync(frame.path, jpeg);
+      });
+      const extract = jest.fn(async (args: string[]) => fs.writeFileSync(args.at(-1), jpeg));
+      const options = { mediaPath: 'test.flv', config: {}, extract, scanFlv };
+      await visual.prepareTimelineFrames(samples, options);
+      expect(scanFlv).toHaveBeenCalledWith('test.flv', samples.slice(1));
+      for (const frame of samples) await visual.extractTimelineFrame(frame, options);
+      expect(extract).toHaveBeenCalledTimes(1);
+      expect(extract.mock.calls[0][0][2]).toBe('1440');
+      await visual.prepareTimelineFrames(samples, options);
+      expect(scanFlv).toHaveBeenCalledTimes(1);
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
+
   test('retries zero-output fast seek with preroll at the same evidence timestamp', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'game-frame-retry-'));
     try {

@@ -80,6 +80,14 @@ class BackupRetentionTests(unittest.TestCase):
         (self.day / 'clip.media-retention.json').write_text(json.dumps({'sourceMediaPath': str(self.source)}))
         self.assertEqual(self.sweep()['plannedBytes'], 0)
 
+    def test_recording_root_setting_is_not_a_backup_reference(self):
+        plan = self.day / 'plan.json'
+        for extra, allowed in (({}, True), ({'source': str(self.source)}, False),
+                               ({'directory': str(self.bak)}, False)):
+            plan.write_text(json.dumps({'sourceRoot': str(self.root), **extra}))
+            self.assertEqual(bool(self.sweep()['plannedBytes']), allowed)
+        self.assertFalse(self.sweep(protected_provider=lambda: [str(self.root)])['plannedBytes'])
+
     def test_changed_reference_under_lock_prevents_deletion(self):
         count = 0
 
@@ -108,8 +116,18 @@ class BackupRetentionTests(unittest.TestCase):
         os.utime(self.source, (self.now - 8 * 86400,) * 2)
         self.assertEqual(self.sweep()['plannedBytes'], 0)
 
-    def test_less_than_seven_days_or_nan_is_rejected(self):
-        for days in (0, 6, float('nan')):
+    def test_default_requires_three_full_days_for_both_files(self):
+        for file in (self.source, self.merged):
+            for seconds, eligible in ((3 * 86400 - 1, False), (3 * 86400, True)):
+                os.utime(file, (self.now - seconds,) * 2)
+                self.receipt['outputIdentity'] = retention.recording_identity(self.merged)
+                self.receipt['spans'][0]['identity'] = retention.recording_identity(self.source)
+                self.save_map()
+                self.assertEqual(bool(self.sweep()['plannedBytes']), eligible)
+                self.assertFalse(self.sweep(keep_days=7)['plannedBytes'])
+
+    def test_less_than_three_days_or_nan_is_rejected(self):
+        for days in (0, 2.99, float('nan')):
             with self.assertRaises(ValueError):
                 self.sweep(keep_days=days)
 

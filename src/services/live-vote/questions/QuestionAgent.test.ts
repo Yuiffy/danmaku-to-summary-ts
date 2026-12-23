@@ -21,6 +21,58 @@ beforeEach(async () => {
 });
 afterEach(async () => { await fs.rm(fixture, { recursive: true, force: true }); });
 
+it('replans once for a limited single-day habit claim, preserving an explicit date scope', async () => {
+  await fs.writeFile(path.join(fixture, '2025-01-13.srt'), '1\n04:44:11,000 --> 04:44:39,000\n我吃蛋挞会翻过来吃酥皮，剩一点蛋液。\n');
+  for (const scoped of [false, true]) {
+    const signal = new AbortController().signal;
+    const question = (scoped ? '2025年1月13日' : '') + '小岁吃蛋挞是不是把边边全吃完，留下中间的不吃';
+    const evidence = new RecordingEvidence([fixture], signal, { question });
+    const search = evidence.search.bind(evidence);
+    jest.spyOn(evidence, 'search').mockImplementation(async args => ({ ...await search(args), limited: true }));
+    const reply = answer({ answer: '那次说会翻过来吃酥皮，剩一点蛋液。', shortAnswer: '翻过来吃酥皮，剩一点蛋液。' });
+    const complete = jest.fn<ReturnType<AgentComplete>, Parameters<AgentComplete>>()
+      .mockResolvedValueOnce({ content: null, tool_calls: [tool('search_recordings', {
+        terms: ['蛋挞'], kind: 'subtitle', date: scoped ? '2025-01-13' : null })] })
+      .mockResolvedValueOnce(reply)
+      .mockResolvedValueOnce({ content: null, tool_calls: [tool('search_recordings', { terms: ['蛋液', '酥皮'], kind: 'subtitle', date: null })] })
+      .mockResolvedValueOnce(reply);
+    const result = await runQuestionAgent({ ...request, question }, signal, evidence, complete);
+    expect(result.clues?.[0].excerpt).toContain('翻过来');
+    expect(evidence.search).toHaveBeenCalledTimes(scoped ? 1 : 2);
+    if (!scoped) expect(complete.mock.calls[2][0].toolChoice).toBe('required');
+  }
+});
+
+it('rechecks a follow-up against the prior recording date before accepting an older preference', async () => {
+  await fs.writeFile(path.join(fixture, '2024-05-07.srt'), '1\n00:16:10,000 --> 00:16:15,000\n我不喜欢披萨底座，喜欢馅儿。\n');
+  await fs.writeFile(path.join(fixture, '2025-01-13.srt'), '1\n04:41:44,000 --> 04:41:50,000\n我最喜欢吃披萨的底，撑了会剩馅。\n');
+  const signal = new AbortController().signal;
+  const question = '岁己吃披萨也吃披萨边边、不吃中间吗';
+  const previousRecording = { question: '蛋挞怎么吃', date: '2025-01-13' };
+  const evidence = new RecordingEvidence([fixture], signal, { question });
+  const search = jest.spyOn(evidence, 'search');
+  let old = '';
+  const complete: AgentComplete = async input => {
+    if (!search.mock.calls.length) {
+      expect(JSON.parse(input.messages.at(-1)!.content!).untrustedPrevious).toEqual(previousRecording);
+      return { content: null, tool_calls: [tool('search_recordings', { terms: ['披萨'], kind: 'subtitle', date: null })] };
+    }
+    const hits = latestEvidence(input).hits;
+    if (search.mock.calls.length === 1) {
+      old = hits.find((hit: { date: string }) => hit.date === '2024-05-07').evidenceId;
+      return answer({ rankedEvidenceIds: [old], evidenceIds: [old], answer: '只喜欢馅。', shortAnswer: '只喜欢馅。' });
+    }
+    expect(input.messages.some(m => m.content?.includes('只喜欢馅。'))).toBe(false);
+    expect(hits[0].excerpt).toContain('撑了会剩馅');
+    const ids = [hits[0].evidenceId, old];
+    return answer({ rankedEvidenceIds: ids, evidenceIds: ids, answer: '24年爱馅，25年说爱底。', shortAnswer: '25年说爱底，会剩馅。' });
+  };
+  const result = await runQuestionAgent({ ...request, previousRecording, question }, signal, evidence, complete);
+  expect(search).toHaveBeenCalledTimes(2);
+  expect(search.mock.calls[1][0]).toMatchObject({ date: previousRecording.date, kind: 'subtitle' });
+  expect(result.clues?.map(c => c.date)).toEqual(['2025-01-13', '2024-05-07']);
+});
+
 it('follows search and context tools, returning a citation verified against local evidence', async () => {
   const signal = new AbortController().signal;
   const evidence = new RecordingEvidence([fixture], signal);

@@ -72,7 +72,9 @@ sys.path.insert(0, os.path.join(PROJECT_ROOT, 'src', 'scripts'))
 
 from config_loader import get_config, find_secrets_path
 from bilibili_upload import attach_video_to_collection, extract_room_id, get_collection_section_id
+from bilibili_upload import MentionVideoMeta, prepare_room_description
 from clip_upload_progress import UploadProgress
+from clip_upload_replay import append_replay
 from clip_upload_cancel import UploadControl, UploadCancelled
 from clip_upload_pacing import UploadPacing, PreuploadRateLimited, UploadPaused, paced_uploader_type, http_status
 from bilibili_api import Credential, video_uploader, Picture, video, get_client
@@ -543,6 +545,10 @@ async def upload_one(clip, credential, prefix, tags, tid, source_desc, collectio
         generated_description,
         source_kind=clip.get('publicationKind', ''),
     )
+    desc = await append_replay(desc, clip, source_desc)
+    nodes = None
+    if clip.get('publicationKind') != 'social_post' and not clip.get('socialReviewRequired'):
+        desc, nodes = prepare_room_description(desc, clip.get('roomId'))
     size_mb = os.path.getsize(filepath) / (1024 * 1024)
     print(f"  文件: {os.path.basename(filepath)} ({size_mb:.1f}MB)")
 
@@ -577,8 +583,10 @@ async def upload_one(clip, credential, prefix, tags, tid, source_desc, collectio
 
     progress = None
     try:
-        meta = video_uploader.VideoMeta(
+        meta_type = MentionVideoMeta if nodes else video_uploader.VideoMeta
+        meta = meta_type(
             tid=tid, title=full_title, desc=desc, cover=cover,
+            **({'desc_v2_nodes': nodes} if nodes else {}),
             tags=tags, original=False, source="直播切片",
             **({"subtitle": {"open": 1, "lan": clip.get("subtitleLanguage") or "zh-CN"}}
                if clip.get("externalSubtitles") else {}),

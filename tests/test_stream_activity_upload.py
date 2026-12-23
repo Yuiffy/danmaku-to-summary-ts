@@ -312,10 +312,11 @@ class ActivityUploadTests(unittest.TestCase):
     @patch('bilibili_upload_capabilities.load_cookie', return_value='fixture')
     @patch.object(batch_upload.video_uploader, 'VideoUploader')
     @patch.object(batch_upload.video_uploader, 'VideoUploaderPage')
-    @patch.object(batch_upload.video_uploader, 'VideoMeta')
+    @patch.object(batch_upload, 'MentionVideoMeta')
+    @patch('bilibili_upload._load_mention_cache', return_value={})
     @patch.object(batch_upload.Picture, 'from_file')
     @patch.object(batch_upload, 'validate_video_stream', return_value=(True, ''))
-    def test_multipart_uploader_submits_once_with_all_pages_in_order(self, valid, picture, meta, page, uploader, cookie, capabilities):
+    def test_multipart_uploader_submits_once_with_all_pages_in_order(self, valid, picture, cache, meta, page, uploader, cookie, capabilities):
         self.approved()
         clip = load_upload_manifest(self.manifest)[0]
         uploader.return_value.start = AsyncMock(return_value={'bvid': 'BV1TEST', 'aid': 111})
@@ -326,7 +327,10 @@ class ActivityUploadTests(unittest.TestCase):
         uploader.return_value.start.assert_awaited_once()
         self.assertEqual(uploader.call_args.kwargs['line'], batch_upload.video_uploader.Lines.BDA2)
         self.assertEqual(len(uploader.call_args.kwargs['pages']), 3)
-        self.assertEqual(meta.call_args.kwargs['desc'], self.data['copy']['description'])
+        self.assertEqual(meta.call_args.kwargs['desc'], self.data['copy']['description']
+                         + '\n@岁己SUI  直播间：https://live.bilibili.com/25788785')
+        self.assertIn({'type': 2, 'raw_text': '岁己SUI', 'biz_id': '1954091502'},
+                      meta.call_args.kwargs['desc_v2_nodes'])
         from src.scripts.clip_upload_progress import read_progress
         progress = read_progress(clip)
         self.assertEqual(progress['totalParts'], 3)

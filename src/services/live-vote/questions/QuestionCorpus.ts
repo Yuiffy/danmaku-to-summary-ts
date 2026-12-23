@@ -11,6 +11,7 @@ import { BrowseResult, OpeningResult, parseListRecordings, parseReadRecordings }
 import { parseReadOpenings } from './RecordingOpenings';
 import { parseRecordingCalendar, RecordingCalendar } from './RecordingCalendar';
 import { streamerKnowledge } from './StreamerKnowledge';
+import type { ReactionWindow } from './SpeechReactions';
 import { readLiveOverview } from './LiveOverview';
 
 interface RoomCorpus { room: QuestionRoom; recordings: RecordingEvidence; gifts?: Promise<EvidenceSearchHit[]> }
@@ -109,6 +110,15 @@ export class QuestionCorpus implements QuestionEvidence {
         roomId: corpus.room.roomId, roomName: corpus.room.name,
         preview: entry.preview.map(hit => ({ ...hit, ...this.qualify(corpus, hit), context: this.qualifyContext(corpus, hit.context) })) };
     }) };
+  }
+  async speechReactions(window: ReactionWindow) {
+    const [corpus] = this.corpora;
+    if (this.corpora.length !== 1) return;
+    const summary = await corpus.recordings.speechReactions(window);
+    if (!summary) return;
+    return { ...summary, examples: summary.examples.map(({ chat, subtitle }) => ({
+      chat: this.qualify(corpus, chat), subtitle: subtitle && this.qualify(corpus, subtitle)
+    })) };
   }
   async stats(args: unknown) {
     const rooms = [];

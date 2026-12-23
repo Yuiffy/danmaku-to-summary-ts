@@ -10,10 +10,11 @@ QQ 请求经 `seedance_qq_bridge.py` 的固定 JSON stdin 协议进入同一 `Qu
 调度、规范化与提交预留均保留并跳过 `draft/cancelled/paused`，禁止确认前自动运行。
 
 新 QQ 任务标记 `backend: dreamina-canvas`，由 `seedance_canvas.py` 提交、观察和下载；
-没有该标记的旧任务继续调用原 CLI。QQ 只开放 Fast VIP 和 Mini、720P、4—15秒，
-无参考视频时默认9:16/15秒，有参考视频或 GIF 且未指定成片时长时沿用参考片段时长（取整到秒并限制4—15秒）；
-provider 分别映射到实时验证过的 `seedance_2.0_fast_vip`、`seedance_2.0_mini`。
-有图片时用 `m2v`；无图片／音频时用 `t2v`。最多9图／3音频，声线必须伴随图片。
+没有该标记的旧任务继续调用原 CLI。QQ Canvas 档位由 `seedance_model_caps.CANVAS_MODELS` 单独限制，
+默认 Seedance 2.6 Flash 720P，可选 HappyWan 480P、Fast VIP 480P / 720P、Mini 720P、Kling 4.5 Preview 样片 480P。
+无参考视频时默认9:16/15秒，有参考视频或 GIF 且未指定成片时长时沿用参考片段时长（取整到秒并限制4—15秒）。
+纯文本用 `t2v`，Kling 样片只接受纯文本或一到两张 `first_last_frame` 首尾帧图，不接受音视频参考。
+其余模型有图或视频时用 `m2v`，最多9图、3视频、3音频，合计最多12份，声线必须伴随图片或视频。
 
 project/node/update/submit 与上传 resource 的公开 ID 在任何 provider IO 前写入任务。
 Node ID 遵循 CLI 的 `node_` 加 10 位小写 Crockford Base32 契约；project/update/submit/resource
