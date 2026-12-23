@@ -26,6 +26,8 @@ export function retryFailedBackgroundJob(directory: string, jobId: string, note:
         const next = { ...entry, attempts: 0, status: 'pending', nextAttemptAt: 0, updatedAt: recoveredAt,
             recoveryHistory: [...(entry.recoveryHistory || []), history] };
         delete next.lastError;
+        delete next.heldStages;
+        delete next.failureKind;
         atomicRecordingJson(pending, next);
         fs.unlinkSync(locked);
         return next;

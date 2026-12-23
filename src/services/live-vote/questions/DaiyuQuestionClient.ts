@@ -1,3 +1,4 @@
+import { investigationModel } from './RecordingStats';
 import fetch from 'node-fetch';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { ConfigObject, loadConfigLayers } from '../../../core/config/ConfigLayers';
@@ -84,8 +85,10 @@ export function createLiveQuestionAnswerer(config?: LiveQuestionConfig, botUid?:
     publicSearch = createPublicSearchFactory(config.providerConfigPath, settings.proxy);
   }
   catch { throw new Error('Unable to load daiYu question provider configuration'); }
-  const complete = createDaiyuQuestionCompletion(settings);
+
   return async (request, signal) => {
+    const model = investigationModel(request.question, settings.model);
+    const complete = createDaiyuQuestionCompletion({ ...settings, model });
     const started = Date.now();
     let modelMs = 0, toolMs = 0, modelTurns = 0;
     let status = 'answered';
@@ -106,7 +109,7 @@ export function createLiveQuestionAnswerer(config?: LiveQuestionConfig, botUid?:
     } finally {
       await evidence.close();
       try {
-        console.info('[question query]', JSON.stringify({ roomId: request.roomId, askedAt: request.askedAt,
+        console.info('[question query]', JSON.stringify({ model, roomId: request.roomId, askedAt: request.askedAt,
           searchedRooms: evidence.rooms.map(room => room.roomId), status, elapsedMs: Math.max(0, Date.now() - started), modelMs, toolMs, modelTurns }));
       } catch { /* Diagnostics must not turn an answer into a failed query. */ }
     }

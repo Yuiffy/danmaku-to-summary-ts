@@ -216,6 +216,36 @@ class QQVideoTests(unittest.TestCase):
         task["video_references"] = [str(self.root / "missing.mp4")]
         self.assertEqual(runner.validate_profile(task), "video reference missing")
 
+    def test_qq_canvas_profiles_reach_provider(self):
+        for model, resolution, provider, mode in [
+            ("seedance2.6flash", "720p", "seedance_2.6_flash", "m2v"),
+            ("happywan", "480p", "dreamina_happywan", "m2v"),
+            ("seedance2.0fast_vip", "480p", "seedance_2.0_fast_vip", "m2v"),
+            ("kling4.5preview_draft", "480p", "dreamina_kling_45_preview_draft", "first_last_frame"),
+        ]:
+            with self.subTest(model=model):
+                self.queue = self.root / model / "queue.json"
+                self.queue.parent.mkdir()
+                self.queue.write_text('{"tasks":[]}', encoding="utf-8")
+                self.enqueue(model=model, resolution=resolution, direct=True)
+                task = self.tasks()[0]
+                self.assertEqual(task["video_resolution"], resolution)
+                self.assertIsNone(runner.validate_profile(task))
+                calls, call = self.provider(task)
+                with patch.object(canvas, "cli", side_effect=call):
+                    canvas.submit(task, self.queue)
+                saved = next(args for args in calls if args[:2] == ["node", "create"])
+                self.assertEqual(saved[saved.index("--model") + 1], provider)
+                self.assertEqual(saved[saved.index("--mode") + 1], mode)
+                self.assertEqual(saved[saved.index("--resolution") + 1].lower(), resolution)
+
+    def test_rejects_unsupported_canvas_combinations(self):
+        with self.assertRaises(ValueError):
+            self.enqueue(model="happywan", resolution="720p")
+        with self.assertRaises(ValueError):
+            self.enqueue(model="kling4.5preview_draft", resolution="480p", audio=[str(self.image)])
+        self.assertEqual(self.tasks(), [])
+
     def test_canvas_saves_canonical_profile_and_binds_frozen_references(self):
         task = self.prepared()
         calls, call = self.provider(task)

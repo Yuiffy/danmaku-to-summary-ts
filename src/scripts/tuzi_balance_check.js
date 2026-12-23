@@ -49,10 +49,6 @@ function parseArgs(argv) {
     return options;
 }
 
-function toFwdSlash(s) {
-    return String(s || '').replace(/\\+/g, '/');
-}
-
 async function sendWeChatMarkdown(webhookUrl, content) {
     if (!webhookUrl) {
         console.warn('⚠️ 未配置企业微信 webhookUrl，跳过余额通知');
@@ -135,7 +131,7 @@ async function fetchTuZiSelf(tuziConfig, balanceConfig) {
     let parsed;
     try {
         parsed = JSON.parse(responseText);
-    } catch (error) {
+    } catch {
         throw new Error(`tuZi余额响应不是JSON: ${responseText.slice(0, 300)}`);
     }
     if (parsed && parsed.success === false) {
@@ -162,6 +158,7 @@ function pickUserPayload(data) {
 function pickFirstFiniteNumber(payload, keys) {
     for (const key of keys) {
         const value = payload?.[key];
+        if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) continue;
         const numberValue = Number(value);
         if (Number.isFinite(numberValue)) {
             return numberValue;
@@ -185,7 +182,23 @@ function extractBalance(userPayload) {
     return { quota: NaN, balance: NaN };
 }
 
-async function runBalanceCheck(options = {}) {
+async function readRecorderHealth(config) {
+    const root = path.resolve(__dirname, '../..');
+    const ext = fs.existsSync(path.join(__dirname, 'recorder_health.ts')) ? '.ts' : '.js';
+    const { dailyRecorderHealth } = require('./recorder_health' + ext);
+    const { isMonitorState, isWatchdogState } = require('../services/monitoring/recorderRuntimeState' + ext);
+    const { createBilibiliLoginProbe } = require('../services/admin/BilibiliLoginProbe' + ext);
+    const { readCookieSyncPlan } = require(path.join(root, 'scripts/recorder_cookie_sync'));
+    return dailyRecorderHealth(root, config.bilibili?.danmuRiskControl || {}, {
+        isMonitorState, isWatchdogState, readCookieSyncPlan, probe: createBilibiliLoginProbe(),
+        alive(pid) {
+            if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+            try { process.kill(pid, 0); return true; } catch { return false; }
+        }
+    });
+}
+
+async function runBalanceCheck(options = {}, adapters = {}) {
     const mergedOptions = {
         dryRun: false,
         lowOnly: false,
@@ -194,24 +207,40 @@ async function runBalanceCheck(options = {}) {
         ...options
     };
 
-    const config = configLoader.getConfig();
+    const config = adapters.config || configLoader.getConfig();
     const balanceConfig = getBalanceConfig(config);
-    if (!balanceConfig.enabled) {
+    const daily = !mergedOptions.lowOnly;
+    const includeHealth = daily && (config.bilibili?.danmuRiskControl?.enabled ||
+        fs.existsSync(path.resolve(__dirname, '../../data/runtime/recorder_watchdog.settings.json')));
+    if (!balanceConfig.enabled && !includeHealth) {
         console.log('ℹ️ tuZi余额检查已禁用');
         return { notified: false, skipped: true };
     }
 
     const tuziConfig = getTuZiConfig(config);
     const webhookUrl = config.wechatWork?.webhookUrl || '';
-    const userPayload = pickUserPayload(await fetchTuZiSelf(tuziConfig, balanceConfig));
-    const { quota, balance } = extractBalance(userPayload);
+    let quota = NaN, balance = NaN;
+    if (balanceConfig.enabled) {
+        try {
+            const lookup = adapters.fetchBalance || fetchTuZiSelf;
+            const userPayload = pickUserPayload(await lookup(tuziConfig, balanceConfig));
+            ({ quota, balance } = extractBalance(userPayload));
+        } catch (error) {
+            if (!daily) throw error;
+            console.warn('⚠️ tuZi余额暂时无法查询，继续发送日报');
+        }
+    }
     const threshold = Number.isFinite(balanceConfig.lowBalanceThreshold)
         ? balanceConfig.lowBalanceThreshold
         : 5;
     const isLow = Number.isFinite(balance) && balance <= threshold;
     const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
     const reportDay = shanghaiDay(new Date());
-    const feedbackFailures = readFeedbackFailures({ root: path.resolve(__dirname, '../..'), day: reportDay });
+    let feedbackFailures = [], feedbackReport;
+    try {
+        feedbackFailures = (adapters.readFailures || readFeedbackFailures)({ root: path.resolve(__dirname, '../..'), day: reportDay });
+        feedbackReport = formatFeedbackFailures(feedbackFailures, reportDay);
+    } catch { feedbackReport = '> ⚠️ 暂时无法读取反馈失败记录'; }
 
     console.log(`tuZi checkedAt=${now}, quota=${Number.isFinite(quota) ? quota : 'unknown'}, balance=${formatNumber(balance)}, threshold=${threshold}`);
 
@@ -220,26 +249,35 @@ async function runBalanceCheck(options = {}) {
         return { notified: false, isLow, balance, quota, threshold };
     }
 
-    if (!balanceConfig.notifyOnSuccess && !isLow) {
+    if (!balanceConfig.notifyOnSuccess && !isLow && !includeHealth && Number.isFinite(balance)) {
         console.log('ℹ️ 余额未低于阈值，且 notifyOnSuccess=false，跳过企微通知');
         return { notified: false, isLow, balance, quota, threshold };
     }
 
-    const content = [
-        isLow ? '⚠️ tuZi API余额不足' : '✅ tuZi API余额日报',
-        '',
-        `> 余额: ${formatNumber(balance)} 元`,
-        `> quota: ${Number.isFinite(quota) ? quota : 'unknown'}`,
-        `> 告警阈值: ${formatNumber(threshold)} 元`,
-        mergedOptions.reason ? `> 触发原因: ${String(mergedOptions.reason).slice(0, 500)}` : undefined,
-        '',
-        formatFeedbackFailures(feedbackFailures, reportDay),
-        `> 时间: ${now}`
-    ].filter(Boolean).join('\n');
-
-    if (isLow && !shouldSendLowAlert(balanceConfig, mergedOptions)) {
+    const skippedByCooldown = isLow && !shouldSendLowAlert(balanceConfig, mergedOptions);
+    if (skippedByCooldown && !includeHealth) {
         return { notified: false, isLow, balance, quota, threshold, skippedByCooldown: true };
     }
+    let health;
+    if (includeHealth) {
+        try { health = await (adapters.health || readRecorderHealth)(config); }
+        catch { health = '⚠️ 录播姬巡检执行失败，请核查守护、登录态和弹幕连接'; }
+    }
+    const balanceLines = !balanceConfig.enabled ? [] : !Number.isFinite(balance)
+        ? ['⚠️ tuZi 余额查询失败，余额未知']
+        : [
+            isLow && !skippedByCooldown ? '⚠️ tuZi API余额不足' : 'tuZi API余额日报',
+            `> 余额: ${formatNumber(balance)} 元`,
+            `> quota: ${Number.isFinite(quota) ? quota : 'unknown'}`,
+            `> 告警阈值: ${formatNumber(threshold)} 元`
+        ];
+    const content = [
+        health,
+        ...balanceLines,
+        mergedOptions.reason ? `> 触发原因: ${String(mergedOptions.reason).slice(0, 500)}` : undefined,
+        feedbackReport,
+        `> 时间: ${now}`
+    ].filter(Boolean).join('\n');
 
     if (mergedOptions.dryRun) {
         console.log('--- dry-run notification ---');
@@ -247,8 +285,8 @@ async function runBalanceCheck(options = {}) {
         return { notified: false, isLow, balance, quota, threshold, dryRun: true };
     }
 
-    const sent = await sendWeChatMarkdown(webhookUrl, content);
-    if (sent && isLow) {
+    const sent = await (adapters.send || sendWeChatMarkdown)(webhookUrl, content);
+    if (sent && isLow && !skippedByCooldown) {
         recordLowAlert(balanceConfig);
     }
     console.log(sent ? '✅ tuZi余额通知已发送' : 'ℹ️ tuZi余额通知未发送');
@@ -268,8 +306,8 @@ async function main() {
 }
 
 if (require.main === module) {
-    main().catch(error => {
-        console.error(`❌ tuZi余额检查失败: ${error.message}`);
+    main().catch(() => {
+        console.error('❌ 日报发送失败，请检查网络和企业微信配置');
         process.exit(1);
     });
 }

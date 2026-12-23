@@ -3,6 +3,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { RecordingEvidence } from './RecordingEvidence';
 import { QuestionCorpus } from './QuestionCorpus';
+import { runQuestionAgent } from './QuestionAgent';
+import { formatQuestionAnswer, parseLiveQuestion } from './QuestionPolicy';
 
 let root: string;
 const now = Date.parse('2026-10-18T00:03:00+08:00');
@@ -53,4 +55,29 @@ it('reports no active recording instead of reading a completed stream as live', 
   await fs.utimes(base + '.flv', new Date(now - 120000), new Date(now - 120000));
   const result = await new RecordingEvidence([root], signal(), { roomId: '100', askedAt: now }).recent({ minutes: 10 });
   expect(result).toMatchObject({ hits: [], limited: true, status: 'no_active_recording' });
+});
+
+it('grounds a bare opinion in delayed live subtitles and the last pre-question chat across midnight', async () => {
+  const base = await recording();
+  await fs.writeFile(base + '.live.srt', '1\n00:04:00,000 --> 00:04:02,000\nFace ID\n\n2\n00:08:40,000 --> 00:08:42,000\n为什么是五小时\n');
+  const busy = Array.from({ length: 100 }, (_, n) => `<d p="${310 + n},1,25,1,1,0,22">[哈哈]</d>`).join('');
+  await fs.writeFile(base + '.xml', `<i>${busy}<d p="599,1,25,1,1,0,22">GPT五小时额度</d>
+    <d p="600,1,25,1,1,0,23">@鹿饼 你来评价</d><d p="601,1,25,1,1,0,22">后续话题</d></i>`);
+  const request = { roomId: '100', uid: '23', question: parseLiveQuestion('@鹿饼 你来评价')!, askedAt: now };
+  const config = { enabled: true, providerConfigPath: path.join(root, 'provider.json'), recordingRoots: { '100': [root] } };
+  const controller = signal();
+  const corpus = new QuestionCorpus(config, request, controller);
+  const answer = await runQuestionAgent(request, controller, corpus, async input => {
+    const { hits, coverage } = JSON.parse(input.messages[1].content!);
+    expect(coverage[0].subtitleLagS).toBe(80);
+    expect(hits).toHaveLength(49);
+    expect(JSON.stringify(hits)).not.toMatch(/Face ID|后续话题|你来评价|senderUid/u);
+    expect(hits.slice(-2)).toMatchObject([{ kind: 'subtitle', excerpt: '为什么是五小时' }, { kind: 'danmaku', excerpt: 'GPT五小时额度' }]);
+    const ids = [hits.at(-2).evidenceId, hits.at(-1).evidenceId];
+    return { content: JSON.stringify({ action: 'answer', rankedEvidenceIds: ids, evidenceIds: ids, certainty: 'supported',
+      answer: '五小时一轮，写到一半没额度最扫兴。', shortAnswer: '五小时一轮，写到一半断粮最扫兴' }) };
+  });
+  expect(answer.clues?.map(item => item.kind)).toEqual(['subtitle', 'danmaku']);
+  expect(formatQuestionAnswer(answer, 40)).toContain('五小时');
+  await corpus.close();
 });

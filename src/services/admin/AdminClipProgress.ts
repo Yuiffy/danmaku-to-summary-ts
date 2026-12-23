@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { ClipProgressItem, ClipProgressStatus, clipStages } from '../../core/admin/clipProgress';
 import { AdminError, readText } from './AdminFiles';
-import { readClipVideoMedia, readClipVideos } from './AdminClipArtifacts';
+import { readClipVideoMedia, readClipVideos, readClipWarning } from './AdminClipArtifacts';
 
 const tailBytes = 64 * 1024;
 function json(file: string): any { return JSON.parse(readText(file, 4 * 1024 * 1024)); }
@@ -69,6 +69,7 @@ export function clipProgressItem(snapshot: Snapshot, worker: ClipProgressStatus[
   const status = kind === 'working' ? worker === 'online' && !ownerMismatch ? 'processing' : 'interrupted'
     : kind === 'pending' ? Number(entry.nextAttemptAt) > now ? 'retry_wait' : 'pending' : kind;
   const activity = clipActivity(snapshot.log, updatedAt || enqueuedAt, now);
+  const error = String(entry.lastError || progress?.lastError || entry.error || '').trim().slice(0, 1000) || undefined;
   const latest = activity?.at || updatedAt;
   const steps = payload?.earlyCampaign || progress?.stage === 'earlyCampaign' ? ['earlyCampaign']
     : progress?.stage === 'recordingJob' ? ['recordingJob'] : payload?.activityOptions || progress?.stage === 'activity' ? ['activity']
@@ -79,7 +80,8 @@ export function clipProgressItem(snapshot: Snapshot, worker: ClipProgressStatus[
     steps, completedStages: Object.keys(progress?.completed || {}).filter(stage => Object.hasOwn(clipStages, stage)),
     updatedAt, activity, stale: status === 'interrupted' || !latest || now - Date.parse(latest) > 120_000,
     attempts: Math.max(0, Number(entry.attempts) || 0), nextAttemptAt: timestamp(entry.nextAttemptAt),
-    logAvailable: snapshot.log !== undefined, progressAvailable: !!progress };
+    logAvailable: snapshot.log !== undefined, progressAvailable: !!progress,
+    ...(error ? { error } : {}), retryable: kind === 'failed' };
 }
 
 /** Reads existing owner files only: no queue imports, lock recovery, worker launch or publication. */
@@ -94,6 +96,33 @@ export class AdminClipProgress {
     const directory = path.resolve(this.root, this.options.queueDirectory || process.env.DANMAKU_BACKGROUND_CLIP_QUEUE_DIR
       || raw.directory || path.join(os.tmpdir(), 'danmaku-to-summary-background-clip-queue'));
     return { config, directory };
+  }
+  retry(id: string): { id: string; status: 'pending'; previousError?: string } {
+    if (!/^[a-zA-Z0-9._-]{1,160}$/u.test(id)) throw new AdminError('自动切片任务编号无效');
+    const { directory } = this.location();
+    const failedPath = path.join(directory, `${id}.failed.json`);
+    const pendingPath = path.join(directory, `${id}.pending.json`);
+    if (!fs.existsSync(failedPath)) throw new AdminError('只有已失败的自动切片任务可以手动重试', 409);
+    if (fs.existsSync(pendingPath) || fs.existsSync(path.join(directory, `${id}.working.json`))) {
+      throw new AdminError('该自动切片任务已经在队列中', 409);
+    }
+    const entry = json(failedPath);
+    if (typeof entry.payloadPath !== 'string' || !fs.existsSync(entry.payloadPath)) {
+      throw new AdminError('原始切片任务或录播源不存在，无法重试', 409);
+    }
+    const previousError = String(entry.lastError || '').trim().slice(0, 1000) || undefined;
+    const retryEntry = { ...entry, attempts: 0, nextAttemptAt: 0, lastError: undefined,
+      manualRetryAt: new Date().toISOString(), ...(previousError ? { previousError } : {}) };
+    const temporaryPath = path.join(directory, `.${id}.${process.pid}.retry.tmp`);
+    try {
+      fs.writeFileSync(temporaryPath, JSON.stringify(retryEntry, null, 2), 'utf8');
+      fs.renameSync(temporaryPath, pendingPath);
+      fs.unlinkSync(failedPath);
+    } catch (error) {
+      try { if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath); } catch { /* preserve original error */ }
+      throw error;
+    }
+    return { id, status: 'pending', ...(previousError ? { previousError } : {}) };
   }
   media(id: string, index: string, key: string): string {
     if (!/^[a-zA-Z0-9_-]{1,120}$/u.test(id) || !/^[1-9]\d{0,2}$/u.test(index) || Number(index) > 200 || !/^[a-f0-9]{64}$/u.test(key))
@@ -140,7 +169,10 @@ export class AdminClipProgress {
         const payload = optionalJson(entry.payloadPath), progress = optionalJson(`${entry.payloadPath}.progress.json`);
         const log = typeof entry.logPath === 'string' ? tail(entry.logPath) : undefined;
         const item = clipProgressItem({ id: file.replace(/\.(pending|working|done|failed)\.json$/u, ''), kind, entry, payload, progress, log }, worker, validPid ? workerPid : undefined, now);
-        if (item.stage === 'own' || item.completedStages.includes('own')) item.videos = readClipVideos(payload, config, item.enqueuedAt, now);
+        if (item.stage === 'own' || item.completedStages.includes('own')) {
+          item.videos = readClipVideos(payload, config, item.enqueuedAt, now);
+          item.warning = readClipWarning(payload, config, item.enqueuedAt, now);
+        }
         snapshots.set(file, item);
         return item;
       } catch (error) {

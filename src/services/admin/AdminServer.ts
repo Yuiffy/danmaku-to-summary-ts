@@ -257,6 +257,10 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   });
   app.post('/clips/:id/actions', (req, res) => {
     const id = req.params.id, revision = req.body.revision;
+    if (req.body.action === 'cancel-feedback') {
+      adapters.clips.record(id);
+      res.json(adapters.jobs.cancelFeedback(id, req.body.jobId)); return;
+    }
     if (req.body.action === 'cancel-upload') {
       adapters.clips.record(id);
       res.status(202).json(adapters.jobs.submit(clipCommand(id, req.body))); return;
@@ -342,6 +346,10 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
     if (!adapters.clipProgress) throw new AdminError('自动切片进度尚未配置', 503);
     res.json(adapters.clipProgress.status());
   });
+  app.post('/queues/clips/:id/retry', (req, res) => {
+    if (!adapters.clipProgress) throw new AdminError('自动切片进度尚未配置', 503);
+    res.status(202).json(adapters.clipProgress.retry(req.params.id));
+  });
   app.get('/queues/clips/:id/videos/:index/:key/media', (req, res) => {
     if (!adapters.clipProgress) throw new AdminError('自动切片进度尚未配置', 503);
     res.setHeader('Cache-Control', 'no-store');
@@ -384,6 +392,17 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
     void _next;
     const status = error instanceof AdminError ? error.status : error.type === 'entity.parse.failed' ? 400 : 500;
+    if (status === 500 && !(error instanceof AdminError)) {
+      const route = _req.route?.path;
+      const quota = /SAFE_DELETE_BULK_CONFIRM_REQUIRED/u.test(String(error?.message));
+      const code = quota ? 'SAFE_DELETE_BULK_CONFIRM_REQUIRED' : /^[A-Z_]{2,48}$/u.test(error?.code) ? error.code : 'UNKNOWN';
+      const frame = String(error?.stack).match(/(?:^|[\\/])([\w.-]+\.[jt]s:\d+:\d+)/mu)?.[1];
+      console.error('[admin] request failed', _req.method, route, String(_req.params?.id ?? _req.path.split('/')[2]).match(/^\d+$/u)?.[0], code, frame);
+      if (quota || String(route).endsWith('/source-playback')) {
+        res.status(500).json({ error: quota ? '管理服务清理文件受限，请从生产终端重新注册管理服务' : '原片预览准备失败，请检查原片和缓存目录权限' });
+        return;
+      }
+    }
     res.status(status).json({ error: error instanceof AdminError ? error.message : status === 400 ? '请求 JSON 无效' : '管理操作失败，请检查服务日志' });
   };
   app.use(errorHandler);

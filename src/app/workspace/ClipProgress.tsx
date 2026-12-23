@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { ClipProgressItem, ClipProgressStatus, clipStages } from '../../core/admin/clipProgress';
-import { dateText, statusText, useResource } from './client';
+import { api, dateText, statusText, useResource } from './client';
 import { ProgressPanel } from './ProgressPanel';
 
 function stageText(task: ClipProgressItem): string {
@@ -42,15 +42,23 @@ function since(value: string | undefined, observedAt: string): string {
   return (minutes < 1 ? '不足 1 分钟' : minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`) + '前';
 }
 export function ClipProgress() {
+  const [retrying, setRetrying] = useState(''), [retryError, setRetryError] = useState('');
   const resource = useResource<ClipProgressStatus>('/queues/clips', 5000, true), status = resource.data;
   if (!status) return <section className="upload-global clip-progress" aria-label="自动切片进度"><p>{resource.error ? `自动切片进度读取失败：${resource.error}` : '正在读取自动切片进度…'}</p>{resource.error && <button onClick={resource.refresh}>重新读取</button>}</section>;
   const current = status.queue.find(task => task.status === 'processing' || task.status === 'interrupted');
   const next = status.queue.find(task => task.status === 'pending' || task.status === 'retry_wait');
+  async function retry(task: ClipProgressItem) {
+    setRetrying(task.id); setRetryError('');
+    try { await api(`/queues/clips/${encodeURIComponent(task.id)}/retry`, {}); resource.refresh(); }
+    catch (error) { setRetryError(error instanceof Error ? error.message : '手动重试失败'); }
+    finally { setRetrying(''); }
+  }
   return <ProgressPanel title="自动切片进度" className="clip-progress" state={status.activeJobs ? '正在制作' : current ? '等待恢复' : status.queuedJobs ? '等待处理' : '当前无切片任务'}
     summary={<>{current && <>{current.streamerName} · {stageText(current)}{current.videos ? ` · 初次制作 ${current.videos.processed}/${current.videos.total}${current.stage === 'own' && current.videos.phase === 'final_review' ? ` · 制作方式 ${current.videos.refined}/${current.videos.rendered}` : ''}` : ''}{current.stale ? ' · 记录较旧' : ''}</>}<span>等待 {status.queuedJobs} 场</span></>}
     onRefresh={resource.refresh} notice={<>
     {resource.error && <p className="upload-stale" role="alert">刷新失败，以下为 {dateText(status.observedAt)} 的旧状态：{resource.error}</p>}
     {status.unreadableJobs > 0 && <p className="upload-stale" role="alert">有 {status.unreadableJobs} 条任务记录暂不可读，队列统计可能不完整。</p>}
+    {retryError && <p className="upload-stale" role="alert">{retryError}</p>}
     </>}>
     <dl className="upload-metrics clip-progress-metrics">
       <div><dt>当前场次</dt><dd>{current?.streamerName || '暂无'}</dd><small title={current?.title}>{current?.title || '自动选材、制作与审核在此显示'}</small></div>
@@ -69,7 +77,7 @@ export function ClipProgress() {
       <div className="table-scroll"><table><thead><tr><th>主播 / 场次</th><th>状态 / 阶段</th><th>最近进展</th><th>入队时间</th></tr></thead><tbody>{[...status.queue, ...status.recent].map(task => <tr key={task.id}>
         <td><b>{task.streamerName}</b><p>{task.title}</p><small>直播间 {task.roomId}</small></td>
         <td><span className={`status status-${task.status}`}>{statusText(task.status)}</span><p>{stageText(task)}</p>{task.attempts > 0 && <small>已失败 {task.attempts} 次</small>}</td>
-        <td>{task.videos ? videoText(task) : task.activity?.label || '暂无详细进展'}<small>{dateText(task.activity?.at || task.updatedAt)}{task.stale && task.status === 'processing' ? ' · 记录较旧' : ''}</small>{!task.progressAvailable && <small>阶段记录暂不可读</small>}{!task.logAvailable && <small>详细运行记录暂不可读</small>}{task.videos && task.id !== current?.id && <details><summary>逐条查看成果</summary><VideoResults task={task} /></details>}</td>
+        <td>{task.videos ? videoText(task) : task.activity?.label || '暂无详细进展'}{task.error && <small className="upload-stale">错误：{task.error}</small>}{task.warning && <small className="upload-stale">{task.warning}</small>}<small>{dateText(task.activity?.at || task.updatedAt)}{task.stale && task.status === 'processing' ? ' · 记录较旧' : ''}</small>{!task.progressAvailable && <small>阶段记录暂不可读</small>}{!task.logAvailable && <small>详细运行记录暂不可读</small>}{task.retryable && <button disabled={retrying === task.id} onClick={() => void retry(task)}>{retrying === task.id ? '正在重试…' : '手动重试'}</button>}{task.videos && task.id !== current?.id && <details><summary>逐条查看成果</summary><VideoResults task={task} /></details>}</td>
         <td>{dateText(task.enqueuedAt)}</td>
       </tr>)}</tbody></table>{!status.queue.length && !status.recent.length && <div className="empty">暂无自动切片记录</div>}</div>
       <p className="muted">每 5 秒刷新；近期结果按队列记录更新时间取 3 条已结束任务。选材、制作、审核耗时不同，当前按实际阶段展示。流程结束后，投稿进度请查看投稿队列。读取于 {dateText(status.observedAt)}。</p>

@@ -10,7 +10,7 @@ const DEFAULTS = Object.freeze({ enabled: false, roomIds: ['25788785'], outputDi
     detectionMode: 'summary',
     chunkSeconds: 1800, contextSeconds: 180, maxEvidenceChars: 90000,
     ai: { model: 'gpt-6-luna', timeoutMs: 600000, maxTokens: 16000 },
-    verification: { enabled: true, provider: 'daiYu', apiMode: 'openai_chat', model: 'gpt-6.1-sol', evidenceMethod: 'independent_local_asr',
+    verification: { enabled: true, provider: 'daiYu', apiMode: 'openai_chat', model: 'gpt-6.2-sol', evidenceMethod: 'independent_local_asr',
         localAsr: { sensevoiceModel: 'iic/SenseVoiceSmall', whisperModel: 'deepdml/faster-whisper-large-v3-turbo-ct2', device: 'cuda', chunkSeconds: 8 },
         contextSeconds: 180, maxAudioSeconds: 1200, timeoutMs: 180000,
         boundaryContextSeconds: 45, watchContextVersion: 1, batchMaxEvents: 8, batchMaxAudioSeconds: 600, maxBatchRequests: 3, boundaryTimeoutMs: 60000 },

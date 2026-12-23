@@ -20,7 +20,7 @@ const inbound: QQInbound = { kind: 'group', rawEventType: 'GROUP_AT_MESSAGE_CREA
 test('a full video review survives real transcript checkpoints, admin reads and the next question', async () => {
   let now = at;
   const writer = new QQRecords(root, '900000001', () => now), state = newQQState('900000001');
-  const review = '视频草稿\nprompt：\n' + '镜头展示角色的动作。'.repeat(100);
+  const review = '视频草稿\nprompt：\n' + '镜头展示角色的动作。'.repeat(180);
   expect(publishableQQVideoReview(review)).toBe(review);
   expect(publishableQQAnswer(review)).toBeUndefined();
   const send = jest.fn(async () => {});
@@ -47,6 +47,14 @@ test('transcript answer capacity includes the video review boundary and rejects 
   expect(new AdminQQRecords(root).view({ date: '2026-10-28' }).rows[0].answer).toBe(answer);
   expect(publishableQQVideoReview(answer + '景')).toBeUndefined();
   await expect(writer.write(req, { status: 'sending', answer: answer + '景' })).rejects.toThrow('Invalid QQ transcript');
+});
+
+test('transcript checkpoints preserve every original hash from a packed image request', async () => {
+  const writer = new QQRecords(root, '900000001', () => at), request = qqRequest(inbound, at)!;
+  const sourceHashes = Array.from({ length: 40 }, (_, index) => index.toString(16).padStart(64, '0'));
+  const image = { sha256: 'a'.repeat(64), prompt: 'packed scene', sourceHashes, format: 'gif' as const };
+  await writer.write(request, { status: 'sending', answer: '图片已生成', model: 'gpt-image-2.5-sunburst', image });
+  expect(new AdminQQRecords(root).view().rows[0].image).toEqual(image);
 });
 
 test('durable question and answer survive new reader, with filters and no raw identifiers', async () => {

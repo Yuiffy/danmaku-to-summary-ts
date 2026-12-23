@@ -845,6 +845,15 @@ function removeOverlappingClips(clips = [], toleranceSeconds = 0) {
     return selected.sort((a, b) => Number(a.start) - Number(b.start));
 }
 
+function buildFallbackCandidates(fallbackCandidates, localCandidates, parsed, danmaku, config, totalDuration, emotionAnalysis) {
+    if (fallbackCandidates !== localCandidates) return fallbackCandidates;
+    return buildCandidateWindows(parsed, danmaku, {
+        ...config,
+        mergeGapSeconds: Math.min(Number(config.mergeGapSeconds) || 45,
+            Math.max(0, Number(config.fallbackMergeGapSeconds) || 25))
+    }, totalDuration, emotionAnalysis);
+}
+
 function filterClipsBySelection(clips, selectedIndices = null) {
     if (!Array.isArray(selectedIndices) || selectedIndices.length === 0) return clips;
     const wanted = new Set(selectedIndices.map(value => Number(value)).filter(Number.isFinite));
@@ -853,6 +862,7 @@ function filterClipsBySelection(clips, selectedIndices = null) {
 
 module.exports = {
     filterClipsBySelection,
+    buildFallbackCandidates,
     timeStringToSeconds,
     clamp,
     getEmotionEvidenceForWindow,

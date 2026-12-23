@@ -368,21 +368,50 @@ function expandSparseTimeline(selected, reviewedRanges, samples, localEvidence, 
     return ranges;
 }
 
+async function validTimelineFrame(frame) {
+    try {
+        const info = await sharp(frame.path).metadata();
+        return info.format === 'jpeg' && info.width === 480 && info.height === 270;
+    } catch { return false; }
+}
+
+async function scanFlv(mediaPath, frames) {
+    const { execFile } = require('node:child_process');
+    const { resolvePythonBin } = require('./python_bin');
+    const script = path.join(__dirname, '../python/game_timeline_frames.py');
+    const python = resolvePythonBin('python');
+    await new Promise((resolve, reject) => {
+        const child = execFile(python, [script, mediaPath], { windowsHide: true, timeout: 600000 },
+            error => error ? reject(error) : resolve());
+        // A missing optional decoder can close stdin before the list is written.
+        child.stdin.on('error', () => {});
+        child.stdin.end(JSON.stringify(frames));
+    });
+}
+
+async function prepareTimelineFrames(samples, options) {
+    if (!/\.flv$/iu.test(options.mediaPath) || (options.extract && !options.scanFlv)) return;
+    const missing = [];
+    for (const frame of samples) if (!await validTimelineFrame(frame)) missing.push(frame);
+    if (missing.length < 12) return;
+    const started = Date.now();
+    try {
+        await (options.scanFlv || scanFlv)(options.mediaPath, missing);
+    } catch (error) {
+        console.warn('[GAME_VISUAL] FLV scan failed, using exact seeks for missing frames:', error.message);
+    }
+    console.log(`[GAME_VISUAL] FLV scan: ${missing.length} requested in ${Date.now() - started}ms`);
+}
+
 async function extractTimelineFrame(frame, options) {
-    const valid = async () => {
-        try {
-            const info = await sharp(frame.path).metadata();
-            return info.format === 'jpeg' && info.width === 480 && info.height === 270;
-        } catch { return false; }
-    };
-    if (await valid()) return;
+    if (await validTimelineFrame(frame)) return;
     const run = options.extract || runFfmpeg;
     const settings = { ffmpegPath: options.config.audio?.ffmpeg?.path || 'ffmpeg',
         threads: 1, stage: '整场游戏画面检查', timeoutMs: 180000 };
     const tail = ['-frames:v', '1', '-vf', 'scale=480:270', '-q:v', '4', frame.path];
     try {
         await run(['-y', '-ss', String(frame.time), '-i', options.mediaPath, ...tail], settings);
-        if (await valid()) return;
+        if (await validTimelineFrame(frame)) return;
         // A successful fast seek can decode zero frames near a damaged final GOP.
         // Decode preroll, then seek to the SAME source time; never substitute a nearby image.
         const preroll = Math.min(10, frame.time);
@@ -391,7 +420,7 @@ async function extractTimelineFrame(frame, options) {
     } catch (error) {
         throw new Error(`Game timeline frame at ${frame.time} seconds: ${error.message}`, { cause: error });
     }
-    if (!await valid()) throw new Error(`Missing game timeline frame at ${frame.time} seconds after exact-time retry`);
+    if (!await validTimelineFrame(frame)) throw new Error(`Missing game timeline frame at ${frame.time} seconds after exact-time retry`);
 }
 
 async function auditGameTimeline(plan, options, config, files) {
@@ -426,6 +455,7 @@ async function auditGameTimeline(plan, options, config, files) {
     for (let time = 0; time < plan.duration - .5; time += interval) times.push(time);
     times.push(Math.max(0, plan.duration - .5));
     const samples = times.map((time, i) => ({ index: i + 1, time, path: path.join(scratch, `frame-${String(i + 1).padStart(4, '0')}.jpg`) }));
+    await prepareTimelineFrames(samples, options);
     for (const frame of samples) {
         await extractTimelineFrame(frame, options);
         if (frame.index % 16 === 0) console.log(`[GAME_VISUAL] ${plan.recordedAt} ${frame.index}/${samples.length} frames`);
@@ -540,5 +570,5 @@ function reconcileTimeline(plan, timeline) {
     for (const event of plan.events) if (!used.has(event.id)) events.push({ ...event, visualMismatch: true });
     return mergeEvents(events).map(event => ({ ...event, visualWindow: events.find(e => e.gameId === event.gameId && e.start === event.start)?.visualWindow }));
 }
-module.exports = { parseTimeline, parseSampleReview, resolveUncertainSamples, auditGameTimeline, reconcileTimeline, extractTimelineFrame,
+module.exports = { parseTimeline, parseSampleReview, resolveUncertainSamples, auditGameTimeline, reconcileTimeline, extractTimelineFrame, prepareTimelineFrames,
     selectVisualReviewSamples, expandSparseTimeline, sessionAnchorIds, anchorClause, anchorGameId };

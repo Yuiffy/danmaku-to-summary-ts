@@ -144,7 +144,8 @@ function rankResponseFormat(candidates) {
 function detailResponseFormat(candidates, cueIds) {
     const string = { type: 'string' }, strings = { type: 'array', items: string };
     const properties = { candidateIndex: { type: 'integer', enum: candidates.map(c => Number(c.index)) },
-        startCueId: string, endCueId: string, topicEditPlan: require('./topic_edit_plan').planSchema(cueIds), title: string, coverText: string, description: string, reason: string,
+        startCueId: string, endCueId: string, topicEditPlan: require('./topic_edit_plan').planSchema(cueIds),
+        titleOptions: { type: 'array', minItems: 3, maxItems: 3, items: string }, title: string, coverText: string, description: string, reason: string,
         tags: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 30 }, maxItems: 6 },
         evidenceCueIds: strings, evidenceDanmakuIds: strings,
         sourceKind: { type: 'string', enum: ['live_speech', 'recount', 'playback', 'audience', 'uncertain'] }, score: { type: 'number' } };
@@ -230,15 +231,18 @@ async function rankThenEdit(candidates, parsed, danmaku, info, config, rootConfi
     const slots = Math.max(1, Math.min(8, Number(config.ai.rankThenEdit?.detailConcurrency) || 3));
     const results = new Array(groups.length); let next = 0;
     const batches = new Array(groups.length);
+    const queuedAt = performance.now();
     await Promise.all(Array.from({ length: Math.min(slots, groups.length) }, async () => {
         while (next < groups.length) {
             const index = next++, group = groups[index];
+            const startedAt = performance.now();
             const local = { errors: [], requests: [] };
             const detailed = await refine(group, parsed, danmaku, info, { ...config, maxClips: group.length }, rootConfig,
                 local, streamerName, { phase: `detail-${index + 1}`, selectedOnly: true });
             results[index] = detailed.map(clip => ({ ...clip, score: selectedById.get(String(clip.candidateIndex)).score,
                 globalSelection: selectedById.get(String(clip.candidateIndex)) }));
             batches[index] = { phase: `detail-${index + 1}`, candidateIds: group.map(c => c.index), accepted: detailed.length,
+                queuedMs: Math.round(startedAt - queuedAt), elapsedMs: Math.round(performance.now() - startedAt),
                 rejected: local.validation?.rejected || [], errors: local.errors };
             for (const candidate of group) {
                 if (!detailed.some(clip => String(clip.candidateIndex) === String(candidate.index))

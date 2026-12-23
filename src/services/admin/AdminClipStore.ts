@@ -31,7 +31,12 @@ export class AdminClipStore {
       id: Number(clip.id), title: `${clip.prefix || ''}${clip.title || ''}`, status: clip.status || 'review',
       roomId: String(clip.roomId || ''), streamerName: clip.streamerName || '', start: String(clip.start || ''),
       duration: String(clip.duration || ''), pendingCut: !!clip.pendingCut,
-      issues: [...(clip.reviewIssues || []), ...(clip.failureReason ? [String(clip.failureReason).split('\n').filter(Boolean).slice(-1).join('').slice(0, 500)] : [])], updatedAt: clip.updatedAt || clip.createdAt || ''
+      issues: [...(clip.reviewIssues || []).map((issue: string) => {
+        if (issue === 'clip public copy is pending; generate and review publishing copy before upload') return '投稿文案待生成或核对，请在投稿前确认';
+        if (issue === 'selection_rejected:topic_boundary_incomplete') return '自动选材未通过：话题开头或结尾可能不完整，请预览原片核对范围';
+        if (issue === 'subtitle_revision_needs_render') return '字幕修改后需要重新制作成片';
+        return issue;
+      }), ...(clip.failureReason ? [String(clip.failureReason).split('\n').filter(Boolean).slice(-1).join('').slice(0, 500)] : [])], updatedAt: clip.updatedAt || clip.createdAt || ''
     };
   }
   list(query: { search?: string; status?: string; room?: string; page?: string; feedbackStatus?: string }, feedbackStatusFor?: (id: string) => string | undefined): any {

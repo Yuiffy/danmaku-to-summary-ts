@@ -23,7 +23,7 @@ export function withQQReferenceTools(session: QQImageToolSession | undefined, re
     '询问知道哪些参考图、角色或别称时用list_image_references，空query列全部，page从1开始；也可按人名筛选。' +
     '目录及原图由服务端按工具结果交付，最终简短说明即可，不删减目录、别称或声称已生成。一次艾特最多交付一页目录或一张原图；有更多页时告知页数和翻页说法，不连续调用覆盖本页。' +
     '原图可能是含多个角色的整张设定表，不裁剪；想要未收录的图就如实说明。', tools: [...session?.tools || [],
-    { name: 'list_image_references', description: '展示已收录的全部参考图名称、角色衣装归属和所有别称，支持分页或按人名筛选。结果由服务端完整发送，不受普通回答300字限制；不生成图片。',
+    { name: 'list_image_references', description: '展示已收录的全部参考图名称、角色衣装归属和所有别称，支持分页或按人名筛选。结果由服务端完整发送，不受普通回答字数限制；不生成图片。',
       parameters: { type: 'object', additionalProperties: false, properties: { query: { type: 'string', maxLength: 80 },
         page: { type: 'integer', minimum: 1 } }, required: ['query', 'page'] },
       execute: async args => {

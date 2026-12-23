@@ -4,6 +4,7 @@ import { getLogger } from '../../core/logging/LogManager';
 import { ConfigProvider } from '../../core/config/ConfigProvider';
 import { WeChatWorkNotifier } from '../notification/WeChatWorkNotifier';
 import { RecorderLogEvent, RecorderLogSnapshot, recorderLogSource } from '../monitoring/RecorderLogSource';
+import { isMonitorState, readRuntimeState } from '../monitoring/recorderRuntimeState';
 
 interface Incident {
   kind: 'api' | 'connection';
@@ -63,24 +64,30 @@ export class DanmuRiskControlMonitor {
 
   private async load(): Promise<void> {
     if (this.state) return;
+    let saved: ReturnType<typeof readRuntimeState>;
     try {
-      const state = JSON.parse((await fs.readFile(this.statePath, 'utf8')).replace(/^\uFEFF/, ''));
-      if (state.version !== 1 || !Number.isFinite(state.cursorAt) || !Array.isArray(state.cursorIds) ||
-          !state.incidents || !Array.isArray(state.outbox)) throw new Error('invalid state');
-      this.state = state;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('日志监控状态文件不可用，暂停通知以避免重复告警');
-      // Do not replay historical -352/recovery pairs on first installation.
-      this.state = { version: 1, cursorAt: Date.now(), cursorIds: [], incidents: {}, outbox: [] };
-      await this.save();
+      saved = readRuntimeState(this.statePath, isMonitorState);
+    } catch {
+      throw new Error('日志监控状态文件不可用，暂停通知以避免重复告警');
     }
+    if (saved.status === 'ok') { this.state = saved.value as MonitorState; return; }
+    // Never replay historical -352/recovery pairs after losing the cursor.
+    const now = Date.now();
+    this.state = { version: 1, cursorAt: now, cursorIds: [], incidents: {}, outbox: [] };
+    if (saved.status === 'corrupt') this.state.outbox.push({
+      id: 'monitor-state:' + now,
+      content: `⚠️ 录播姬弹幕监控状态损坏\n\n${this.time(now)} 已保留损坏文件并重新开始监控。此前的断线可能漏报，请核查房间连接和弹幕文件。`
+    });
+    await this.save();
   }
 
   private async save(): Promise<void> {
     await fs.mkdir(path.dirname(this.statePath), { recursive: true });
     const temporary = `${this.statePath}.${process.pid}.tmp`;
-    await fs.writeFile(temporary, JSON.stringify(this.state, null, 2) + '\n', 'utf8');
-    await fs.rename(temporary, this.statePath);
+    try {
+      await fs.writeFile(temporary, JSON.stringify(this.state, null, 2) + '\n', { encoding: 'utf8', flush: true });
+      await fs.rename(temporary, this.statePath);
+    } finally { await fs.unlink(temporary).catch(() => {}); }
   }
 
   private async check(): Promise<void> {

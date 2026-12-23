@@ -110,6 +110,29 @@ function readArtifacts(payload: any, config: any, since: string | undefined, now
     phase: progress.status === 'complete' ? 'final_review' : 'production', items };
   return { videos, mediaFiles };
 }
+
+export function readClipWarning(payload: any, config: any, since: string | undefined, now: number): string | undefined {
+  const media = payload?.originalMediaPath;
+  if (typeof media !== 'string' || !since) return undefined;
+  const settings = config.ownStreamClips || {};
+  let parent = path.dirname(path.resolve(media));
+  if (settings.archiveSourceRoot && settings.activeOutputRoot) {
+    const relative = path.relative(path.resolve(settings.archiveSourceRoot), parent);
+    if (relative === '' || !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)) {
+      parent = path.resolve(settings.activeOutputRoot, relative);
+    }
+  }
+  const root = path.join(parent, settings.outputDirName || 'own_stream_fun_clips');
+  if (!hasClipDirectory(root)) return undefined;
+  const session = ownClipDirectory(root, media), directory = hasClipDirectory(session) ? session : root;
+  const plan = read(path.join(directory, 'PLAN.json'));
+  if (!sameFile(plan?.source?.media, media) || !Number.isFinite(Date.parse(plan?.generatedAt))
+    || Date.parse(plan.generatedAt) < Date.parse(since) || Date.parse(plan.generatedAt) > now) return undefined;
+  const ai = plan.aiStatus || {};
+  if (!ai.usedFallback && !ai.errors?.length && !ai.fallbackReason) return undefined;
+  const detail = String(ai.fallbackReason || ai.errors?.[0] || 'AI选材未完成').replace(/\s+/gu, ' ').trim().slice(0, 240);
+  return `选材降级：全局排序未完成，已保留候选供审核${detail ? `（${detail}）` : ''}`;
+}
 export function readClipVideos(payload: any, config: any, since: string | undefined, now: number): ClipProgressItem['videos'] {
   return readArtifacts(payload, config, since, now)?.videos;
 }

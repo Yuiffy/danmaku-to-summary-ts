@@ -39,6 +39,7 @@ const DEFAULT_OWN_STREAM_CLIPS_CONFIG = {
     prePaddingSeconds: 18,
     postPaddingSeconds: 26,
     mergeGapSeconds: 45,
+    fallbackMergeGapSeconds: 25,
     // Local signal window construction only; AI selections use complete source-backed topics.
     maxClipSeconds: 210,
     minClipSeconds: 35,

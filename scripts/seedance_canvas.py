@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from seedance_queue_store import QueueStore
 
-MODELS = {"seedance2.0fast_vip": "seedance_2.0_fast_vip", "seedance2.0mini": "seedance_2.0_mini"}
+from seedance_model_caps import CANVAS_MODELS, canvas_mode
 
 
 class CanvasRejected(RuntimeError):
@@ -151,9 +151,12 @@ def submit(task, queue):
                 prompt = prompt.replace(f"@{kind} {index + 1}", "{{res:" + ids[index] + "}}")
         if len(prompt) > 4000:
             raise CanvasRejected("prompt_too_long")
+        model = task["model_version"]
+        resolution = task.get("video_resolution", "720p")
         args = ["node", "create", "video", "--project-id", project, "--node-id", node,
-                "--update-id", config["updateId"], "--title", "QQ视频", "--mode", "m2v" if image_ids or video_ids else "t2v",
-                "--prompt", prompt, "--model", MODELS[task["model_version"]], "--resolution", "720p",
+                "--update-id", config["updateId"], "--title", "QQ视频", "--mode", canvas_mode(model, image_ids, video_ids, audio_ids),
+                "--prompt", prompt, "--model", CANVAS_MODELS[model][0],
+                "--resolution", resolution.upper() if model == "happywan" else resolution,
                 "--duration", str(task["duration"]), "--ratio", task["ratio"], "--count", "1"]
         for resource in image_ids + audio_ids + video_ids:
             args.extend(["--ref", "res:" + resource])

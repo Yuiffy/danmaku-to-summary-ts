@@ -7,10 +7,10 @@ import { AdminPreUploadPeerCoverage } from './AdminPreUploadPeerCoverage';
 
 const roots: string[] = [];
 function fixture(api: any, now: number | (() => number) = 1_800_000_000_000,
-  host = { roomId: '25788785', streamerName: '小岁', registry: {} }) {
+  host = { roomId: '25788785', streamerName: '小岁', registry: {} }, filename = 'source.mp4') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pre-upload-peer-')); roots.push(root);
   const assets = path.join(root, 'recordings'); fs.mkdirSync(assets);
-  const media = path.join(assets, 'source.mp4'), srt = path.join(assets, 'source.srt'), metadataPath = path.join(assets, 'clip.json');
+  const media = path.join(assets, filename), srt = path.join(assets, 'source.srt'), metadataPath = path.join(assets, 'clip.json');
   fs.writeFileSync(media, 'media');
   fs.writeFileSync(srt, '1\n00:00:00,000 --> 00:00:01,000\n起因突然出现\n\n2\n00:00:01,000 --> 00:00:02,000\n事情继续发展\n\n3\n00:00:02,000 --> 00:00:03,000\n结果完成收尾\n');
   atomicJson(metadataPath, { source: { mediaPath: media, srtPath: srt }, window: { start: 0, end: 3 }, output: { mediaPath: media, srtPath: srt } });
@@ -124,4 +124,13 @@ it('supports and blocks a confirmed duplicate', async () => {
   expect(result.status).toBe('covered');
   expect(api.has).toHaveBeenCalled();
   expect(f.clips.detail('3354').evidence.preUploadPeerCoverage.status).toBe('covered');
+});
+
+it('recovers a missing room from the checked DDTV source before searching', async () => {
+  const api = apiWithSearch();
+  const f = fixture(api, undefined, { roomId: '', streamerName: '', registry: {
+    host: { roomIds: ['12345'], displayName: '测试主播' }
+  } }, '录制-12345-20260101-090000-001-测试.mp4');
+  expect((await f.gate.check('3354', f.detail, jest.fn(), jest.fn())).status).toBe('original');
+  expect((api.search.mock.calls as any)[0][0]).toBe('测试主播');
 });

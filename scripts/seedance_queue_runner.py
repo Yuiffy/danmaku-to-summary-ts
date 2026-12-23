@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from seedance_model_caps import VALID_MODELS, VALID_RESOLUTIONS, duration_bounds, supported_resolutions
+from seedance_model_caps import CANVAS_MODELS, canvas_mode, VALID_MODELS, VALID_RESOLUTIONS, duration_bounds, supported_resolutions
 from seedance_queue_store import DEFAULT_QUEUE_PATH, QueueStore
 import seedance_canvas
 
@@ -233,11 +233,12 @@ def active_attempt_count(task: Dict[str, Any]) -> int:
 def validate_profile(task: Dict[str, Any]) -> Optional[str]:
     model = resolved_model(task)
     resolution = resolved_resolution(task)
-    if model not in VALID_MODELS:
+    canvas = task.get("backend") == "dreamina-canvas"
+    if model not in (CANVAS_MODELS if canvas else VALID_MODELS):
         return f"unsupported model_version: {model}"
     if resolution not in VALID_RESOLUTIONS:
         return f"unsupported video_resolution: {resolution}"
-    supported = supported_resolutions(model)
+    supported = CANVAS_MODELS[model][1] if canvas else supported_resolutions(model)
     if resolution not in supported:
         values = ", ".join(sorted(supported))
         return f"{model} supports resolutions: {values}"
@@ -248,6 +249,12 @@ def validate_profile(task: Dict[str, Any]) -> Optional[str]:
     images = task.get("reference_images")
     videos = task.get("video_references", [])
     if task.get("backend") == "dreamina-canvas":
+        if not isinstance(images, list):
+            return "invalid image references"
+        try:
+            canvas_mode(model, images, videos, resolved_audio_references(task))
+        except ValueError as error:
+            return str(error)
         durations = task.get("video_durations_ms", [])
         if (not isinstance(videos, list) or len(videos) > 3 or not isinstance(durations, list) or
                 len(videos) != len(durations) or any(type(value) is not int or not 2000 <= value <= 15400 for value in durations) or sum(durations) > 15400):

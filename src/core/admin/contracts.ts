@@ -106,7 +106,7 @@ export interface AdminJob {
   id: string;
   action: string;
   target: string;
-  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted';
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'cancelled';
   createdAt: string;
   updatedAt: string;
   output: string;

@@ -28,6 +28,7 @@ export interface QuestionRequest {
   uid: string;
   question: string;
   askedAt?: number;
+  previousRecording?: { question: string; date: string };
 }
 
 export interface QuestionSource extends DanmakuAttribution {

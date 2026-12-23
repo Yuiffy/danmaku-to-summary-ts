@@ -32,6 +32,29 @@ test('retaining an omitted keep group still requires independent boundary approv
     } finally { generate.mockRestore(); }
 });
 
+test('an invalid extension retries only the rejected candidate and requires fresh independent approval', async () => {
+    const parsed = { segments: [{ start: 0, end: 10, text: '起因' }, { start: 20, end: 30, text: '真正结尾' },
+        { start: 50, end: 60, text: '下一话题' }, { start: 800, end: 807, text: '简短交流' }, { start: 820, end: 830, text: '无关下一句' }] };
+    const approved = id => ({ candidateIndex: id, approved: true, issues: [], requiredEndCueId: '' });
+    const response = (...clips) => ({ text: JSON.stringify({ clips }), meta: {} });
+    const generate = jest.spyOn(generator, 'generateTextWithDaiYu')
+        .mockResolvedValueOnce(response(clip(7, 'G1', 'G1', plan('G1', 'G1', 'G2')), clip(11, 'G4', 'G4', plan('G4', 'G4', 'G5'))))
+        .mockResolvedValueOnce(response({ candidateIndex: 7, approved: false, issues: ['漏掉回答'], requiredEndCueId: 'G999' }, approved(11)))
+        .mockResolvedValueOnce(response(clip(7, 'G1', 'G2', plan('G1', 'G2', 'G3'))))
+        .mockResolvedValueOnce(response(approved(7)));
+    const diagnostics = { requests: [], errors: [] };
+    try {
+        const result = await own.refineCandidatesWithAI([{ index: 7, start: 0, end: 10 }, { index: 11, start: 800, end: 807 }],
+            parsed, [], {}, own.getOwnStreamClipsConfig({}), { ai: { text: { provider: 'daiYu' } } }, diagnostics, '主播', { selectedOnly: true });
+        expect(result.map(c => [c.candidateIndex, c.end, c.boundaryReview.approved])).toEqual([[7, 30, true], [11, 807, true]]);
+        expect(generate).toHaveBeenCalledTimes(4);
+        expect(generate.mock.calls[2][0]).toContain('本组只允许 candidateIndex=7；');
+        expect(generate.mock.calls[2][0]).toContain('漏掉回答');
+        expect(generate.mock.calls[2][0]).not.toContain('G999');
+        expect(diagnostics.errors).toEqual([]);
+    } finally { generate.mockRestore(); }
+});
+
 test('expands only unfinished topic, preserves successful short clip, and refuses shortening known continuation', async () => {
     const parsed = { segments: [{ start: 0, end: 10, text: '起因' }, { start: 150, end: 160, text: '第二个例子还未结束' },
         { start: 400, end: 410, text: '真正结尾' }, { start: 420, end: 430, text: '下一话题' },

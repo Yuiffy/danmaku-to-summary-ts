@@ -1,5 +1,24 @@
 import { QuestionAnswer, unsafeQuestionText } from './QuestionPolicy';
 
+// Consume only references to the current conversation. Leave named subjects to the planner.
+function currentSubject(subject: string): boolean {
+  if (!subject) return true;
+  const rest = subject.replace(/^(?:刚才|刚刚|现在|刚|当前)(?:的)?/u, '')
+    .replace(/^(?:直播间|直播|大家|主播)?(?:在聊|聊|说|讨论)的/u, '')
+    .replace(/^(?:这段|这个|这件|这|那段)/u, '');
+  return rest !== subject && /^(?:话题|内容|事儿|事|问题|观点|发言|讨论|对话)?$/u.test(rest);
+}
+
+export function isLiveOpinion(question: string): boolean {
+  const text = question.normalize('NFKC').replace(/[\s,。.!?、]/gu, '')
+    .replace(/^(?:请问|麻烦|请)?(?:鹿饼)?(?:你)?(?:来|给我|帮忙|帮我)?/u, '')
+    .replace(/(?:吧|啊|呀|呢|呗|嘛|吗|了)$/u, '');
+  const comment = /^(?:评价|锐评|点评|评论|吐槽|评评理|评评|评|怎么看待|怎么看|说两句)(?:一下子?|下|一波|两句|几句|一评)?(.*)$/u.exec(text);
+  if (comment) return currentSubject(comment[1]);
+  const opinion = /^(.*?)(?:你)?(?:来)?(?:怎么看待|怎么看|怎么想|有什么看法|有啥看法|觉得怎么样|说两句|说说你的看法|评价一下|评价|锐评一下)$/u.exec(text);
+  return !!opinion && currentSubject(opinion[1].replace(/^对/u, ''));
+}
+
 const HISTORY = /(?:刚才|刚刚|最近|昨天|以前|上次|说过|玩过|舰礼|提督|总督|统计|平均|多少|多久|开播|开口|黑料|黑点|黑屁|吐槽|查找|找到|根据|结合|基于|按.{0,6}(?:直播|字幕|记录)|发生|经历)/iu;
 const SOCIAL = /(?:温情|温暖|暖心|鼓励|安慰|祝福|打.{0,2}招呼|问.{0,2}好|说.{0,3}晚安|道.{0,2}晚安|你好|晚安|加油)/u;
 export function isSocialQuestion(question: string): boolean { return SOCIAL.test(question) && !HISTORY.test(question); }

@@ -272,16 +272,51 @@ class ActivityUploadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed after review'):
             validate_activity_review(changed)
 
+    def test_catalog_title_context_evidence_is_validated_and_replayed(self):
+        self.srt.write_text('1\n00:00:10,000 --> 00:00:12,000\n唱不唱黑猫呀\n\n'
+                            '2\n00:00:13,000 --> 00:00:15,000\n好久没唱黑猫了\n', encoding='utf-8')
+        digest = hashlib.sha256(self.srt.read_bytes()).hexdigest()
+        lyrics = '作词 : 甲\n可是我是只黑猫\n黑猫在夜里走\n'
+        catalog = {'provider': 'netease', 'id': '1810729667', 'name': '黑猫', 'artists': ['甲'],
+                   'lyrics': lyrics, 'lyricSha256': hashlib.sha256(lyrics.encode('utf-8')).hexdigest(),
+                   'url': 'https://music.163.com/song?id=1810729667'}
+        item = {'activityId': 'a1', 'name': '黑猫', 'method': 'catalog_title_context_match',
+                'titleAlias': {'value': '黑猫', 'matchedWorkKey': '黑猫', 'source': 'recording_summary_hint'},
+                'transcriptPath': str(self.srt), 'transcriptSha256': digest,
+                'catalog': catalog, 'matches': [], 'note': '报幕与目录绑定',
+                'segments': [{'index': 1, 'start': 10.0, 'end': 12.0, 'text': '唱不唱黑猫呀'},
+                             {'index': 2, 'start': 13.0, 'end': 15.0, 'text': '好久没唱黑猫了'}]}
+        self.data['transcript'] = {'path': str(self.srt), 'sha256': digest}
+        activity = self.data['activities'][0]
+        activity.update(start=100, end=200)  # 报幕行须落在活动窗口之外
+        self.data['presentation'] = {'titleEvidence': {'version': 1, 'items': [item]}}
+        from src.scripts.activity_titles_review import check_title_evidence
+        self.assertEqual(check_title_evidence(self.data, {'a1': activity},
+                                              lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()), {'a1': '黑猫'})
+        changed = copy.deepcopy(self.data)
+        changed['presentation']['titleEvidence']['items'][0]['segments'][0]['text'] = '唱别的东西'
+        with self.assertRaisesRegex(ValueError, 'catalog title context differs'):
+            check_title_evidence(changed, {'a1': changed['activities'][0]},
+                                 lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest())
+        item2 = copy.deepcopy(item)
+        item2['matches'] = [{'segmentIndices': [1], 'lyric': '黑猫在夜里走'}]
+        changed2 = copy.deepcopy(self.data)
+        changed2['presentation']['titleEvidence']['items'][0] = item2
+        with self.assertRaisesRegex(ValueError, 'catalog title context evidence'):
+            check_title_evidence(changed2, {'a1': changed2['activities'][0]},
+                                 lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest())
+
     @patch('bilibili_upload_capabilities.fetch_capabilities', return_value={
         'maxParts': 100, 'collectionAllowed': True, 'multipartCollectionAllowed': True, 'externalSubtitlesAllowed': False,
         'maxFileBytes': 16*1024**3, 'maxVideoSeconds': 10800})
     @patch('bilibili_upload_capabilities.load_cookie', return_value='fixture')
     @patch.object(batch_upload.video_uploader, 'VideoUploader')
     @patch.object(batch_upload.video_uploader, 'VideoUploaderPage')
-    @patch.object(batch_upload.video_uploader, 'VideoMeta')
+    @patch.object(batch_upload, 'MentionVideoMeta')
+    @patch('bilibili_upload._load_mention_cache', return_value={})
     @patch.object(batch_upload.Picture, 'from_file')
     @patch.object(batch_upload, 'validate_video_stream', return_value=(True, ''))
-    def test_multipart_uploader_submits_once_with_all_pages_in_order(self, valid, picture, meta, page, uploader, cookie, capabilities):
+    def test_multipart_uploader_submits_once_with_all_pages_in_order(self, valid, picture, cache, meta, page, uploader, cookie, capabilities):
         self.approved()
         clip = load_upload_manifest(self.manifest)[0]
         uploader.return_value.start = AsyncMock(return_value={'bvid': 'BV1TEST', 'aid': 111})
@@ -292,7 +327,10 @@ class ActivityUploadTests(unittest.TestCase):
         uploader.return_value.start.assert_awaited_once()
         self.assertEqual(uploader.call_args.kwargs['line'], batch_upload.video_uploader.Lines.BDA2)
         self.assertEqual(len(uploader.call_args.kwargs['pages']), 3)
-        self.assertEqual(meta.call_args.kwargs['desc'], self.data['copy']['description'])
+        self.assertEqual(meta.call_args.kwargs['desc'], self.data['copy']['description']
+                         + '\n@岁己SUI  直播间：https://live.bilibili.com/25788785')
+        self.assertIn({'type': 2, 'raw_text': '岁己SUI', 'biz_id': '1954091502'},
+                      meta.call_args.kwargs['desc_v2_nodes'])
         from src.scripts.clip_upload_progress import read_progress
         progress = read_progress(clip)
         self.assertEqual(progress['totalParts'], 3)

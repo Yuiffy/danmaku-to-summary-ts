@@ -20,6 +20,21 @@ beforeEach(async () => {
 });
 afterEach(async () => { jest.restoreAllMocks(); await fs.rm(directory, { recursive: true, force: true }); });
 
+it('keeps the action after the keyword and retrieves opposing habits despite many incidental mentions', async () => {
+  for (let i = 1; i <= 20; i++) await fs.writeFile(path.join(root, '2024-01-' + String(i).padStart(2, '0') + '.srt'), srt('边吃披萨边看电视'));
+  await fs.writeFile(path.join(root, '2024-05-07.srt'), srt('我不喜欢吃披萨的底座，我就喜欢各种馅儿。'));
+  await fs.writeFile(path.join(root, '2025-01-13.srt'), ['我最喜欢吃披萨的底', '你吃馅儿我吃底', '我每次会剩很多馅儿',
+    '我吃蛋挞也会剩中间', '主要吃酥皮', '沿着一圈吃', '翻过来吃靠近锡纸的脆皮'].map((line, i) =>
+    srt(line, '00:00:' + (10 + i * 5))).join('\n'));
+  await update();
+  const query = (question: string, term: string) => new QuestionCorpus(runtime.questions, { roomId: '100', question }, signal())
+    .search({ terms: [term], kind: 'subtitle', date: null });
+  const pizza = await query('披萨也吃边边不吃中间吗', '披萨');
+  expect(pizza.hits.slice(0, 2).map(hit => hit.date).sort()).toEqual(['2024-05-07', '2025-01-13']);
+  const egg = await query('蛋挞怎么吃', '蛋挞');
+  expect(egg.hits[0].context).toContainEqual(expect.objectContaining({ evidenceId: expect.any(String), text: '翻过来吃靠近锡纸的脆皮' }));
+});
+
 it('serves the shared skill CLI and bot corpus with Chinese short terms, filters, and verified SC identities', async () => {
   await fs.writeFile(path.join(root, '2024-09-30.srt'), srt('昨天体检，测量身高体重'));
   await fs.writeFile(path.join(root, '2026-06-17.xml'), sc('原作者'));
@@ -123,4 +138,63 @@ it('rebuilds XML cue positions when bot filtering changes and chooses the actual
   expect((await updateRecordingFts(lexical, '100', [root], signal(), '99', undefined, Date.now() + 60000)).updated).toBe(1);
   const result = await queryRecordingEvidence(runtime, { roomId: '100', question: '目标原话最早是谁发的', terms: ['目标原话'], kind: 'danmaku', date: null, expandTop: 0 }, signal());
   expect(result.hits[0]).toMatchObject({ senderName: '最早', time: '00:00:10' });
+});
+
+it('indexes and verifies large XML through the final cue, including fallback and stats', async () => {
+  const date = '2026-06-17', file = path.join(root, date + '.xml');
+  await fs.writeFile(file, sc('原作者').replace('<sc ', ' '.repeat(8 * 1024 * 1024) + '<sc '));
+  const request = { roomId: '100', question: '躺在床上莫名又会想' };
+  const query = { terms: [request.question], kind: 'danmaku' as const, date };
+  const corpus = () => new QuestionCorpus(runtime.questions, request, signal());
+  expect((await corpus().search(query)).hits).toHaveLength(1);
+  expect(await update()).toMatchObject({ updated: 1, complete: true });
+  const result = await queryRecordingEvidence(runtime, { ...request, ...query, expandTop: 1 }, signal());
+  expect(result).toMatchObject({ lexicalStatus: 'ready', indexComplete: true, limited: false });
+  expect(result.hits[0]).toMatchObject({ date, senderName: '原作者' });
+  expect(await corpus().stats({ fromDate: date, toDate: date, kind: 'danmaku', terms: [], gapSeconds: 30 }))
+    .toMatchObject({ rooms: [{ scanned: 1, cues: 1, skipped: 0 }] });
+});
+
+it('still skips XML over 24 MiB and subtitles over 8 MiB', async () => {
+  for (const [extension, limit] of [['xml', 24], ['srt', 8]] as const) {
+    const file = path.join(root, '2026-06-17.' + extension);
+    await fs.writeFile(file, '');
+    await fs.truncate(file, limit * 1024 * 1024 + 1);
+  }
+  expect(await update()).toMatchObject({ files: 2, updated: 0, skipped: 2, complete: false });
+});
+
+it('uses a single audience message to locate a same-session pronoun and its correction', async () => {
+  const stem = path.join(root, '2026-06-17');
+  await fs.writeFile(stem + '.xml', '<i><d p="1,1,25,0,0,0,1,0">小青的果汁是你买的吗</d></i>');
+  await fs.writeFile(stem + '.srt', ['我给她买了苹果果汁', '等等', '我想想', '说错了，是橙子味'].map((t, i) =>
+    srt(t, '00:00:0' + (i + 1))).join('\n'));
+  await fs.writeFile(path.join(root, '2026-06-18.srt'), srt('小青 果汁'));
+  await update();
+  const corpus = new QuestionCorpus(runtime.questions, { roomId: '100', question: '哪次给小青买果汁' }, signal());
+  const input = { terms: ['小青', '果汁'], date: null, kind: 'all' };
+  const result = await corpus.search(input);
+  expect(result.hits[0]).toMatchObject({ date: '2026-06-17', kind: 'subtitle', excerpt: '我给她买了苹果果汁' });
+  expect(result.hits[0].context.some(c => c.text.includes('橙子'))).toBe(true);
+  expect(result.hits.some(h => h.kind === 'danmaku')).toBe(true);
+  expect((await corpus.search({ ...input, date: '2026-06-18' })).hits.every(h => h.date === '2026-06-18')).toBe(true);
+  expect((await corpus.search({ ...input, kind: 'subtitle' })).hits.every(h => h.kind === 'subtitle')).toBe(true);
+});
+
+it('recalls ASR variants without rewriting the transcript or literal queries', async () => {
+  await fs.writeFile(path.join(root, '2026-06-17.srt'), srt('我之前看帕克他跟我打招呼'));
+  await update();
+  const search = (question: string) => new QuestionCorpus(runtime.questions, { roomId: '100', question }, signal())
+    .search({ terms: ['帕可'], date: null, kind: 'subtitle' });
+  expect((await search('什么时候看帕可')).hits[0].excerpt).toContain('帕克');
+  expect((await search('逐字搜帕可')).hits).toHaveLength(0);
+});
+
+it('keeps duration evidence ahead of frequent unrelated mentions', async () => {
+  await fs.writeFile(path.join(root, '2026-06-17.srt'), srt('十个粽子吃了一个月吧，我也不知道'));
+  await fs.writeFile(path.join(root, '2026-06-18.srt'), srt('粽子粽子粽子'));
+  await update();
+  const corpus = new QuestionCorpus(runtime.questions, { roomId: '100', question: '吃粽子持续了多少个月' }, signal());
+  const result = await corpus.search({ terms: ['粽子'], date: null, kind: 'subtitle' });
+  expect(result.hits[0].excerpt).toContain('一个月');
 });

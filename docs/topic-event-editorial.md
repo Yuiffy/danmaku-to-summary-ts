@@ -263,6 +263,10 @@ worker，worker 在上传前重验文件、证据和授权。源录播保留供�
 自动授权；原有待定候选仍需按下文编号流程确认并明确入队。已有投稿保持去重。
 `topic-v1` 与岁己普通片的 `own-stream-v1` 分别验证自己的策略和证据，不能互用。
 
+同一次关键词选段中，预审通过项先按原有重叠规则筛选，再与待复核项一起按源起止时间精确去重。
+同窗优先保留预审通过项，同状态按编辑分数优先、同分按输入顺序保留一项。
+待复核项边界不同时仍可分别查看。被去重项在 `overlap_suppressed` 中记录，不另分配编号。
+
 ## 按编号改词并投稿
 
 用户说“把 123 号待定的不确定词 zzz 改为睡睡睡，然后烧录并投稿”时，执行：
@@ -334,6 +338,8 @@ python src/scripts/clip_upload_registry.py correct --id 123 --from "zzz" --to "�
 反馈投稿在成片和审核均已完成后，若投稿前 B 站同题核查因登录态、搜索、读取或其他平台调用失败而中断，
 该失败只记录为平台不可用，按本次明确的“投”授权继续入队。核查确认存在同题成片，或已有对方字幕但证据不足，
 仍暂停投稿并保留人工核查原因。每天的 tuZi 余额企微日报同时列出当天失败的反馈投稿编号、标题和最近失败原因。
+同一份日报包含录播姬登录、守护和房间弹幕就绪情况。余额查询失败时仍发送其余内容，
+详见 [运行说明](runtime-notes.md)。
 
 文案数字校验支持同一条片内证据中的中文日期与阿拉伯数字日期等价，例如
 “二零二零年十二月”对应“2020年12月”。逐字读出的两位年份加月份（如“二零年
@@ -1217,7 +1223,7 @@ This does not change the configured model, reasoning effort, evidence validation
 or approval gate, and retry-only changes do not invalidate successful model caches.
 
 Maintained configs select `clipTopics.review.modelProfile: "pro"`: daiYu
-`gpt-6.1-sol` → zai `glm-5.3` → deepSeek `deepseek-flash`. Explicit profiles
+`gpt-6.2-sol` → zai `glm-5.3` → deepSeek `deepseek-flash`. Explicit profiles
 override the legacy fixed review model and fallback prohibition. Only a successful
 attempt matching the configured provider, model and protocol passes the route
 check; all source, boundary, attribution and quality checks still apply. DaiYu

@@ -52,13 +52,13 @@ export async function reviewOwnSourceCandidates(clips: Data[], input: OwnSourceR
     const diagnostics = input.diagnostics.sourceReview ||= { version: 1, requests: 0, passed: 0, held: 0 };
     diagnostics.held += held.size;
     const batchSize = Math.max(1, Math.min(4, input.batchSize || 2)), results: Data[] = [];
-    const requestReview = async (batch: Data[], ids: string[], before = 30, after = 30, history: Data[] = []): Promise<Data[]> => {
+    const requestReview = async (batch: Data[], ids: string[], before = 30, after = 30, history: Data[] = [], retried = false): Promise<Data[]> => {
         let reviews: Data[], packetSha256: string | null = null, sourceSnapshot: string | null = null;
         try {
             if (!input.aiEnabled || diagnostics.requests >= (input.maxRequests ?? 32)) throw new Error('切前复核未完成：AI不可用或本场预算已用尽');
             sourceSnapshot = adapters.snapshot();
             const packets = batch.map((clip, index) => ({ clipId: ids[index], start: clip.start, end: clip.end,
-                copy: { title: clip.title, coverText: clip.coverText, description: clip.description },
+                copy: { title: clip.title, titleOptions: clip.titleOptions, coverText: clip.coverText, description: clip.description },
                 sourceKind: clip.grounding?.sourceKind, attribution: clip.attributionReview?.status,
                 speech: input.cues.filter(cue => cue.end > clip.start - before && cue.start < clip.end + after)
                     .map(cue => ({ id: cue.id, start: cue.start, end: cue.end, text: cue.text })),
@@ -92,6 +92,7 @@ export async function reviewOwnSourceCandidates(clips: Data[], input: OwnSourceR
                 'read_context: {"tool":"read_context","beforeSeconds":180,"afterSeconds":300,"reason":"缺少哪段原话"}；各侧最多600秒，只能扩展，最多两次。',
                 'revise_window: {"tool":"revise_window","startCueId":"G1","endCueId":"G9","reason":"如何保留原事件并完整收束"}；仅已提供ID，最多一次。系统重新详细编辑、独立边界和人物审核，再回本步骤复核，尚不渲染。',
                 'hold: {"tool":"hold","reason":"具体为何无法补齐"}；源耗尽或不能用原文解决才保留待核。passed时不可返回工具。已有的工具记录会给出，不能重复修复。',
+                '独立核对选中title与实际保留段，titleOptions仅是对照草案，不能作为证据。若选中标题反转主客体、猜测变事实或依赖已删内容，标为需要审核并说明引用。不要因其他备选本身的问题否决。',
                 '只输出JSON {"reviews":[{"clipId":"s1","status":"passed|needs_review|rejected","checks":{"content":true,"subtitles":true,"policy":true},"issues":[],"boundaryAction":null}] }；passed须所有checks为true且无阻塞。',
                 JSON.stringify({ sourceSha256: input.sourceSha256, campaignContext: input.campaignContext || null, contextSeconds: {before, after}, toolHistory: history, packets })].join('\n');
             if (prompt.length > (input.maxBatchChars || 36000)) {
@@ -107,6 +108,15 @@ export async function reviewOwnSourceCandidates(clips: Data[], input: OwnSourceR
             reviews = parse(response.text, ids);
             if (sourceSnapshot !== adapters.snapshot()) throw new Error('切前复核期间来源已变化');
         } catch (error) {
+            if (!retried && error instanceof Error && error.message === 'Invalid pre-render source review schema'
+                && sourceSnapshot === adapters.snapshot() && diagnostics.requests < (input.maxRequests ?? 32)) {
+                const repaired: Data[] = [];
+                for (const [i, clip] of batch.entries()) {
+                    repaired.push(...await requestReview([clip], [ids[i]], before, after,
+                        [...history, { action: 'schema_retry', reason: '仅重审这一条，严格核对clipId、checks与状态的一致性。' }], true));
+                }
+                return repaired;
+            }
             reviews = ids.map(clipId => ({clipId, status:'unavailable', checks: Object.fromEntries(CHECKS.map(key => [key, false])),
                 issues:[error instanceof Error ? error.message : String(error)]}));
         }

@@ -1,4 +1,26 @@
 type Data = Record<string, any>;
+const SWITCH_PADDING = 15;
+
+// Use a possible new introduction or video selection only to locate evidence in the unheard middle.
+function addVideoSwitchEvidence(event: Data, intervals: Data[], rows: Data[], remaining: number): Data[] {
+  if (event.mediaKind !== 'video' || event.boundaryFeedback || event.end - event.start <= 180
+    || intervals.length !== 2 || !(remaining > 0)) return intervals;
+  const [opening, closing] = intervals;
+  const switches: Data[] = [];
+  const hints = rows.filter(row => row.source === 'audio_transcript' && row.start > opening.end && row.end < closing.start
+    && row.end > row.start && row.end - row.start <= 30
+    && /大家好[，,\s]*我是|(?:换|下|另)一[个条]视频|返回列表|(?:能不能|要不要|还是想)看这个|直接看最后几/u.test(row.text))
+    .sort((a, b) => a.start - b.start);
+  for (const row of hints) {
+    const start = Math.max(opening.end, row.start - SWITCH_PADDING);
+    const end = Math.min(closing.start, row.end + SWITCH_PADDING);
+    if (start < (switches.at(-1)?.end ?? opening.end) || end - start > remaining) continue;
+    switches.push({ start, end });
+    remaining -= end - start;
+    if (switches.length === 2) break;
+  }
+  return [opening, ...switches, closing];
+}
 
 /** Original opening/closing scenes distinguish playback from browsing or a pause. */
 export function watchContextFrameTimes(event: Data, intervals: Data[]): number[] {
@@ -9,6 +31,11 @@ export function watchContextFrameTimes(event: Data, intervals: Data[]): number[]
   if (event.boundaryFeedback) return [...new Set([...outer, event.end,
     Math.max(event.start, event.boundaryFeedback.previousEnd - .25), intervals.at(-1)!.end - .25])];
   const later = intervals.filter(span => span.end > event.end + 90);
+  if (event.mediaKind === 'video' && !later.length) {
+    const switches = intervals.filter(span => span.start > event.start && span.end < event.end);
+    for (const span of switches) outer.push(Math.min(span.start + SWITCH_PADDING, span.end - .01));
+    if (switches.length) outer.push(switches[0].end - .01);
+  }
   if (!later.length) return [...new Set(outer)];
   const first = later[0], last = later.at(-1)!;
   return [...new Set([...outer, Math.max(event.end, first.start), (last.start + last.end) / 2])];
@@ -52,7 +79,7 @@ export function watchContextIntervals(event: Data, intervals: Data[], rows: Data
     return [...merged.slice(0, innerGap - 1), { start: merged[innerGap - 1].start, end: merged[innerGap].end },
       ...merged.slice(innerGap + 1)];
   }
-  return merged;
+  return addVideoSwitchEvidence(event, merged, rows, maxAudioSeconds - seconds);
 }
 
 /** Rendering cannot resolve an explicitly unconfirmed watching enclosure. */

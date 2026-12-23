@@ -29,6 +29,15 @@ async function detectSummaryActivities(options, config, source, info, files, aud
             ? require('./stream_activity_transcript').readTimingTranscript(options.transcriptRecordPath, source, options.config, true)
             : await (options.prepareTranscript || prepareActivityTranscript)({ source, root: options.config, directory: require('path').dirname(source.mediaPath),
                 duration, reuseOnly: true, speakerEvidence: true });
+        if (options.deferUnreliableTiming && plan.transcript.timingReliable === false) {
+            throw Object.assign(new Error('Waiting for the shared transcript timing repair before activity calibration'),
+                { preserveActivityPlan: true });
+        }
+        if (previous?.transcript?.timingReliable === false && !previous.uploadManifestPath && !options.retryBoundaries
+            && plan.transcript.mode === 'repaired_source_audio') {
+            // No rendered bundle is bound to the old route. New evidence starts a fresh plan.
+            config.verification = p.getActivityConfig(options.config).verification;
+        }
         const summary = await getActivitySummary({ options, source, transcript: plan.transcript, info, directory: files.directory, duration, audience });
         plan.summary = { path: summary.summaryPath, sha256: summary.sha256, sourceSha256: summary.context.sourceSha256,
             timelineVersion: summary.timeline.version, reused: summary.reused };
@@ -86,9 +95,12 @@ async function detectSummaryActivities(options, config, source, info, files, aud
             usedRequests: plan.efficiency?.boundaryRequests || 0, retryId: options.boundaryRetry?.id,
             maxRequests: plan.boundaryBudget?.limit, localDecode: options.localDecode, reviewPrelude: options.reviewPrelude, reviewAudio: options.reviewAudio,
             reusableEvidence: plan.events?.map(event => event.verification).filter(Boolean), contextEvents: [...plan.rawEvents, ...plan.events] });
-        if (plan.transcript.timingReliable === false) for (const event of checked.events) event.reviewIssues.push('source_transcript_timing_unreliable');
         plan.events = p.mergeEvents(retriedIds ? stages.replaceRetriedEvents(plan.events, checked.events, retriedIds)
             : stages.combineEvents(plan.events, checked.events, pending), true);
+        // Boundary verification can return a clean event without a reviewIssues array.
+        if (plan.transcript.timingReliable === false) for (const event of plan.events) {
+            if (!event.reviewIssues.includes('source_transcript_timing_unreliable')) event.reviewIssues.push('source_transcript_timing_unreliable');
+        }
         plan.rejectedActivities = retriedIds ? stages.replaceRetriedEvents(plan.rejectedActivities || [], checked.rejected, retriedIds)
             : stages.combineEvents(plan.rejectedActivities || [], checked.rejected, pending);
         for (let i = 1; i < plan.events.length; i++) {

@@ -137,21 +137,24 @@ def resolve_room_mention(room_id) -> Optional[dict]:
     return mention
 
 
-def append_mention_and_room_line(desc: str, *, room_id=None, mention=None) -> str:
-    """Ensure an automatic clip desc ends with "@昵称  直播间：<room url>".
+def mention_pattern(name):
+    return rf'@{re.escape(name)}(?=\s|$|[，。！？、：；,!?:）】])'
 
-    Idempotent: descriptions that already mention the streamer or already link
-    the room (e.g. hand-reviewed manual-clip copies) are returned unchanged.
-    """
+
+def append_mention_and_room_line(desc: str, *, room_id=None, mention=None) -> str:
+    """Add only missing attribution fields, preserving reviewed text."""
     room = str(room_id or '').strip()
     if mention is None and room:
         mention = resolve_room_mention(room)
     name = str((mention or {}).get('name') or '').strip()
     if not name or not room:
         return desc
-    if f'@{name}' in desc or f'live.bilibili.com/{room}' in desc:
-        return desc
-    return desc.rstrip() + f'\n@{name}  直播间：https://live.bilibili.com/{room}'
+    fields = []
+    if not re.search(mention_pattern(name), desc):
+        fields.append(f'@{name}')
+    if not re.search(rf'live\.bilibili\.com/{re.escape(room)}(?!\d)', desc):
+        fields.append(f'直播间：https://live.bilibili.com/{room}')
+    return '\n'.join(filter(None, (desc.rstrip(), '  '.join(fields)))) if fields else desc
 
 
 def normalize_mention_spaces(desc: str, mention_uids=None) -> str:
@@ -161,7 +164,7 @@ def normalize_mention_spaces(desc: str, mention_uids=None) -> str:
         # Consume horizontal whitespace (keep newlines) so the mention is
         # always followed by exactly two spaces, matching the desc_v2 render
         # rule "@昵称 " + one leading space on the following text node.
-        desc = re.sub(rf'@{re.escape(name)}(?:[^\S\n]+)?', f'@{name}  ', desc)
+        desc = re.sub(mention_pattern(name) + r'[^\S\n]*', lambda _: f'@{name}  ', desc)
     return desc
 
 
@@ -195,6 +198,33 @@ def build_desc_v2_mentions(desc: str, mention_uids=None):
         # with 21010, hence the space-only node is kept).
         nodes.append({'raw_text': ' ' + tail.lstrip(' '), 'biz_id': '', 'type': 1})
     return nodes
+
+
+def prepare_room_description(desc, room_id):
+    """Build matching plain text and clickable SDK nodes for this room only."""
+    room = str(room_id or '').strip()
+    if not re.fullmatch(r'[1-9][0-9]*', room):
+        return desc, None
+    try:
+        mention = resolve_room_mention(room)
+        if not mention:
+            return desc, None
+        name = str(mention['name']).strip()
+        uid = int(mention['uid'])
+        if not name or uid <= 0:
+            return desc, None
+        uids = {name: uid}
+        enriched = append_mention_and_room_line(desc, room_id=room, mention=mention)
+        plain = normalize_mention_spaces(enriched, uids)
+        if len(plain) > 2000:
+            # Prefer the clickable mention when the room URL would overflow.
+            plain = normalize_mention_spaces(desc if re.search(mention_pattern(name), desc)
+                                             else f'{desc}\n@{name}', uids)
+        if len(plain) <= 2000:
+            return plain, build_desc_v2_mentions(plain, uids)
+    except Exception as error:
+        print(f'[WARN] 主播提及不可用 ({type(error).__name__})')
+    return desc, None
 
 
 class MentionVideoMeta(video_uploader.VideoMeta):
@@ -799,17 +829,11 @@ async def upload_video(
     print(f'[INFO] 分区: {tid}')
     print(f"[INFO] 标签: {', '.join(tags)}")
 
-    # Automatic clips carry the clickable @mention + livestream room link
-    # (no homepage link); already-present mentions/links are left untouched.
-    # The mention (room owner name + uid) is resolved automatically, cached in
-    # data/runtime/bilibili_room_mentions.json, and never blocks an upload.
-    mention = resolve_room_mention(room_id) if room_id else None
-    desc = append_mention_and_room_line(desc, room_id=room_id, mention=mention)
-    mention_uids = {mention['name']: mention['uid']} if mention else None
-
-    # Render "@昵称" mentions as clickable desc_v2 nodes (see MENTION_SEED).
-    desc = normalize_mention_spaces(desc, mention_uids)
-    desc_v2_nodes = build_desc_v2_mentions(desc, mention_uids)
+    desc, desc_v2_nodes = prepare_room_description(desc, room_id)
+    if not room_id:
+        # Standalone CLI users may supply a known @name without a room.
+        desc = normalize_mention_spaces(desc)
+        desc_v2_nodes = build_desc_v2_mentions(desc)
     if desc_v2_nodes:
         print(f'[INFO] 简介 @ 提及: {len([n for n in desc_v2_nodes if n["type"] == 2])} 个已转 desc_v2')
 

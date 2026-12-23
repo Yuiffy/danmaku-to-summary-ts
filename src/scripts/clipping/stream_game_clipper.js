@@ -40,7 +40,8 @@ async function detectGames(options, config, source, info, files) {
     // Visual provider/cadence changes must reuse the expensive text-detection
     // plan. Keep the detection signature bound only to inputs that affect the
     // transcript/event decision; visual review has its own cache key.
-    const { visual: _visualConfig, ...detectionConfig } = config;
+    const { visual: _visualConfig, ...legacyConfig } = config;
+    const { notify: _notify, autoUpload: _autoUpload, ...detectionConfig } = legacyConfig;
     const signature = tools.sha({ source, version: tools.VERSION, config: detectionConfig, exclusions, duration });
     let plan, existingSessionId;
     if (fs.existsSync(files.plan)) {
@@ -53,7 +54,8 @@ async function detectGames(options, config, source, info, files) {
             }
             return old;
         }
-        if (old.signature === signature) {
+        if (old.signature === signature || old.signature === tools.sha({ source, version: tools.VERSION, config: legacyConfig, exclusions, duration })) {
+            old.signature = signature;
             if (['planned', 'rendered'].includes(old.status)) return old;
             plan = old;
         }

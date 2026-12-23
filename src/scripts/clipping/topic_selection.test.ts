@@ -18,6 +18,20 @@ function expectNonOverlapping(clips: ReturnType<typeof makeClip>[]) {
 }
 
 describe('topic clip overlap selection', () => {
+  test('collapses identical preflight windows across hits while preserving review alternatives', () => {
+    const pending = (id: string, score: number, end = 4211.619) => ({
+      ...makeClip(id, 4032.449, end), editorial: { score }, preflight: { status: 'needs_review' }
+    });
+    const first = pending('E3-1', 64);
+    const second = pending('E4-1', 80);
+    const alternate = pending('E5-1', 90, 4211.7);
+    const ready = { ...first, preflight: { status: 'ready' } };
+    expect(dedupeClipsByStart([first, second, alternate], { exactOnly: true }))
+      .toEqual(expect.arrayContaining([second, alternate]));
+    expect(dedupeClipsByStart([first, second], { exactOnly: true })).toEqual([second]);
+    expect(dedupeClipsByStart([second, ready], { exactOnly: true })).toEqual([ready]);
+  });
+
   test('removes the overlapping middle clip from the 2026-09-06 Mofu batch', () => {
     const clips = [
       makeClip('1-1', 2271, 2327.684),

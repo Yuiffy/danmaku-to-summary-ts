@@ -2,6 +2,7 @@ import { QQ_AGENT_LIMITS, QQDiagnostic, QQModelCall, validQQDiagnostic, validQQM
 import { QQImageFormat, validQQImageFormat } from '../qqImageFormat';
 /** Full server-owned video drafts must survive both writer and operator-reader validation. */
 export const QQ_RECORD_ANSWER_CHARS = 4500;
+export const QQ_RECORD_SOURCE_HASHES = 90;
 export const QQ_RECORD_STATUSES = {
   accepted: '已接收', generating: '生成中', sending: '发送中／待核对', sent: '已回复', unknown: '发送结果待核对', skipped: '已跳过'
 } as const;
@@ -61,7 +62,7 @@ export function validQQRecord(value: QQRecord): boolean {
     (value.error === undefined || ['model_failed', 'image_failed'].includes(value.error)) &&
     (value.image === undefined || !!value.image && /^[a-f0-9]{64}$/u.test(value.image.sha256) &&
       typeof value.image.prompt === 'string' && value.image.prompt.length <= 16000 &&
-      (value.image.sourceHashes === undefined || Array.isArray(value.image.sourceHashes) && value.image.sourceHashes.length <= 8 &&
+      (value.image.sourceHashes === undefined || Array.isArray(value.image.sourceHashes) && value.image.sourceHashes.length <= QQ_RECORD_SOURCE_HASHES &&
         value.image.sourceHashes.every(hash => /^[a-f0-9]{64}$/u.test(hash))) && validQQImageFormat(value.image.format)) &&
     (value.failure === undefined || validQQDiagnostic(value.failure)) &&
     (value.sendFailure === undefined || validQQDiagnostic(value.sendFailure)) &&

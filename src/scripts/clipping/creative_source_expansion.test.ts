@@ -8,6 +8,19 @@ const { srtText } = require('./creative_timeline');
 const profile = { kind: 'story', tone: 'neutral', density: 'light', preserveContinuity: false,
     music: 'none', laughter: false, reason: '完整保留故事和收束' };
 
+// Source and render fixtures share the same waveform, including across expansion attempts.
+let tone = new Float32Array(0);
+function stereoTone(seconds: number) {
+    const length = Math.round(seconds * 16000 * 2);
+    if (tone.length < length) {
+        const longer = new Float32Array(length), sin = Math.sin;
+        longer.set(tone);
+        for (let i = tone.length; i < length; i++) longer[i] = .1 * sin(i / 2 * .07);
+        tone = longer;
+    }
+    return Buffer.from(tone.buffer, 0, length * Float32Array.BYTES_PER_ELEMENT);
+}
+
 test.each(['tail', 'opening', 'twice', 'final_qa', 'in_window_repair', 'final_in_window', 'many_requirements', 'structured_qa', 'boundary_repaired', 'boundary_rejected', 'boundary_unknown', 'spillover', 'resumed', 'final_rejected', 'render_failed', 'source_changed', 'exhausted'])(
     'source expansion %s rebuilds from the recording and repeats every gate without changing the ordinary clip', async outcome => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'creative-expansion-'));
@@ -36,8 +49,13 @@ test.each(['tail', 'opening', 'twice', 'final_qa', 'in_window_repair', 'final_in
         const approved = rows.slice(1, 4).map((c, i) => ({ ...c, start: c.start - 100, end: c.end - 100,
             text: i === 0 ? '用户已确认的字词' : c.text }));
         fs.writeFileSync(output.srtPath, srtText(approved));
+        const header = '来自 测试主播 的直播《夜跑》，录制时间 2026-10-14 23:20:22。\n';
+        const receipt = header + '片段时间 00:01:40-00:01:52。\n\n';
+        const body = '闻到食物很难抗拒';
         const baseline = { window: { start: 100, end: 112, duration: 12, index: 1 }, output, uploadReady: true,
-            copy: { title: '夜跑进夜市', coverText: '带着食物回家', description: '闻到食物很难抗拒' },
+            mode: 'own_stream_fun_review', streamerName: '测试主播', streamTitle: '夜跑', recordedAt: '2026-10-14 23:20:22',
+            copy: { title: '夜跑进夜市', coverText: '带着食物回家', description: outcome === 'opening'
+                ? '作者说明\n' + receipt + body : receipt + body },
             precisionExperiment: { selected: true } };
         const evidence = buildSubtitleEvidence(rows, { groupSegments: false });
         const topicEditPlan = normalizePlan({ ranges: ['keep', 'drop', 'keep'].map((action, index) => ({
@@ -66,11 +84,7 @@ test.each(['tail', 'opening', 'twice', 'final_qa', 'in_window_repair', 'final_in
                 }),
                 runFfmpeg: jest.fn(async args => {
                     if (args.at(-1).endsWith('.jpg')) fs.writeFileSync(args.at(-1), jpeg);
-                    if (args.at(-1).endsWith('.pcm')) {
-                        const samples = new Float32Array(Math.round(currentDuration * 16000 * 2));
-                        for (let i = 0; i < samples.length; i++) samples[i] = .1 * Math.sin(i / 2 * .07);
-                        fs.writeFileSync(args.at(-1), Buffer.from(samples.buffer));
-                    }
+                    if (args.at(-1).endsWith('.pcm')) fs.writeFileSync(args.at(-1), stereoTone(currentDuration));
                 }),
                 generateClipCover: async (_video, _text, _dir, opts) => { fs.writeFileSync(opts.outputPath, jpeg); return opts.outputPath; }
             } };
@@ -155,6 +169,10 @@ test.each(['tail', 'opening', 'twice', 'final_qa', 'in_window_repair', 'final_in
                 expect(result.qaResult.status).toBe('passed');
                 expect(result.window.end).toBe(outcome === 'many_requirements' ? 146.47 : sourceAttempt > 1 ? 187 : 143);
                 expect(result.window.start).toBe(['opening', 'boundary_repaired'].includes(outcome) ? 89.88 : 100);
+                const clock = require('./topic_selection').formatClock;
+                const timing = `片段时间 ${clock(result.window.start)}-${clock(result.window.end)}。\n\n`;
+                expect(result.copy.description).toContain(outcome === 'opening' ? '作者说明\n' + receipt + body : header + timing + body);
+                expect(baseline.copy.description).toContain(receipt + body);
                 const text = fs.readFileSync(result.output.srtPath, 'utf8');
                 expect(text).toContain('用户已确认的字词'); expect(text).toContain('难抗拒');
                 expect(text).not.toContain('可删除的无关等待'); expect(text).not.toContain('原字幕中的疑词');

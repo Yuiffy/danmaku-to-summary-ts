@@ -5,6 +5,23 @@ const intervals = [{ start: 955, end: 1015 }, { start: 3985, end: 4045 }];
 const openingIntervals = [{ start: 910, end: 1015 }, intervals[1]];
 const cue = (start: number, text: string, source = 'audio_transcript') => ({ start, end: start + 5, text, source });
 
+test('video changes get at most two disjoint interior checks, without dropping the outer evidence', () => {
+  const video = { ...event, mediaKind: 'video' };
+  const cues = [cue(1800, '能不能看这个'), cue(1200, '大家好，我是'), cue(1210, '换一个视频'),
+    cue(2400, '返回列表'), cue(1100, '下一个视频', 'audience')];
+  const result = watchContextIntervals(video, intervals, cues, 6000, [], 600);
+  expect(result).toEqual([openingIntervals[0], { start: 1185, end: 1220 }, { start: 1785, end: 1820 }, intervals[1]]);
+  const frames = watchContextFrameTimes(video, result);
+  expect(frames).toHaveLength(8);
+  expect(frames).toEqual(expect.arrayContaining([910, 1014.99, 1200, 1219.99, 1800, 2500, 3985, 4044.99]));
+  expect(watchContextIntervals(video, intervals, cues, 6000, [], 200)).toEqual([result[0], result[1], result[3]]);
+  expect(watchContextIntervals(video, intervals, cues, 6000, [], 199)).toEqual(openingIntervals);
+  expect(watchContextIntervals({ ...video, mediaKind: 'movie' }, intervals, cues, 6000, [], 600)).toEqual(openingIntervals);
+  expect(watchContextIntervals(video, intervals, [cue(1200, '大家好我是', 'audience'), cue(5000, '下一个视频')], 6000, [], 600))
+    .toEqual(openingIntervals);
+  expect(video).toEqual({ ...event, mediaKind: 'video' });
+});
+
 test('an ending far inside playback gets short later transition evidence without decoding its entire middle', () => {
   const result = watchContextIntervals(event, intervals, [cue(4600, '没有彩蛋，那我们现在搜索下一部')], 6000);
   expect(result).toEqual([...openingIntervals, { start: 4570, end: 4650 }]);

@@ -140,8 +140,11 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
     const text = readText(srtPath, 32 * 1024 * 1024);
     const rows = subtitleRows(text).filter(row => row.at >= window.start - .001 && row.end <= window.end + .001);
     const cues = rows.map((row, index) => ({ id: `S${index + 1}`, start: row.at, end: row.end, text: row.text }));
-    const candidate: CoverageCandidate = { id: String(id), roomId: String(record.roomId || ''),
-      host: String(record.streamerName || ''), source, start: window.start, end: window.end,
+    const roomId = String(record.roomId || metadata.roomId || '').trim()
+      || /^录制-([1-9]\d*)-\d{8}-\d{6}-\d+-/u.exec(path.basename(source))?.[1];
+    if (!roomId) throw new AdminError('投稿前同题核查无法确定源录播房间号，已暂停投稿');
+    const candidate: CoverageCandidate = { id: String(id), roomId,
+      host: String(record.streamerName || metadata.streamerName || ''), source, start: window.start, end: window.end,
       title: String(detail.title || record.title || ''), cues };
     const sourceSrtSha256 = createHash('sha256').update(text).digest('hex');
     const policyVersion = 'pre-upload-peer-v3';

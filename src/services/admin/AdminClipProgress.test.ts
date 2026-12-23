@@ -213,3 +213,17 @@ it('describes the ordered ordinary stages and single-stage activity flows', () =
   expect(clipProgressItem({ ...base, payload: { activityOptions: {} }, progress: { stage: 'activity' } }, 'online', 1, now).steps)
     .toEqual(['activity']);
 });
+
+it('shows failed queue errors and lets an operator requeue the same source manually', () => {
+  const f = fixture();
+  const source = f.write('retryable', 'failed', { attempts: 2, lastError: '全局排序失败：Invalid ranked selection size' });
+  const status = f.reader.status();
+  expect(status.recent[0]).toMatchObject({ id: 'retryable', status: 'failed', error: '全局排序失败：Invalid ranked selection size', retryable: true });
+  expect(f.reader.retry('retryable')).toMatchObject({ id: 'retryable', status: 'pending', previousError: expect.stringContaining('全局排序失败') });
+  expect(fs.existsSync(path.join(f.directory, 'retryable.failed.json'))).toBe(false);
+  expect(fs.existsSync(path.join(f.directory, 'retryable.pending.json'))).toBe(true);
+  const queued = JSON.parse(fs.readFileSync(path.join(f.directory, 'retryable.pending.json'), 'utf8'));
+  expect(queued).toMatchObject({ attempts: 0, nextAttemptAt: 0, previousError: expect.stringContaining('Invalid ranked selection size') });
+  expect(queued.lastError).toBeUndefined();
+  expect(source.payloadPath).toBe(queued.payloadPath);
+});

@@ -69,6 +69,36 @@ test('details run concurrently, receive full original evidence and return global
     } finally { generate.mockRestore(); }
 });
 
+test('four parallel details preserve global scores, rejection identity and chronology on reverse completion', async () => {
+    const pool = Array.from({ length: 12 }, (_, i) => ({ ...candidates[i % 6], index: i + 1, start: i * 20, end: i * 20 + 18 }));
+    const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: JSON.stringify({ decisions:
+        pool.map(c => ({ candidateIndex: c.index, selected: true, score: 90 - c.index, reason: 'ranked' })) }), meta: {} });
+    const finished: number[] = [];
+    const refine = jest.fn(async (group, _parsed, _danmaku, _info, _config, _root, local) => {
+        const first = group[0].index;
+        for (let i = first; i <= 10; i++) await new Promise(resolve => setImmediate(resolve));
+        finished.push(first);
+        local.validation = { rejected: first === 4 ? [{ candidateIndex: 5, reason: 'topic_boundary_incomplete' }] : [] };
+        return group.filter(c => c.index !== 5).map(c => ({ candidateIndex: c.index, start: c.start, end: c.end, score: 1 }));
+    });
+    try {
+        const diagnostics = { requests: [], errors: [] };
+        const result = await rankThenEdit(pool, parsed, [], {}, { maxClips: 12, ai: { model: 'fixture',
+            rankThenEdit: { detailBatchSize: 3, detailConcurrency: 4 } } },
+            { ai: { text: { provider: 'daiYu' } } }, diagnostics, 'Host', refine);
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(refine).toHaveBeenCalledTimes(4);
+        expect(finished).toEqual([10, 7, 4, 1]);
+        expect(result.map(c => [c.candidateIndex, c.score])).toEqual(pool.filter(c => c.index !== 5).map(c => [c.index, 90 - c.index]));
+        expect(diagnostics.detailBatches.map(b => b.accepted)).toEqual([3, 2, 3, 3]);
+        expect(diagnostics.validation.rejected).toEqual([{ candidateIndex: 5, reason: 'topic_boundary_incomplete' }]);
+        for (const batch of diagnostics.detailBatches) {
+            expect(batch.queuedMs).toBeGreaterThanOrEqual(0);
+            expect(batch.elapsedMs).toBeGreaterThanOrEqual(0);
+        }
+    } finally { generate.mockRestore(); }
+});
+
 test('unselected local-only topics receive a short label in the existing ranking request without extra detail generation', async () => {
     const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: JSON.stringify({ decisions:
         candidates.map(c => ({ candidateIndex: c.index, selected: false, topic: `原话中的话题${c.index}`, score: 40, reason: '看点偏弱' })) }), meta: {} });

@@ -23,6 +23,28 @@ function sessionWithAuthority(options: LiveQuestionConfig, answer: QuestionAnswe
 beforeEach(() => jest.useFakeTimers({ now }));
 afterEach(() => jest.useRealTimers());
 
+it('keeps only same-room same-viewer recent subtitle leads and clears them on disconnect', async () => {
+  const answer = jest.fn<ReturnType<QuestionAnswerer>, Parameters<QuestionAnswerer>>(async () => ({
+    answer: '沿一圈吃酥皮', source: { roomId: '100', date: '2025-01-13', time: '04:43:32', kind: 'subtitle' }
+  }));
+  const record = jest.fn<ReturnType<QuestionRecordWriter>, Parameters<QuestionRecordWriter>>(async () => undefined);
+  const session = sessionWithAuthority({ ...config, unlimitedUids: ['10', '20'] }, answer, jest.fn(), '99', 40, record);
+  const ask = async (uid = '10', room = '100', offset = 0, text = '披萨也吃边边吗') => {
+    session.ingest(message(uid, now + offset, room, '@鹿饼 ' + text), () => true, now + offset);
+    await session.flush();
+    return answer.mock.calls.at(-1)![0].previousRecording;
+  };
+  expect(await ask('10', '100', 0, '蛋挞怎么吃')).toBeUndefined();
+  expect(await ask('20')).toBeUndefined();
+  expect(await ask('10', '200')).toBeUndefined();
+  expect(await ask('10', '100', 164000)).toEqual({ question: '蛋挞怎么吃', date: '2025-01-13' });
+  expect(record.mock.calls.at(-1)![0].request).not.toHaveProperty('previousRecording');
+  expect(await ask('10', '100', 464000)).toBeUndefined();
+  session.disconnect();
+  expect(await ask('10', '100', 465000)).toBeUndefined();
+  expect(await ask('10', '100', 466000, '昨天玩了什么')).toBeUndefined();
+});
+
 it('runs one query globally and throttles busy replies during a cross-room flood', async () => {
   const pending = deferred();
   const answer = jest.fn(() => pending.promise);

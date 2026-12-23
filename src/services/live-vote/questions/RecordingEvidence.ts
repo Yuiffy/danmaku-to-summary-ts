@@ -1,11 +1,14 @@
+import { readOpeningLevels } from '../OpeningAudio';
+import { parseStats, recordingStats } from './RecordingStats';
+import { groupReactions, isSpeechReaction, nearbySpeech, ReactionSummary, ReactionWindow } from './SpeechReactions';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { QuestionAnswer, QuestionClue, QuestionSource } from './QuestionPolicy';
 import { expandGiftTerms } from './QuestionScope';
-import { evidenceScorer } from './EvidenceRanking';
+import { asksHabit, evidenceScorer, speechTerms } from './EvidenceRanking';
 import { SemanticSearch } from './SubtitleIndex';
-import { parseSubtitle, readSubtitle, recordingFolderDate, recordingSessionKey } from './SubtitleCorpus';
-import { activeRecording, recentMinutes } from './RecentRecording';
+import { parseSubtitle, readSubtitle, recordingByteLimit, recordingFolderDate, recordingSessionKey } from './SubtitleCorpus';
+import { activeRecording, recentMinutes, sampleRecent } from './RecentRecording';
 import { DanmakuAttribution, hasDanmakuText, parseDanmaku } from './DanmakuEvidence';
 import { FtsMatch, FtsSearch } from './RecordingFtsIndex';
 import { BrowseResult, BrowseSource, OpeningResult, RecordingBrowser, RecordingCollection } from './RecordingBrowser';
@@ -32,6 +35,8 @@ export interface QuestionEvidence {
   list?(args: unknown): Promise<BrowseResult>;
   read?(args: unknown): Promise<BrowseResult>;
   openings?(args: unknown): Promise<OpeningResult>;
+  stats?(args: unknown): Promise<unknown>;
+  speechReactions?(window: ReactionWindow): Promise<ReactionSummary<EvidenceHit> | undefined>;
   calendar?(args: unknown): Promise<RecordingCalendar | { calendars: RecordingCalendar[]; limited: boolean }>;
   context(args: unknown): StoredEvidence | { error: string };
   citation(id: string): QuestionAnswer['source'] | undefined;
@@ -46,7 +51,7 @@ export interface RecordingSearch {
   titleTerms?: string[] | null;
 }
 
-const MAX_FILE_BYTES = 8 * 1024 * 1024;
+
 const MAX_SCAN_BYTES = 64 * 1024 * 1024;
 const MAX_FILES = 250;
 const MAX_DIRECTORY_ENTRIES = 10000;
@@ -110,6 +115,7 @@ export class RecordingEvidence {
   private readonly origins = new Map<string, { file: RecordingFile; index: number }>();
   private readonly ids = new Map<string, string>();
   private readonly browser = new RecordingBrowser({
+    openingLevels: file => (this.options.openingLevels ?? readOpeningLevels)(file.file, this.signal),
     files: (date, kind, collection) => collection === 'recordings' ? this.files(date, kind) : curatedSources(this.roots, date, collection,
       folder => this.entries(folder), this.signal, () => { this.enumerationLimited = true; }),
     cues: file => this.browseCues(file), register: (file, index) => this.register(file, index),
@@ -117,10 +123,71 @@ export class RecordingEvidence {
   });
 
   constructor(private readonly roots: string[], private readonly signal: AbortSignal,
-    private readonly options: { botUid?: string; semanticSearch?: SemanticSearch; indexedSearch?: SemanticSearch; ftsSearch?: FtsSearch; question?: string; roomId?: string; askedAt?: number } = {}) {}
+    private readonly options: { botUid?: string; semanticSearch?: SemanticSearch; indexedSearch?: SemanticSearch; ftsSearch?: FtsSearch; question?: string; roomId?: string; askedAt?: number;
+      openingLevels?: typeof readOpeningLevels } = {}) {}
 
   list(args: unknown): Promise<BrowseResult> { return this.browser.list(args); }
   openings(args: unknown): Promise<OpeningResult> { return this.browser.openings(args); }
+  private async mediaSeconds(file: RecordingFile): Promise<number | undefined> {
+    if (!/\.srt$/iu.test(file.file)) return undefined;
+    const metadata = file.file.replace(/(?:\.speaker)?\.srt$/iu, '.asr_meta.json');
+    try {
+      const size = (await fs.lstat(metadata)).size;
+      if (size > recordingByteLimit(metadata) || this.bytesScanned + size > MAX_SCAN_BYTES) return undefined;
+      this.bytesScanned += size;
+      const snapshot = await readSubtitle({ ...file, file: metadata }, this.signal);
+      const seconds = JSON.parse(snapshot.content.replace(/^\uFEFF/u, '')).mediaDurationSeconds;
+      return Number.isFinite(seconds) && seconds > 0 && seconds <= 86400 ? seconds : undefined;
+    } catch { this.checkAbort(); return undefined; }
+  }
+  async stats(args: unknown, onMatch?: (file: RecordingFile, index: number, cue: Cue) => void) {
+    const input = parseStats(args);
+    const files: RecordingFile[] = [];
+    for (const month of new Set([input.fromDate.slice(0, 7), input.toDate.slice(0, 7)])) {
+      files.push(...await this.files(month, input.kind));
+    }
+    if (onMatch) files.sort((a, b) => b.date!.localeCompare(a.date!));
+    return recordingStats(input, files, file => this.browseCues(file), (file, i) => this.register(file, i)?.hit,
+      () => this.checkAbort(), this.enumerationLimited || this.directoryEntries >= MAX_DIRECTORY_ENTRIES, this.options.askedAt, f => this.mediaSeconds(f), onMatch);
+  }
+  async speechReactions({ fromDate, toDate }: ReactionWindow): Promise<ReactionSummary<EvidenceHit> | undefined> {
+    if (this.options.roomId !== '25788785') return;
+    const alerts: { file: RecordingFile; index: number; seconds: number }[] = [];
+    const gapSeconds = 30;
+    const stats = await this.stats({ fromDate, toDate, kind: 'danmaku', terms: ['藏话', '脏话', '髒話', '赃话'], gapSeconds },
+      (file, index, cue) => {
+        if (isSpeechReaction(cue.text)) alerts.push({ file, index, seconds: cue.seconds });
+      });
+    const groups = groupReactions(alerts, gapSeconds);
+    const examples: ReactionSummary<EvidenceHit>['examples'] = [];
+    let checked = 0, paired = 0;
+    const deadline = Date.now() + 10000;
+    // Exact sidecars only. An unrelated continuation or merged export has a different time base.
+    const subtitles = new Map<string, RecordingFile>();
+    for (const month of new Set(groups.map(g => g.file.date!.slice(0, 7)))) {
+      for (const f of await this.files(month, 'subtitle')) subtitles.set(f.file.replace(/(?:\.live)?\.srt$/iu, ''), f);
+    }
+    for (const group of groups.slice(0, 250)) {
+      this.checkAbort();
+      if (Date.now() >= deadline) break;
+      const subtitle = subtitles.get(group.file.file.replace(/\.xml$/iu, ''));
+      let match: EvidenceHit | undefined;
+      if (subtitle) {
+        try {
+          const rows = await this.browseCues(subtitle);
+          if (rows.some(row => row.seconds <= group.seconds && row.seconds >= group.seconds - 25)) checked++;
+          const index = nearbySpeech(rows, group.seconds);
+          if (index >= 0) { paired++; match = this.register(subtitle, index)?.hit; }
+        } catch { this.checkAbort(); subtitles.delete(group.file.file.replace(/\.xml$/iu, '')); }
+      }
+      if (examples.length < 3) {
+        const chat = this.register(group.file, group.index)?.hit;
+        if (chat) examples.push({ chat, subtitle: match });
+      }
+    }
+    return { scanned: stats.scanned, coveredDays: stats.coveredDays, skipped: stats.skipped,
+      alerts: alerts.length, groups: groups.length, checked, paired, examples };
+  }
   calendar(args: unknown): Promise<RecordingCalendar> { return this.browser.calendar(args); }
   read(args: unknown): Promise<BrowseResult> {
     // A cited cue also grants access to its known source, never an arbitrary path.
@@ -136,7 +203,7 @@ export class RecordingEvidence {
     const cached = this.cueCache.get(file.file);
     if (cached) return cached;
     const size = (await fs.lstat(file.file)).size;
-    if (size > MAX_FILE_BYTES || this.bytesScanned + size > MAX_SCAN_BYTES || this.retainedBytes + size > MAX_SCAN_BYTES) throw new Error('Recording read budget exceeded');
+    if (size > recordingByteLimit(file.file) || this.bytesScanned + size > MAX_SCAN_BYTES || this.retainedBytes + size > MAX_SCAN_BYTES) throw new Error('Recording read budget exceeded');
     const snapshot = await readSubtitle(file, this.signal);
     const bytes = Buffer.byteLength(snapshot.content, 'utf8');
     this.bytesScanned += bytes; this.retainedBytes += bytes;
@@ -161,15 +228,15 @@ export class RecordingEvidence {
       this.checkAbort();
       try {
         const stat = await fs.lstat(file.file);
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_FILE_BYTES || this.bytesScanned + stat.size > MAX_SCAN_BYTES) { limited = true; continue; }
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > recordingByteLimit(file.file) || this.bytesScanned + stat.size > MAX_SCAN_BYTES) { limited = true; continue; }
         const real = await fs.realpath(file.file);
         if (!inside(file.root, real) || real !== file.file) { limited = true; continue; }
         const handle = await fs.open(file.file, 'r');
         let content: string;
         try {
           const opened = await handle.stat();
-          if (!opened.isFile() || opened.size > MAX_FILE_BYTES || this.bytesScanned + opened.size > MAX_SCAN_BYTES) { limited = true; continue; }
-          const buffer = Buffer.alloc(Math.min(MAX_FILE_BYTES + 1, stat.size + 1));
+          if (!opened.isFile() || opened.size > recordingByteLimit(file.file) || this.bytesScanned + opened.size > MAX_SCAN_BYTES) { limited = true; continue; }
+          const buffer = Buffer.alloc(Math.min(recordingByteLimit(file.file) + 1, stat.size + 1));
           const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
           content = buffer.subarray(0, bytesRead).toString('utf8');
         } finally { await handle.close(); }
@@ -181,9 +248,7 @@ export class RecordingEvidence {
         if (file.kind === 'subtitle') subtitleThrough = Math.max(subtitleThrough, cues.at(-1)?.seconds || 0);
         const indices = cues.flatMap((cue, index) => cue.seconds >= from && cue.seconds <= active.end ? [index] : []);
         limited ||= indices.length > 48;
-        // Even sampling bounds context while covering the whole requested interval.
-        for (let n = 0; n < Math.min(48, indices.length); n++) {
-          const index = indices[Math.floor(n * indices.length / Math.min(48, indices.length))];
+        for (const index of sampleRecent(indices, cues, file.kind === 'danmaku')) {
           const stored = this.register(file, index);
           if (stored) hits.push({ ...stored.hit, context: [{ evidenceId: stored.hit.evidenceId, time: stored.hit.time, text: stored.hit.excerpt }] });
           else limited = true;
@@ -306,9 +371,18 @@ export class RecordingEvidence {
     const input = parseRecordingSearch(args);
     this.checkAbort();
     if (input.collection && input.collection !== 'recordings') return this.searchCurated(input);
-    const terms = expandGiftTerms(recordingDetailTerms(input.terms, input.titleTerms));
-    const scoreText = evidenceScorer(terms, input.query || this.options.question);
-    const earliest = /最早|首次|第一次.{0,8}(?:发|出现)/u.test(this.options.question || input.query || '');
+    const original = expandGiftTerms(recordingDetailTerms(input.terms, input.titleTerms));
+    const question = this.options.question || input.query || '';
+    const terms = input.kind === 'danmaku' ? original : speechTerms(original, question);
+    const recipient = /(?:给|帮|替|送给)([\p{Script=Han}]{2,6}?)(?:点|买|订|送|叫|带|做|准备)/u.exec(question)?.[1];
+    const habit = input.kind !== 'danmaku' && asksHabit(question);
+    const lexicalScore = evidenceScorer(terms, habit ? question : input.query || question);
+    const scoreText = (text: string) => {
+      const score = lexicalScore(text);
+      return score && recipient && (text.includes(recipient) || /给[他她]|给.{0,4}点了/u.test(text)) ? score + 2 : score;
+    };
+    const earliest = /最早|首次|第一次.{0,8}(?:发|出现|玩|唱|提到|说)/u.test(this.options.question || input.query || '');
+    const latest = !earliest && /上次|最近一次|最后一次|最新一次/u.test(this.options.question || input.query || '');
     const chronology = (a: { file: RecordingFile; seconds: number; sentAt?: string }, b: { file: RecordingFile; seconds: number; sentAt?: string }) =>
       a.sentAt && b.sentAt ? a.sentAt.localeCompare(b.sentAt) : (a.file.date || '9999').localeCompare(b.file.date || '9999') || a.seconds - b.seconds;
     const anchor = input.withinEvidenceId ? this.origins.get(input.withinEvidenceId) : undefined;
@@ -318,18 +392,22 @@ export class RecordingEvidence {
       .filter(file => matchesRecordingTitle(file.file, input.titleTerms!)) : undefined;
     const titleScope = titleFiles ? new Set(titleFiles.map(file => file.file)) : undefined;
     const focus = { query: input.query || undefined, session: anchor?.file, files: titleScope };
-    const fast = await this.options.ftsSearch?.(input.date, terms, { ...focus, kind: input.kind, earliest });
+    const durationUnit = /(?:多少|几)(个月|小时|分钟|天)/u.exec(question)?.[1];
+    const fast = await this.options.ftsSearch?.(input.date, terms, { ...focus, kind: input.kind, earliest,
+      ...(habit ? { habit } : {}),
+      ...(!earliest && !latest && recipient && !anchor && !titleScope ? { recipient } : {}),
+      ...(durationUnit ? { durationUnit } : {}), ...(latest ? { latest: true } : {}) });
     let invalidIndexedSource = false;
     const known = anchor ? [...this.origins.values()].map(origin => origin.file) : [];
     // Once the title narrows the sources, also scan their body cues: the per-file FTS chunk cap
     // can hide a single useful action cue behind repetitive chatter elsewhere in the same event.
-    const files = fast?.available && !titleFiles ? [] : [...new Map([...(titleFiles || await this.files(anchor?.file.date || input.date, input.kind)), ...known].filter(file =>
+    const files = fast?.available && !titleFiles && (fast.complete || !input.date || input.date.length < 7) ? [] : [...new Map([...(titleFiles || await this.files(anchor?.file.date || input.date, input.kind)), ...known].filter(file =>
       (!anchor || recordingSessionKey(file) === recordingSessionKey(anchor.file)) &&
       (!titleScope || titleScope.has(file.file)) &&
       (input.kind === 'all' || input.kind === file.kind) && (!input.date || file.date?.startsWith(input.date))).map(file => [file.file, file])).values()];
     if (earliest) files.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.file.localeCompare(b.file));
     const semanticMatches: Array<{ file: RecordingFile; index: number }> = [];
-    const indexedMatches: Array<{ file: RecordingFile; index: number }> = [];
+    const indexedMatches: Array<{ file: RecordingFile; index: number; dialogueLead?: boolean }> = [];
     for (const { search, recalled, isFts } of [{ search: fast?.available ? async () => fast.matches : this.options.indexedSearch, recalled: indexedMatches, isFts: !!fast?.available },
       { search: this.options.semanticSearch, recalled: semanticMatches, isFts: false }]) {
       // A keyword hit may only mention the topic. Explicit semantic queries must still recall the requested detail.
@@ -380,8 +458,10 @@ export class RecordingEvidence {
               if (score > best || isFts && earliest && score === best && chronology({ file: { ...candidate, kind }, ...cues[i] },
                 { file: { ...candidate, kind }, ...cues[anchor] }) < 0) { best = score; anchor = i; }
             }
+            const dialogueLead = isFts && (candidate as FtsMatch).dialogueLead;
+            if (dialogueLead && !best) continue;
             if (recalled.some(hit => hit.file.file === candidate.file && Math.abs(cues[hit.index].seconds - cues[anchor].seconds) <= 20)) continue;
-            recalled.push({ file: { ...candidate, kind }, index: anchor });
+            recalled.push({ file: { ...candidate, kind }, index: anchor, ...(dialogueLead ? { dialogueLead } : {}) });
             if (recalled.length === (isFts ? 32 : 8)) break;
           } catch { this.checkAbort(); invalidIndexedSource = true; }
         }
@@ -393,6 +473,8 @@ export class RecordingEvidence {
     // BM25 favors short keyword-only messages. Rank verified anchors by the requested detail
     // before truncation, retaining BM25 order for ties within the same source kind.
     if (!earliest) indexedMatches.sort((a, b) =>
+      Number(!!b.dialogueLead) - Number(!!a.dialogueLead) ||
+      (a.dialogueLead && b.dialogueLead ? Number(b.file.kind === 'subtitle') - Number(a.file.kind === 'subtitle') : 0) ||
       scoreText(this.cueCache.get(b.file.file)![b.index].text) - scoreText(this.cueCache.get(a.file.file)![a.index].text) ||
       Number(b.file.kind === 'subtitle') - Number(a.file.kind === 'subtitle'));
     let limited = fast?.available ? !fast.complete || !!fast.limited || invalidIndexedSource : input.kind !== 'danmaku' && (!!this.options.semanticSearch || !!this.options.indexedSearch) ||
@@ -410,14 +492,14 @@ export class RecordingEvidence {
         let cues = this.cueCache.get(file.file);
         if (cues === undefined) {
           const stat = await fs.lstat(file.file);
-          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_FILE_BYTES) { limited = true; continue; }
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.size > recordingByteLimit(file.file)) { limited = true; continue; }
           if (!earliest && this.bytesScanned + stat.size > MAX_SCAN_BYTES) { limited = true; continue; }
           const resolved = await fs.realpath(file.file);
           if (!inside(file.root, resolved)) { limited = true; continue; }
           const handle = await fs.open(resolved, 'r');
           try {
             const opened = await handle.stat();
-            if (opened.ino !== stat.ino || opened.dev !== stat.dev || opened.size > MAX_FILE_BYTES) { limited = true; continue; }
+            if (opened.ino !== stat.ino || opened.dev !== stat.dev || opened.size > recordingByteLimit(file.file)) { limited = true; continue; }
             if (!earliest && this.bytesScanned + opened.size > MAX_SCAN_BYTES) { limited = true; continue; }
             // Read at most the checked size, including when a recorder is still appending.
             const bytes = Buffer.alloc(opened.size);
@@ -470,9 +552,37 @@ export class RecordingEvidence {
     }
     const hits: EvidenceSearchHit[] = [];
     const combined: Array<{ file: RecordingFile; index: number }> = [];
+    if (latest) {
+      const recent = [...matches, ...indexedMatches].map(match => ({ file: match.file, index: match.index,
+        ...this.cueCache.get(match.file.file)![match.index] })).filter(row => row.file.date && scoreText(row.text.toLowerCase()) > 0)
+        .sort((a, b) => chronology(b, a));
+      for (const row of recent) {
+        if (!combined.some(c => c.file.file === row.file.file)) combined.push({ file: row.file, index: row.index });
+        if (combined.length === 4) break;
+      }
+    }
+    // Keep an audience clue alongside the matching transcript even in a short tool response.
+    if (recipient && input.kind === 'all') {
+      const spoken = indexedMatches.find(row => row.dialogueLead && row.file.kind === 'subtitle');
+      const viewer = spoken && indexedMatches.find(row => row.dialogueLead && row.file.kind === 'danmaku' &&
+        recordingSessionKey(row.file) === recordingSessionKey(spoken.file) &&
+        Math.abs(this.cueCache.get(row.file.file)![row.index].seconds - this.cueCache.get(spoken.file.file)![spoken.index].seconds) <= 270);
+      if (spoken && viewer) combined.push(spoken, viewer);
+    }
+    // Reserve space for concrete progress even when newer streams merely mention a game.
+    if (latest && /玩|进度|打到/u.test(question)) {
+      const locations = terms.filter(term => !original.includes(term));
+      for (const row of indexedMatches) {
+        if (combined.length >= 7) break;
+        const text = this.cueCache.get(row.file.file)![row.index].text;
+        if (locations.some(term => text.includes(term)) && !combined.some(c => c.file.file === row.file.file && c.index === row.index)) combined.push(row);
+      }
+    }
     // For a title-scoped event, preserve the verified body scan before approximate/global chunk
     // candidates consume the result budget. Semantic recall still fills unused slots.
-    if (titleScope) combined.push(...matches.slice(0, MAX_HITS));
+    if (titleScope) for (const row of matches.slice(0, MAX_HITS)) {
+      if (!combined.some(item => item.file.file === row.file.file && item.index === row.index)) combined.push(row);
+    }
     // Alternate independent recall lists; neither common keywords nor approximate similarity can monopolize evidence.
     for (let i = 0; i < MAX_HITS; i++) {
       for (const match of earliest ? [matches[i], indexedMatches[i], semanticMatches[i]] : [indexedMatches[i], matches[i], semanticMatches[i]]) {
@@ -489,7 +599,11 @@ export class RecordingEvidence {
       const { file, index } = this.origins.get(hit.evidenceId)!;
       const cues = this.cueCache.get(file.file)!;
       hit.context = [];
-      for (let i = Math.max(0, index - 2); i <= Math.min(cues.length - 1, index + 2); i++) {
+      const followUp = recipient && file.kind === 'subtitle' && indexedMatches.some(row =>
+        row.dialogueLead && row.file.file === file.file && row.index === index);
+      const detail = habit && file.kind === 'subtitle';
+      for (let i = Math.max(0, index - 2); i <= Math.min(cues.length - 1, index + (followUp ? 8 : detail ? 5 : 2)); i++) {
+        if (i > index + 2 && cues[i].seconds - cues[index].seconds > (detail ? 90 : 60)) break;
         const item = this.register(file, i);
         if (!item) { limited = true; break; }
         const { seconds: _seconds, text: _text, ...attribution } = cues[i];

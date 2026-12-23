@@ -79,7 +79,7 @@ async function deleteOriginalVideoAfterBackgroundClips(videoPathToDelete) {
     }
 }
 
-async function runBackgroundClipsFromPayload(payloadPath) {
+async function runBackgroundClipsFromPayload(payloadPath, heldStages) {
     if (!payloadPath || !fs.existsSync(payloadPath)) {
         throw new Error(`background clip payload not found: ${payloadPath || ''}`);
     }
@@ -105,7 +105,7 @@ async function runBackgroundClipsFromPayload(payloadPath) {
         if (next.status === 'completed') delete next.lastError;
         writeJsonAtomic(statePath, next);
     };
-    const stage = (name, run) => recovery.resumeStage(state, name, save, run);
+    const stage = (name, run) => recovery.resumeStage(state, name, save, run, heldStages);
     const restoreLogger = installBackgroundClipLogger(payload.logPath);
     try {
         if (state.status === 'completed') return;
@@ -159,7 +159,7 @@ async function runBackgroundClipsFromPayload(payloadPath) {
             ));
         } catch (error) {
             // Keep this stage incomplete for the bounded queue retry, while archives continue.
-            failures.set('own', error.message);
+            failures.set('own', error);
             payload.videoPathToDelete = null;
             console.warn(`岁己直播有趣切片失败，保留原始视频并继续后续流程: ${error.message}`);
         }
@@ -175,7 +175,8 @@ async function runBackgroundClipsFromPayload(payloadPath) {
                 };
                 const result = await stage(kind, () => kind === 'games'
                     ? streamGames.generateStreamGames(options)
-                    : streamActivities.generateStreamActivities({ ...options, kind, reuseSummaryOnly }));
+                    : streamActivities.generateStreamActivities({ ...options, kind, reuseSummaryOnly,
+                        deferUnreliableTiming: failures.has('own') }));
                 return result;
             }, (kind, result) => {
                 failures.delete(kind);
@@ -185,11 +186,14 @@ async function runBackgroundClipsFromPayload(payloadPath) {
                     payload.videoPathToDelete = null;
                 }
             }, (kind, error) => {
-                failures.set(kind, error.message);
+                failures.set(kind, error);
                 payload.videoPathToDelete = null;
                 console.warn(`${archiveLabel(kind)}处理失败，保留原始视频供恢复: ${error.message}`);
             });
-        if (failures.size) throw new Error(`${failures.has('own') ? 'Clip' : 'Archive'} stages incomplete: ${JSON.stringify([...failures])}`);
+        if (failures.size) {
+            state.stage = failures.keys().next().value;
+            throw recovery.incompleteStages(failures);
+        }
         state.status = 'completed'; save(state);
         await deleteOriginalVideoAfterBackgroundClips(payload.videoPathToDelete);
         console.log('✅ 后台自动切片子进程完成');
@@ -207,7 +211,7 @@ async function runBackgroundClipQueueWorker({ keepAlive = process.argv.includes(
     const queueConfig = getBackgroundClipQueueConfig(config);
     return backgroundClipQueue.runQueueWorker(
         queueConfig,
-        async entry => runBackgroundClipsFromPayload(entry.payloadPath),
+        async entry => runBackgroundClipsFromPayload(entry.payloadPath, entry.attempts > 0 ? entry.heldStages : undefined),
         { log: message => console.error(message), keepAlive }
     );
 }

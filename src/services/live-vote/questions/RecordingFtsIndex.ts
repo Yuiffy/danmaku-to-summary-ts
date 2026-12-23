@@ -9,10 +9,10 @@ export interface FtsSource extends SubtitleSource {
   roomId: string; configuredRoot: string; kind: RecordingKind; hash: string; size: number; mtime: number; parserKey: string;
 }
 export interface FtsChunk { cue: number; endCue: number; seconds: number; clock: string; body: string }
-export interface FtsMatch extends SemanticMatch { kind: RecordingKind; endCue: number }
+export interface FtsMatch extends SemanticMatch { dialogueLead?: boolean; kind: RecordingKind; endCue: number }
 export interface FtsResult { available: boolean; complete: boolean; limited?: boolean; indexedFiles: number; matches: FtsMatch[] }
 export type FtsSearch = (date: string | null, terms: string[], focus: SemanticFocus & {
-  kind: 'all' | RecordingKind; earliest: boolean;
+  kind: 'all' | RecordingKind; earliest: boolean; latest?: boolean; recipient?: string; durationUnit?: string; habit?: boolean;
 }) => Promise<FtsResult>;
 
 type Value = string | number | null;
@@ -112,11 +112,48 @@ export function createFtsSearch(config: RecordingFtsConfig, room: string, roots:
       if (!normalized.length) return { ...unavailable, available: true, indexedFiles: state.files };
       // Terms include alternative phrasings and ASR variants, not mandatory simultaneous facts.
       // A conjunctive hit must not hide passages containing just one useful variant.
-      const rows = db.prepare(`SELECT s.file,s.root,s.date,s.hash,s.kind,c.cue,c.end_cue AS endCue,
+      const lookup = db.prepare(`SELECT s.file,s.root,s.date,s.hash,s.kind,c.cue,c.end_cue AS endCue,
         bm25(recording_fts) AS rank FROM recording_fts JOIN chunks c ON c.id=recording_fts.rowid
         JOIN sources s ON s.id=c.source_id WHERE recording_fts MATCH ? AND ${constraints.join(' AND ')}
-        ORDER BY ${focus.earliest ? 'c.clock,c.seconds,c.id' : 'rank'} LIMIT 129`)
-        .all(normalized.map(phrase).join(' OR '), ...values) as Array<FtsMatch & { rank: number }>;
+        ORDER BY ${focus.earliest ? 'c.clock,c.seconds,c.id' : focus.latest ? 's.date DESC,s.file DESC,c.seconds DESC,c.id DESC' : 'rank'} LIMIT 129`);
+      const expression = normalized.map(phrase).join(' OR ');
+      const rows = lookup.all(expression, ...values) as Array<FtsMatch & { rank: number }>;
+      if ((focus.durationUnit || focus.habit) && !focus.earliest && !focus.latest) {
+        const detail = focus.durationUnit ? phrase(focus.durationUnit) :
+          ['我最喜欢', '不喜欢', '我每次', '我爱吃', '我会剩', '我习惯'].map(phrase).join(' OR ');
+        const ranked = lookup.all('(' + expression + ') AND (' + detail + ')', ...values) as typeof rows;
+        const preferred = ranked.slice(0, 8);
+        const rest = rows.filter(row => !preferred.some(hit => row.file === hit.file && row.cue === hit.cue));
+        rows.splice(0, rows.length, ...preferred, ...rest);
+      }
+      // A viewer may name the recipient while the speaker uses only a pronoun.
+      // Use same-message co-occurrence to locate nearby subtitle chunks, never as speaker evidence.
+      const leads: FtsMatch[] = [];
+      const name = focus.recipient;
+      const details = name ? normalized.filter(term => term.length >= 2 && !name.includes(term) && !term.includes(name)) : [];
+      if (name && details.length && focus.kind !== 'danmaku' && !focus.files && !focus.session) {
+        const chat = db.prepare(`SELECT s.id,s.file,s.root,s.kind,s.hash,s.date,c.cue,c.end_cue AS endCue,c.seconds,recording_fts.body FROM recording_fts
+          JOIN chunks c ON c.id=recording_fts.rowid JOIN sources s ON s.id=c.source_id
+          WHERE recording_fts MATCH ? AND s.room=? AND s.kind='danmaku' AND s.date LIKE ?
+          ORDER BY rank LIMIT 128`).all(phrase(name) + ' AND (' + details.map(phrase).join(' OR ') + ')', room, (date || '') + '%') as
+          Array<Omit<FtsMatch, 'score'> & { id: number; seconds: number; body: string }>;
+        const nearby = db.prepare(`SELECT s.file,s.root,s.date,s.hash,s.kind,c.cue,c.end_cue AS endCue,0 AS score
+          FROM sources a JOIN sources s ON s.room=a.room AND s.date=a.date AND s.session=a.session
+          JOIN chunks c ON c.source_id=s.id WHERE a.id=? AND s.kind='subtitle' AND c.seconds BETWEEN ? AND ?
+          ORDER BY c.seconds LIMIT 6`);
+        for (const item of chat) {
+          if (!item.body.split('\n').some(line => {
+            const text = line.replaceAll(' ', '');
+            return text.includes(name) && details.some(detail => text.includes(detail));
+          })) continue;
+          if (focus.kind === 'all') {
+            const { file, root, date, hash, kind, cue, endCue } = item;
+            leads.push({ file, root, date, hash, kind, cue, endCue, score: 0 });
+          }
+          leads.push(...nearby.all(item.id, item.seconds - 90, item.seconds + 180) as FtsMatch[]);
+          if (leads.length >= 16) break;
+        }
+      }
       const perFile = new Map<string, number>();
       const matches: FtsMatch[] = [];
       for (const row of rows.slice(0, 128)) {
@@ -126,7 +163,7 @@ export function createFtsSearch(config: RecordingFtsConfig, room: string, roots:
         if (matches.length >= 32) break;
       }
       signal.throwIfAborted();
-      return { available: true, indexedFiles: state.files, matches, limited: rows.length > 128 || matches.length !== rows.length,
+      return { available: true, indexedFiles: state.files, matches: [...leads.slice(0, 16).map(row => ({ ...row, dialogueLead: true })), ...matches], limited: leads.length + matches.length > 32 || rows.length > 128 || matches.length !== rows.length,
         complete: !!state.complete &&
           Date.now() - state.updated_at <= Math.max(600000, (config.pollIntervalMs || 120000) * 3) };
     } catch { signal.throwIfAborted(); return unavailable; }

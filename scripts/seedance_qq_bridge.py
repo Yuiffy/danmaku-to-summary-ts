@@ -16,7 +16,8 @@ from pathlib import Path
 from seedance_queue_store import QueueStore
 from seedance_qq_limits import admission, policy
 
-MODELS = {"seedance2.0fast_vip", "seedance2.0mini"}
+from seedance_model_caps import CANVAS_MODELS, canvas_mode
+
 RATIOS = {"9:16", "16:9", "1:1", "3:4", "4:3", "21:9"}
 ACTIVE = {"draft", "pending", "submitted", "needs_review", "paused"}
 
@@ -110,7 +111,8 @@ def handle(queue: Path, payload: dict):
         if existing.get("qq") != owner:
             raise ValueError("owner mismatch")
         return public_status(existing)
-    if payload.get("model") not in MODELS or payload.get("ratio") not in RATIOS or payload.get("resolution") != "720p":
+    if (payload.get("model") not in CANVAS_MODELS or payload.get("ratio") not in RATIOS or
+            payload.get("resolution") not in CANVAS_MODELS[payload["model"]][1]):
         raise ValueError("unsupported profile")
     duration = payload.get("duration")
     if type(duration) is not int or not 4 <= duration <= 15:
@@ -127,6 +129,7 @@ def handle(queue: Path, payload: dict):
             len(video_durations) != len(videos) or any(type(value) is not int or not 2000 <= value <= 15400 for value in video_durations) or
             sum(video_durations) > 15400):
         raise ValueError("invalid video references")
+    canvas_mode(payload["model"], refs, videos, audio)
     draft = payload.get("draft")
     if not isinstance(draft, dict) or not isinstance(draft.get("prompt"), str) or draft["prompt"] != prompt or not isinstance(draft.get("materials"), list) or type(draft.get("sourceCount")) is not int or not 0 <= draft["sourceCount"] <= len(refs):
         raise ValueError("invalid draft")
@@ -168,7 +171,7 @@ def handle(queue: Path, payload: dict):
         task = {"id": task_id, "name": "QQ视频", "prompt": prompt,
                 "reference_images": refs, "audio_references": audio, "video_references": videos,
                 "video_durations_ms": video_durations, "ratio": payload["ratio"],
-                "model_version": payload["model"], "video_resolution": "720p", "duration": duration,
+                "model_version": payload["model"], "video_resolution": payload["resolution"], "duration": duration,
                 "repeat": 1, "completed": 0, "status": "pending" if payload["direct"] else "draft", "submit_ids": [], "inflight": [],
                 "qq_draft": draft,
                 "qq": owner, "created_at": int(time.time())}

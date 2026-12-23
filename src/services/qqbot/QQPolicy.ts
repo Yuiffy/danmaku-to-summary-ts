@@ -1,3 +1,4 @@
+import { investigationModel } from '../live-vote/questions/RecordingStats';
 import { createHash } from 'crypto';
 import { QQ_AGENT_LIMITS } from '../../core/admin/qqDiagnostics';
 import { QQ_RECORD_ANSWER_CHARS } from '../../core/admin/qqRecords';
@@ -13,11 +14,13 @@ import { QQVideoFrame, qqVideoFrameSelection } from './QQVideoFramePolicy';
 import { qqImageIntentMode, type QQMediaIntent } from './QQMediaIntent';
 
 export const QQ_MODEL = 'gpt-6-luna';
+export const qqAnswerModel = (request: Pick<QQRequest, 'text' | 'imageInput' | 'videoInput'>) =>
+  request.imageInput || request.videoInput ? QQ_MODEL : investigationModel(request.text, QQ_MODEL);
 export const QQ_PRIVATE_REPLY = '鹿饼现在只在群聊里回答问题，请把我邀请进群，再艾特我来聊天吧～';
 export const QQ_IMAGE_REPLY = '生图功能还在准备中，现在可以先在群里艾特我聊天、提问哦～';
 export const QQ_FAILURE_REPLY = '鹿饼这次没能顺利回答，请稍后再来问我吧。';
 export const QQ_QUOTA_REPLY = '鹿饼今天有点困困了，歇一会儿再来叫我吧～';
-export const QQ_LIMITS = { maxAgeMs: 240000, retentionMs: 86400000, maxReceipts: 10000,
+export const QQ_LIMITS = { outputChars: 1500, answerTokens: 3072, maxAgeMs: 240000, retentionMs: 86400000, maxReceipts: 10000,
   startsPerMinute: 5, userWindowMs: 18000000, userWindowReplies: 100, sendIntervalMs: 5000,
   timeoutMs: 90000, privateIntervalMs: 600000, reservation: 262144, agentTurns: QQ_AGENT_LIMITS.modelCalls } as const;
 
@@ -113,14 +116,18 @@ export function validateQQConfig(config: QQConfig): void {
 const QQ_UNSAFE_OUTPUT = /(?:(?:sessdata|bili_jct)\s*[:=：]\s*[a-z0-9_./+=-]{8,}|(?:cookie|密码|口令|令牌|api[ _-]?key|access[ _-]?token|bearer)\s*[:=：]\s*[a-z0-9_./+=-]{8,}|(?:sk|rk)-[a-z0-9]{12,}|BEGIN\s+[^\n]{0,80}PRIVATE\s+KEY|https?:\/\/|www\.|[a-z]:[\\/]|```|<\/?(?:script|tool)\b|tool_calls)/iu;
 
 /** Validate a public QQ answer without blocking benign security explanations. */
-export function publishableQQAnswer(value: unknown): string | undefined {
+export function safeQQDraft(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const text = value.trim();
-  if (!text || Array.from(text).length > LIMITS.outputChars || /[@\p{Cc}\p{Cf}]/u.test(text) || QQ_UNSAFE_OUTPUT.test(text)) return undefined;
+  if (!text || /[@\p{Cc}\p{Cf}]/u.test(text.replace(/\n/gu, '')) || QQ_UNSAFE_OUTPUT.test(text)) return undefined;
   return text;
 }
 
-/** Only the server-owned video preview may exceed the ordinary short reply limit. */
+export function publishableQQAnswer(value: unknown): string | undefined {
+  const text = safeQQDraft(value);
+  return text && Array.from(text).length <= QQ_LIMITS.outputChars ? text : undefined;
+}
+
 export function publishableQQVideoReview(value: unknown): string | undefined {
   if (typeof value !== 'string') return;
   const text = value.trim();

@@ -60,6 +60,7 @@ function guardFixture(configOverrides = {}) {
   const config = normalizeConfig({ enabled: true, autoRestart: true, executablePath: exe, cookieSync: options, ...configOverrides });
   const guard = new RecorderWatchdog(config, {
     now: () => now, control: () => control,
+    recordingActive: async () => false,
     cookiePlan: () => ({ changed, fingerprint: 'opaque-fingerprint', sourceHash: 'source', configHash: 'target' }),
     syncCookie: async (current, plan) => { syncs.push({ current, plan }); changed = false; return { changed: true, pid: 43 }; }
   });
@@ -75,6 +76,72 @@ test('rotated credentials trigger exactly one synchronization and reuses process
   for (let i = 0; i < 5; i++) { f.advance(60000); await f.guard.observe(running); }
   assert.equal(f.syncs.length, 1);
   assert.equal(f.guard.state.cookieSync.status, 'current');
+});
+
+test('read-only idle checks preserve a healthy identity even if the log reader polls mid-check', async () => {
+  const f = guardFixture();
+  const phases = [];
+  f.guard.save = state => phases.push(state.phase);
+  f.changed(false);
+  await f.guard.observe(running);
+  f.changed(true);
+  let active = true;
+  f.guard.recordingActive = async () => {
+    assert.equal(f.guard.state.phase, 'healthy');
+    assert.equal(f.guard.state.lastSeen.pid, 42);
+    assert.equal(f.guard.state.attempts.length, 0);
+    return active;
+  };
+  for (let i = 0; i < 3; i++) {
+    f.advance(60000);
+    await f.guard.observe(running);
+    assert.equal(f.guard.state.cookieSync.status, 'waiting_for_idle');
+  }
+  assert.equal(f.syncs.length, 0);
+  assert.equal(f.guard.state.notices.length, 1);
+  assert.deepEqual([...new Set(phases)], ['healthy']);
+  active = false;
+  f.advance(60000);
+  await f.guard.observe(running);
+  assert.equal(f.syncs.length, 1);
+  assert.equal(f.guard.state.cookieSync.status, 'applied');
+});
+
+test('pause during a check or a failed recording check cannot start a replacement', async () => {
+  const paused = guardFixture();
+  paused.guard.recordingActive = async () => { paused.control({ paused: true }); return false; };
+  await paused.guard.observe(running);
+  assert.equal(paused.guard.state.phase, 'paused');
+  assert.equal(paused.syncs.length, 0);
+  const failed = guardFixture();
+  failed.guard.recordingActive = async () => { throw new Error('private-session'); };
+  await failed.guard.observe(running);
+  assert.equal(failed.syncs.length, 0);
+  assert.equal(failed.guard.state.attempts.length, 0);
+  assert.equal(failed.guard.state.cookieSync.status, 'failed');
+  assert(!JSON.stringify(failed.guard.state).includes('private-session'));
+});
+
+test('a recording starting after preflight defers rotation without spending restart budget', async () => {
+  const f = guardFixture({ maxRestarts: 1 });
+  const apply = f.guard.syncCookie;
+  let checks = 0;
+  f.guard.syncCookie = async () => { checks++; return { changed: false, reason: 'recording_active' }; };
+  for (let i = 0; i < 4; i++) {
+    await f.guard.observe(running);
+    assert.equal(f.guard.state.phase, 'healthy');
+    assert.equal(f.guard.state.cookieSync.status, 'waiting_for_idle');
+    assert.equal(f.guard.state.cookieSync.waitingSince, 100000);
+    assert.equal(f.guard.state.attempts.length, 0);
+    f.advance(30000);
+  }
+  assert.equal(checks, 2);
+  assert.equal(f.guard.state.notices.length, 1);
+  f.guard.syncCookie = apply;
+  await f.guard.observe(running);
+  assert.equal(f.syncs.length, 1);
+  assert.equal(f.guard.state.cookieSync.status, 'applied');
+  assert.equal(f.guard.state.attempts.length, 1);
 });
 
 test('five-second process checks only read credentials once per configured minute', async () => {
@@ -164,7 +231,26 @@ test('Windows helper atomically installs credentials and restarts only its dispo
     const current = (await runHelper('Snapshot', config)).processes.find(item => item.pid === first.pid);
     assert(current);
     const plan = readCookieSyncPlan({ sourcePath, recorderConfigPath });
-    const result = await runHelper('SyncCookie', config, { ...config, sourcePath, recorderConfigPath, ...plan, expectedPid: current.pid, expectedStartedAt: current.startedAt });
+    const spec = { ...config, sourcePath, recorderConfigPath, ...plan, expectedPid: current.pid, expectedStartedAt: current.startedAt };
+    const yesterday = new Date(Date.now() - 86400000);
+    const day = [yesterday.getFullYear(), yesterday.getMonth() + 1, yesterday.getDate()].map(n => String(n).padStart(2, '0')).join('_');
+    const room = path.join(directory, '123_跨零点', day);
+    fs.mkdirSync(room, { recursive: true });
+    const recording = path.join(room, '录制-123-active.flv');
+    fs.writeFileSync(recording, 'fixture');
+    const busy = { changed: false, reason: 'recording_active' };
+    assert.deepEqual(await runHelper('CheckRecording', config, { recorderConfigPath }), { active: true });
+    assert.deepEqual(await runHelper('SyncCookie', config, spec), busy);
+    const past = new Date(Date.now() - 600000);
+    fs.utimesSync(recording, past, past);
+    const fd = fs.openSync(recording, 'a');
+    try { assert.deepEqual(await runHelper('SyncCookie', config, spec), busy); }
+    finally { fs.closeSync(fd); }
+    assert.equal((await runHelper('Snapshot', config)).processes[0].pid, first.pid);
+    assert.deepEqual(JSON.parse(fs.readFileSync(recorderConfigPath, 'utf8')), original);
+    assert.equal(fs.existsSync(recorderConfigPath + '.before-cookie-sync'), false);
+    assert.deepEqual(await runHelper('CheckRecording', config, { recorderConfigPath }), { active: false });
+    const result = await runHelper('SyncCookie', config, spec);
     children.add(result.pid);
     assert.equal(result.changed, true);
     assert.notEqual(result.pid, first.pid);

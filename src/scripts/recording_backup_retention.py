@@ -17,6 +17,7 @@ from clip_media_retention import atomic_json, file_identity, load_json, runtime_
 from media_workspace_retention import checked_child, referenced_workspace_paths
 
 DAY = 86400
+MIN_KEEP_DAYS = 3
 VIDEO = {'.flv', '.mp4', '.mkv', '.ts'}
 
 
@@ -99,10 +100,10 @@ def runtime_backup_protection(root, read=load_json, references=document_referenc
     return protected
 
 
-def plan_day(day, protected, now, keep_days=7, probe=probe_duration, read=load_json,
+def plan_day(day, protected, now, keep_days=MIN_KEEP_DAYS, probe=probe_duration, read=load_json,
              references=document_references):
-    if not math.isfinite(keep_days) or keep_days < 7:
-        raise ValueError('backup retention must be at least seven days')
+    if not math.isfinite(keep_days) or keep_days < MIN_KEEP_DAYS:
+        raise ValueError('backup retention must be at least three days')
     bak = checked_child(day, 'bak')
     if not bak.is_dir() or (day / '.keep').exists() or (bak / '.keep').exists():
         return [], []
@@ -144,7 +145,10 @@ def plan_day(day, protected, now, keep_days=7, probe=probe_duration, read=load_j
                 continue
             record = checked_child(day, str(Path(directory, name).relative_to(day)))
             try:
-                protected.update(references(record, roots))
+                # Local plans also carry the configured recording root as sourceRoot.
+                # That setting alone says nothing about use of this day's backup.
+                recording_root = path_key(day.parent.parent)
+                protected.update(p for p in references(record, roots) if path_key(p) != recording_root)
             except (OSError, ValueError, TypeError):
                 # Unreadable editorial evidence can hide references: retain the day.
                 return [], skipped + [{'path': str(record), 'reason': 'unreadable reference evidence'}]
@@ -170,13 +174,13 @@ def plan_day(day, protected, now, keep_days=7, probe=probe_duration, read=load_j
     return candidates, skipped
 
 
-def sweep(root, protected_provider, apply=False, now=None, keep_days=7, probe=probe_duration,
+def sweep(root, protected_provider, apply=False, now=None, keep_days=MIN_KEEP_DAYS, probe=probe_duration,
           remove=None, mutation_guard=nullcontext, read=load_json, references=document_references,
           progress=None):
     now = time.time() if now is None else now
     root = Path(root).absolute()
-    if not math.isfinite(keep_days) or keep_days < 7:
-        raise ValueError('backup retention must be at least seven days')
+    if not math.isfinite(keep_days) or keep_days < MIN_KEEP_DAYS:
+        raise ValueError('backup retention must be at least three days')
     if root.resolve() != root or root.is_symlink():
         raise ValueError('recording root must be physical')
     remove = remove or (lambda file: file.unlink())
@@ -232,7 +236,7 @@ def sweep(root, protected_provider, apply=False, now=None, keep_days=7, probe=pr
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root')
-    parser.add_argument('--keep-days', type=float, default=7)
+    parser.add_argument('--keep-days', type=float, default=MIN_KEEP_DAYS)
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--report')
     args = parser.parse_args()

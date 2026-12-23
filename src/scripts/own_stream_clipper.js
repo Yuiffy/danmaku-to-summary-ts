@@ -40,10 +40,9 @@ const { deriveContentTags, normalizeAiContentTags, contentTagsPromptLines } = re
 const fullLiveContext = require('./full_live_context');
 const { buildSubtitleEvidence, cuesForWindow, formatEvidenceCues, resolveEvidenceBoundaries,
     linkClipEvidence, revalidateClipEvidence, parseClipResponse } = require('./clipping/subtitle_evidence');
-const residualAudit = require('./own_stream_residual_audit');
+const residualAudit = require('./own_stream_residual_audit'); const { createSelectionFunnel } = require('./clipping/selection_funnel');
 const { resolveClipOutputRoot } = require('./clipping/output_path');
 const { createClipResourceAdaptiveScheduler } = require('./clipping/resource_scheduler');
-
 const {
     emotionMomentScore,
     buildEmotionContextLines,
@@ -772,16 +771,16 @@ async function refineCandidatesWithAI(candidates, parsed, danmaku, info, config,
         }
         if (normalized.length) {
             const { boundaryReviewConfig, boundaryReviewPrompt, parseBoundaryReviews } = require('./clipping/topic_boundary_review');
-            const parseReview = text => parseBoundaryReviews(text, normalized, subtitleEvidence, packed.cueIds);
+            const parseReview = (text, options) => parseBoundaryReviews(text, normalized, subtitleEvidence, packed.cueIds, options);
             const reviewPhase = `${stage.phase || 'global-rerank'}-boundary-review`;
             const review = await requestSelectionText(boundaryReviewPrompt(normalized, packed.subtitleLines, subtitleEvidence),
                 { ...requestOptions, responseFormat: undefined }, boundaryReviewConfig(config, info, reviewPhase), rootConfig, info,
                 reviewPhase, diagnostics, value => {
                     try { parseReview(value.text); return true; } catch { return false; }
                 });
-            for (const row of parseReview(review.text)) {
+            for (const row of parseReview(review.text, { recoverRejectedExtensions: true })) {
                 const i = normalized.findIndex(c => String(c.candidateIndex) === String(row.candidateIndex));
-                if (row.approved) normalized[i].boundaryReview = { ...row, sourceSha256: subtitleEvidence.sourceSha256 };
+                if (row.approved) normalized[i] = require('./clipping/topic_boundary_review').applyBoundaryReview(normalized[i], row, subtitleEvidence, danmaku);
                 else {
                     rejected.push({ ...normalized[i], candidateIndex: row.candidateIndex, reason: 'topic_boundary_incomplete', issues: row.issues,
                         minimumEnd: row.requiredEndCueId ? subtitleEvidence.byId.get(row.requiredEndCueId).end : null });
@@ -1530,7 +1529,7 @@ async function generateOwnStreamClipsInternal(options = {}) {
                 clips = clipsFromAi;
                 aiDiagnostics.selectedSource = 'candidate_ai';
             } else if (aiDiagnostics.localFallbackEnabled) {
-                clips = fallbackClipsFromCandidates(fallbackCandidates, config, clipLabel);
+                clips = fallbackClipsFromCandidates(require('./clipping/own_selection').buildFallbackCandidates(fallbackCandidates, candidates, parsed, danmaku, config, totalDuration, emotionAnalysis), config, clipLabel);
                 aiDiagnostics.usedFallback = true;
                 aiDiagnostics.fallbackReason = (!config.ai?.enabled || rootConfig.ai?.text?.enabled === false)
                     ? 'AI \u5df2\u7981\u7528'
@@ -1549,7 +1548,7 @@ async function generateOwnStreamClipsInternal(options = {}) {
             throw new Error(`own_stream_clipper 双路规划没有生成候选: ${failureReason}`);
         }
     }
-    reviewMetadata.aiStatus = {
+    const selectionFunnel = createSelectionFunnel(candidates, aiDiagnostics, clips); reviewMetadata.selectionFunnel = selectionFunnel; reviewMetadata.aiStatus = {
         strategy: aiDiagnostics.strategy,
         usedFallback: aiDiagnostics.usedFallback,
         fallbackReason: aiDiagnostics.fallbackReason,
@@ -1567,7 +1566,7 @@ async function generateOwnStreamClipsInternal(options = {}) {
     clips = filterClipsBySelection(clips, options.selectedIndices);
     clips = attachEmotionEvidenceToClips(clips, emotionAnalysis, config.emotionScoring || {});
     clips = alignClipsToSubtitleBoundaries(clips, parsed.segments, config, totalDuration);
-    const finalEvidence = buildSubtitleEvidence(parsed.segments);
+    selectionFunnel.afterBoundaryAlignment = clips.length;     const finalEvidence = buildSubtitleEvidence(parsed.segments);
     const personContext = buildPersonEvidenceContext(rootConfig, info.roomId);
     // Check narrative copy without the generated source/time attribution.
     const evidenceReview = (clip, copy) => revalidateClipEvidence({ ...clip, title: copy.title,
@@ -1580,11 +1579,11 @@ async function generateOwnStreamClipsInternal(options = {}) {
         const kept = new Set(clips.map(clip => `${clip.start}:${clip.end}:${clip.candidateIndex}`));
         reviewMetadata.aiStatus.rejectedAfterAlignment = before.filter(clip => !kept.has(`${clip.start}:${clip.end}:${clip.candidateIndex}`))
             .map(clip => ({ ...clip, reason: 'overlap_after_alignment' }));
-        if (clips.length < beforeOverlapFilter) {
+        selectionFunnel.afterOverlapFilter = clips.length;         if (clips.length < beforeOverlapFilter) {
             console.log(`Removed ${beforeOverlapFilter - clips.length} overlapping clip candidate(s) after subtitle boundary alignment.`);
         }
     }
-    clips = await require('./clipping/own_publication_selection').selectOwnPublication(clips, { options, config, rootConfig, info, parsed, outputRoot, reviewMetadata, aiDiagnostics });
+    clips = await require('./clipping/own_publication_selection').selectOwnPublication(clips, { options, config, rootConfig, info, parsed, outputRoot, reviewMetadata, aiDiagnostics }); selectionFunnel.afterPublicationPolicy = clips.length;
     if (timingRuntime) clips = timingRuntime.retainTimingRecoveryIds(clips, options.timingRecovery);
     const source = { mediaPath: options.mediaPath,
         kind: topicClipper.chooseClipSource(options.mediaPath, options.mediaPath)?.kind || 'video', uploadReady: true };
@@ -1620,6 +1619,7 @@ async function generateOwnStreamClipsInternal(options = {}) {
         planReview: buildPlanReviewMarkdown, stats: buildClipProcessingStats
     });
     clips = production.clips;
+    selectionFunnel.rendered = production.results.length;
     if (options.planOnly) return clips;
     const { planPath, reviewPath } = production;
     let results = production.results;

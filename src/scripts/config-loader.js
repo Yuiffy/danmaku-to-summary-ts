@@ -400,6 +400,7 @@ const ConfigSchema = Joi.object({
                 recallMaxClipsPerChunk: Joi.number().integer().min(1).max(24),
                 rankThenEdit: Joi.object({
                     cardChars: Joi.number().integer().min(300).max(2000),
+                    detailConcurrency: Joi.number().integer().min(1).max(8),
                     maxSkipped: Joi.number().integer().min(0),
                     model: Joi.string(),
                     reasoningEffort: Joi.string().valid('medium', 'high', 'xhigh')

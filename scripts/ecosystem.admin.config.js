@@ -1,4 +1,5 @@
 /** Only the local administration workspace; never starts production workers. */
+require('../src/scripts/background_clip_environment.ts').assertClipWorkerEnvironment(process.env, 'danmaku-admin-api and danmaku-admin-web');
 const path = require('path');
 const { resolvePythonBin } = require('../src/scripts/clipping/python_bin');
 
@@ -10,6 +11,8 @@ const runtime = path.join(root, 'data', 'runtime', 'admin');
 const python = resolvePythonBin('python');
 const common = {
   cwd: root,
+  // Keep interactive tool hooks out of both persistent services and their children.
+  filter_env: ['CODEBUDDY_SAFE_DELETE', 'NODE_OPTIONS', 'PYTHONPATH'],
   instances: 1,
   exec_mode: 'fork',
   autorestart: true,

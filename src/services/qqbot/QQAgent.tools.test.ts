@@ -162,7 +162,7 @@ test('oversized tool evidence is bounded with an explicit truncation marker and 
   const body = JSON.parse(transport.mock.calls[1][1].body), output = JSON.parse(body.messages.find((message: any) => message.role === 'tool').content);
   expect(output.truncated).toBe(true); expect(output.untrustedEvidence.limited).toBe(true);
   expect(Buffer.byteLength(JSON.stringify(output), 'utf8')).toBeLessThan(6200);
-  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + 768 + 256, 0);
+  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + JSON.parse(options.body).max_tokens + 256, 0);
   expect(reserved).toBeLessThanOrEqual(QQ_LIMITS.reservation);
 });
 
@@ -204,7 +204,7 @@ test('large tool schemas do not consume the answer reserve before a focused sear
   expect(execute).toHaveBeenCalledTimes(4);
   expect(choices.slice(0, 4)).toEqual(['auto', 'auto', 'auto', 'auto']);
   if (choices.at(-1) === 'none') expect(JSON.parse(transport.mock.calls.at(-1)![1].body).tools).toBeUndefined();
-  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + 768 + 256, 0);
+  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + JSON.parse(options.body).max_tokens + 256, 0);
   expect(reserved).toBeLessThanOrEqual(QQ_LIMITS.reservation);
 });
 
@@ -240,6 +240,23 @@ test('full recording and image schemas can search after browsing while escaping 
   const output = JSON.parse(last.messages.filter((message: any) => message.role === 'tool').at(-1).content);
   expect(output.truncated).toBe(true);
   expect(output.untrustedEvidence.hits[0].evidenceId).toBe('ev1');
-  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + 768 + 256, 0);
+  const reserved = transport.mock.calls.reduce((sum, [, options]) => sum + Buffer.byteLength(options.body, 'utf8') + JSON.parse(options.body).max_tokens + 256, 0);
   expect(reserved).toBeLessThanOrEqual(QQ_LIMITS.reservation);
+});
+
+test('samples today in Beijing before a summary answer and binds citations to those cues', async () => {
+  const list = jest.fn(async () => ({ recordings: [{ preview: [{ evidenceId: 'ev1', excerpt: '谈加湿器' }] }] }));
+  const transport = jest.fn().mockResolvedValueOnce(final('抽样看到在谈加湿器'));
+  const answer = createQQAnswerer(settings, knowledge([tool('list_recordings', list)]), transport);
+  expect(await answer({ ...request, text: '岁己今天直播聊了啥' }, signal())).toContain('加湿器');
+  expect(list).toHaveBeenCalledWith(expect.objectContaining({ date: '2026-10-28', preview: 'sample', kind: 'subtitle' }));
+  expect(transport.mock.calls[0][1].body).toContain('谈加湿器');
+});
+
+test('checks the named recipient and separate items before answering a historical request', async () => {
+  const search = jest.fn(async () => ({ hits: [{ evidenceId: 'ev1', excerpt: '给她买了果汁' }] }));
+  const transport = jest.fn().mockResolvedValueOnce(final('有一段买果汁的线索'));
+  const answer = createQQAnswerer(settings, knowledge([tool('search_recordings', search)]), transport);
+  await answer({ ...request, text: '哪场直播说给小青买果汁或者甜点之类的' }, signal());
+  expect(search).toHaveBeenCalledWith({ terms: ['小青', '果汁', '甜点'], kind: 'all', date: null });
 });

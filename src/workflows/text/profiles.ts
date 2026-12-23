@@ -14,7 +14,7 @@ export const DEFAULT_TEXT_PROFILES: Record<TextModelProfile, { routes: TextModel
         { provider: 'tuZi', model: 'gpt-6-luna', apiMode: 'responses' }
     ] },
     pro: { routes: [
-        { provider: 'daiYu', model: 'gpt-6.1-sol', apiMode: 'responses' },
+        { provider: 'daiYu', model: 'gpt-6.2-sol', apiMode: 'responses' },
         { provider: 'zai', model: 'glm-5.3', apiMode: 'chatCompletions' },
         { provider: 'deepSeek', model: 'deepseek-flash', apiMode: 'chatCompletions' }
     ] }

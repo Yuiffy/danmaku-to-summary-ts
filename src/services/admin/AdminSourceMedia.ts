@@ -5,6 +5,14 @@ import { AdminError, atomicJson, digest, readJson } from './AdminFiles';
 
 type Run = (executable: string, args: string[], timeoutMs: number) => Promise<string>;
 const preparationTimeoutMs = 90_000;
+function cleanPreviewFile(file: string, expiredOnly = false): void {
+  try {
+    if (!expiredOnly || Date.now() - fs.statSync(file).mtimeMs > 24 * 3600_000) fs.unlinkSync(file);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT') console.warn('[admin/source-preview] cache cleanup deferred', code || 'UNKNOWN');
+  }
+}
 const cacheContextSeconds = 300;
 const timeoutError = () => new AdminError('原片预览准备超时（最多 90 秒），大录播读取较慢，请重试或生成粗剪', 503);
 const runProcess: Run = (executable, args, timeoutMs) => new Promise((resolve, reject) => {
@@ -106,7 +114,7 @@ export class AdminSourceMedia {
     for (const name of fs.readdirSync(this.directory)) {
       if (!/^[a-f0-9]{64}\.mp4(?:\.json)?$/u.test(name) && !/^[a-f0-9]{64}(?:\.source)?\.partial\.mp4$/u.test(name)) continue;
       const entry = path.join(this.directory, name);
-      if (Date.now() - fs.statSync(entry).mtimeMs > 24 * 3600_000) fs.unlinkSync(entry);
+      cleanPreviewFile(entry, true);
     }
     const timestamped = output.replace(/\.mp4$/u, '.source.partial.mp4'), temporary = output.replace(/\.mp4$/u, '.partial.mp4');
     const start = Math.max(0, cacheWindow.start);
@@ -127,7 +135,7 @@ export class AdminSourceMedia {
       this.assets.set(assetKey, output);
       return { file: output, ...window, origin, direct: false, format: '.mp4', sourceKey: digest(JSON.stringify({ file: identity.file, size: identity.size, mtime: identity.mtime, version: 1 })), assetKey };
     } finally {
-      for (const temporaryFile of [timestamped, temporary]) if (fs.existsSync(temporaryFile)) fs.unlinkSync(temporaryFile);
+      for (const temporaryFile of [timestamped, temporary]) if (fs.existsSync(temporaryFile)) cleanPreviewFile(temporaryFile);
     }
   }
 }

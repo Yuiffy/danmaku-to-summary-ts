@@ -34,7 +34,7 @@ function chatMessages(request: ModelRequest): ChatMessage[] {
 export function createQQAgentModel(settings: ReturnType<typeof questionProviderSettings>, signal: AbortSignal,
   transport = fetch, observe?: (delta: Pick<Usage, 'requests' | 'inputTokens' | 'outputTokens'>) => void,
   recordCall?: (call: QQModelCall) => void | Promise<void>, allowEvidenceBytes?: (bytes: number) => void,
-  imagePreviews?: () => readonly Buffer[], sharedBudget?: QQModelBudget, terminalToolNames: readonly string[] = []): Model {
+  imagePreviews?: () => readonly Buffer[], sharedBudget?: QQModelBudget, terminalToolNames: readonly string[] = [], answerModel = QQ_MODEL): Model {
   const agent = settings.proxy ? new HttpsProxyAgent(settings.proxy) : undefined;
   const budget = sharedBudget || { reserved: 0, turns: 0 };
   let previewSources: readonly Buffer[] | undefined, planningPreviews: readonly Buffer[] = [];
@@ -69,7 +69,7 @@ export function createQQAgentModel(settings: ReturnType<typeof questionProviderS
           return { type: 'function', function: { name: definition.name, description: definition.description,
             parameters: definition.parameters, strict: true } };
         });
-        let body = { model: QQ_MODEL, messages, max_tokens: 768,
+        let body = { model: answerModel, messages, max_tokens: request.outputType !== 'text' && request.outputType.name === 'qq_answer' ? QQ_LIMITS.answerTokens : 768,
           ...(tools.length ? { tools, tool_choice: budget.turns >= QQ_LIMITS.agentTurns - 1 ? 'none' : 'auto', parallel_tool_calls: false } : {}),
           ...(request.outputType !== 'text' ? { response_format: { type: 'json_schema', json_schema: {
             name: request.outputType.name, schema: request.outputType.schema, strict: true } } } : {}) };

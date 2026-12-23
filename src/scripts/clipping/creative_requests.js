@@ -50,6 +50,10 @@ function createCreativeRequests({ compact, options, baseline, settings, scratch,
         const phase = ['qa', 'qa-final', 'story-qa', 'story-qa-final'].includes(stage) || stage.endsWith('-source-requirements') ? 'qa' : 'edit';
         const stageConfig = { ...settings.stageDefaults, ...settings.stages?.[phase],
             retry: { ...settings.stageDefaults?.retry, ...settings.stages?.[phase]?.retry } };
+        if (process.env.CLIP_ASTRA !== '0' && settings.budget?.mode === 'log_only' && stageConfig.provider === 'daiYu'
+            && ['story-compact', 'story-qa-repair'].includes(stage) && /^gpt-6(?:-luna|\.2-sol)$/u.test(stageConfig.model)) {
+            Object.assign(stageConfig, { model: 'gpt-6.3-astra', apiMode: 'responses', price: undefined });
+        }
         stageConfig.maxTokens = compact ? Math.max(12000, Math.min(Number(stageConfig.maxTokens) || 12000, 16000)) : Math.min(Number(stageConfig.maxTokens) || 8000, 8000);
         try {
             const result = await dependencies.requestStage(stageConfig, settings.budget,

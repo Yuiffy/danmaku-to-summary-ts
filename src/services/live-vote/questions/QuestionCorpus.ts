@@ -11,6 +11,7 @@ import { BrowseResult, OpeningResult, parseListRecordings, parseReadRecordings }
 import { parseReadOpenings } from './RecordingOpenings';
 import { parseRecordingCalendar, RecordingCalendar } from './RecordingCalendar';
 import { streamerKnowledge } from './StreamerKnowledge';
+import type { ReactionWindow } from './SpeechReactions';
 import { readLiveOverview } from './LiveOverview';
 
 interface RoomCorpus { room: QuestionRoom; recordings: RecordingEvidence; gifts?: Promise<EvidenceSearchHit[]> }
@@ -109,6 +110,24 @@ export class QuestionCorpus implements QuestionEvidence {
         roomId: corpus.room.roomId, roomName: corpus.room.name,
         preview: entry.preview.map(hit => ({ ...hit, ...this.qualify(corpus, hit), context: this.qualifyContext(corpus, hit.context) })) };
     }) };
+  }
+  async speechReactions(window: ReactionWindow) {
+    const [corpus] = this.corpora;
+    if (this.corpora.length !== 1) return;
+    const summary = await corpus.recordings.speechReactions(window);
+    if (!summary) return;
+    return { ...summary, examples: summary.examples.map(({ chat, subtitle }) => ({
+      chat: this.qualify(corpus, chat), subtitle: subtitle && this.qualify(corpus, subtitle)
+    })) };
+  }
+  async stats(args: unknown) {
+    const rooms = [];
+    for (const corpus of this.corpora) {
+      const result = await corpus.recordings.stats(args);
+      rooms.push({ roomId: corpus.room.roomId, roomName: corpus.room.name, ...result,
+        hits: result.hits.map(hit => this.qualify(corpus, hit)) });
+    }
+    return { limited: rooms.some(room => room.limited), rooms };
   }
   async calendar(args: unknown): Promise<{ calendars: Array<RecordingCalendar & { roomId: string; roomName: string }>; limited: boolean }> {
     parseRecordingCalendar(args);
@@ -215,17 +234,26 @@ export class QuestionCorpus implements QuestionEvidence {
     for (const corpus of this.corpora) {
       if (anchor && anchor.corpus !== corpus) continue;
       this.signal.throwIfAborted();
+      const recordings = await corpus.recordings.search({ ...input, withinEvidenceId: anchor?.localId || null });
       const gifts: EvidenceSearchHit[] = [];
       const catalog = this.config.giftCatalogs?.[corpus.room.roomId];
       if ((!input.collection || input.collection === 'recordings') && !anchor && catalog && input.kind !== 'danmaku' && isGiftQuestion(this.request.question + input.terms.join(' '))) {
         corpus.gifts ??= readGiftCatalog(catalog, this.signal).then(hits => {
           this.coverage.get(corpus.room.roomId)!.catalogStatus = 'ready'; return hits;
         }).catch(() => { this.signal.throwIfAborted(); return []; });
-        const entries = (await corpus.gifts).filter(hit => !input.date || hit.catalogMonth!.startsWith(input.date.slice(0, 7)));
+        let entries = (await corpus.gifts).filter(hit => !input.date || hit.catalogMonth!.startsWith(input.date.slice(0, 7)));
+        // For a reverse lookup, an unrelated recent catalog can suggest a false month.
+        const item = /^([\p{Script=Han}]{2,10})是哪个月的(?:舰长|提督|总督|舰礼)/u.exec(this.request.question)?.[1];
+        if (item) {
+          const corrections = recordings.hits.filter(hit => hit.kind === 'subtitle' && hit.excerpt.includes(item) &&
+            /不是|说错|叫错/u.test(hit.excerpt)).map(hit => hit.context.map(cue => cue.text).join(' '));
+          entries = entries.filter(hit => hit.excerpt.split('备注：')[0].split(/[：、。；]/u).some(label =>
+            label.includes(item) || label.length >= 3 && corrections.some(text => text.includes(label))));
+          if (!entries.length) limited = true;
+        }
         limited ||= entries.length > 4 || this.coverage.get(corpus.room.roomId)!.catalogStatus !== 'ready';
         for (const hit of entries.slice(0, 4)) gifts.push({ ...this.qualify(corpus, hit, hit), context: this.qualifyContext(corpus, hit.context, hit) });
       }
-      const recordings = await corpus.recordings.search({ ...input, withinEvidenceId: anchor?.localId || null });
       limited ||= recordings.limited || (!input.collection || input.collection === 'recordings') && input.kind !== 'danmaku' && !!this.config.semantic?.enabled && !this.coverage.get(corpus.room.roomId)!.indexComplete;
       lists.push([...gifts, ...recordings.hits.map(hit => ({ ...this.qualify(corpus, hit), context: this.qualifyContext(corpus, hit.context) }))]);
     }

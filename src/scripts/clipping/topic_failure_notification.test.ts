@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const fetchMock = require('node-fetch');
 const topic = require('../topic_clipper');
-const { buildTopicDedupeFailures } = require('./topic_failure_details');
+const { buildTopicDedupeFailures, selectTopicCandidates } = require('./topic_failure_details');
 const { persistPreflightPlan, preflightRequestOptions } = require('./preflight_runner');
 
 const clip = (index, start, end, title = index) => ({
@@ -14,6 +14,15 @@ const clip = (index, start, end, title = index) => ({
 });
 
 describe('topic failure visibility', () => {
+  test('reports duplicate pending windows before registration, excluding partial overlaps', () => {
+    const pending = (id, end) => ({ ...clip(id, 10, end), preflight: { status: 'needs_review' } });
+    const a = pending('A', 50), b = pending('B', 50), c = pending('C', 60);
+    const result = selectTopicCandidates([a, b, c], { usePreflight: true, useEditorial: true });
+    expect(result.clipsToGenerate).toEqual(expect.arrayContaining([a, c]));
+    expect(result.clipsToGenerate).toHaveLength(2);
+    expect(result.suppressed).toMatchObject([{ candidateId: 'B', retainedClips: [{ candidateId: 'A' }] }]);
+  });
+
   test('identifies a fully covered suppressed candidate and its retained replacement', () => {
     const kept = clip('E5-2', 7288.449, 7414.949, '保留的完整事件');
     const dropped = clip('E6-1', 7293.689, 7414.949, '重复事件');

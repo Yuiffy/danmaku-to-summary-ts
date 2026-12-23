@@ -11,6 +11,11 @@ export function recordingSessionKey(source: SubtitleSource): string {
   return `${source.root}\0${path.dirname(source.file)}\0${session}`;
 }
 export const MAX_SUBTITLE_BYTES = 8 * 1024 * 1024;
+
+// Recorder XML includes verbose per-message metadata alongside the searchable text.
+export function recordingByteLimit(file: string): number {
+  return /\.xml$/iu.test(file) ? 24 * 1024 * 1024 : MAX_SUBTITLE_BYTES;
+}
 /** Historical YY date folders use 20YY; retain the session-folder date over export filenames. */
 export function recordingFolderDate(name: string): string | null {
   const date = name.replace(/_/gu, '-');
@@ -42,7 +47,7 @@ export async function readSubtitle(source: SubtitleSource, signal: AbortSignal):
   const resolved = await fs.realpath(source.file);
   if (!within(source.root, resolved)) throw new Error('Subtitle outside root');
   const stat = await fs.lstat(source.file);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_SUBTITLE_BYTES) throw new Error('Invalid subtitle');
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > recordingByteLimit(source.file)) throw new Error('Invalid subtitle');
   const handle = await fs.open(resolved, 'r');
   try {
     const before = await handle.stat();

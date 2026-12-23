@@ -1018,7 +1018,7 @@
           "routes": [
             {
               "provider": "daiYu",
-              "model": "gpt-6.1-sol",
+              "model": "gpt-6.2-sol",
               "apiMode": "responses"
             },
             {
@@ -2145,7 +2145,7 @@
       "strategy": "single",
       "qualityRules": true,
       "transientMaxAttempts": 2,
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "modelProfile": "pro",
       "reasoningEffort": "high",
       "maxOutputTokens": 24000,
@@ -2206,7 +2206,7 @@
       "frameModelProfile": "pro",
       "frameProvider": "daiYu",
       "frameApiMode": "openai_chat",
-      "frameModel": "gpt-6.1-sol"
+      "frameModel": "gpt-6.2-sol"
     },
     "roomIds": [
       "25788785"
@@ -2271,7 +2271,7 @@
       "enabled": true,
       "provider": "daiYu",
       "apiMode": "openai_chat",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "modelProfile": "pro",
       "evidenceMethod": "independent_local_asr",
       "localAsr": {

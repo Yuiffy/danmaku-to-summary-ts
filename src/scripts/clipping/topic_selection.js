@@ -543,6 +543,9 @@ function areDuplicateClipWindows(first, second, options = {}) {
         return false;
     }
 
+    if (options.exactOnly) {
+        return firstBounds.start === secondBounds.start && firstBounds.end === secondBounds.end;
+    }
     const sameStartTolerance = Math.max(0, Number(options.sameStartToleranceSeconds ?? 1));
     if (Math.abs(firstBounds.start - secondBounds.start) <= sameStartTolerance) {
         return true;
@@ -593,7 +596,13 @@ function dedupeClipsByStart(clips = [], options = {}) {
         ranked.push({ clip, order });
     }
 
-    ranked.sort((a, b) => compareClipQuality(b.clip, a.clip) || a.order - b.order);
+    ranked.sort((a, b) => {
+        if (options.exactOnly) {
+            const byReady = Number(b.clip.preflight?.status === 'ready') - Number(a.clip.preflight?.status === 'ready');
+            if (byReady) return byReady;
+        }
+        return compareClipQuality(b.clip, a.clip) || a.order - b.order;
+    });
     const deduped = [];
     for (const { clip } of ranked) {
         // Check every retained range, not rejected candidates that can bridge
