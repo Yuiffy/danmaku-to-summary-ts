@@ -80,10 +80,28 @@ export class QQImageRejections {
     // The passive QQ reply window is shorter than the operator alert's lifetime.
     await send('qqNotice', () => this.io.sendNotice(request, qqImageRejectionNotice(rejection.platformCode)));
     const description = qqImageRejectionNotice(rejection.platformCode);
-    const text = `QQ鹿饼发图被拒绝\n${description}\nHTTP ${rejection.httpStatus}\n` +
+    const group = qqDigest(JSON.stringify([request.scope, request.targetId])).slice(0, 12);
+    const name = request.senderName?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim() || 'QQ 未提供昵称';
+    const header = `QQ鹿饼发图被拒绝\n来源群聊：${group}\n提问人：${name}（用户 ${request.user.slice(0, 12)}）\n` +
+      `${description}\nHTTP ${rejection.httpStatus}\n` +
       `提问时间：${new Date(request.createdAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}\n` +
-      `用户要求：${request.text.slice(0, 600)}\nQQ文字提示：${receipt.qqNotice === 'sent' ? '已发送' : receipt.qqNotice === 'expired' ? '原消息已过回复时限' : '未确认送达'}\n` +
-      `任务：${request.key.slice(0, 12)}\n以下附上对应的生成结果供查看。`;
+      `QQ文字提示：${receipt.qqNotice === 'sent' ? '已发送' : receipt.qqNotice === 'expired' ? '原消息已过回复时限' : '未确认送达'}\n` +
+      `任务：${request.key.slice(0, 12)}\n用户要求：`;
+    const footer = '\n以下附上对应的生成结果供查看。';
+    const budget = 2048 - Buffer.byteLength(header + footer);
+    const chars = Array.from(request.text);
+    let prompt = chars.slice(0, 600).join('');
+    if (chars.length > 600 || Buffer.byteLength(prompt) > budget) {
+      let remaining = budget - Buffer.byteLength('…');
+      prompt = '';
+      for (const char of chars.slice(0, 600)) {
+        remaining -= Buffer.byteLength(char);
+        if (remaining < 0) break;
+        prompt += char;
+      }
+      prompt += '…';
+    }
+    const text = header + prompt + footer;
     await send('wecomText', async () => await this.io.sendText(text) ? 'sent' : 'unknown');
     await send('wecomImage', async () => {
       const directory = await fs.realpath(path.join(this.root, 'data/runtime/qqbot/records', this.appId));

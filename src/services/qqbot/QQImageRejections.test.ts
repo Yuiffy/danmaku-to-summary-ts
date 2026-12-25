@@ -35,10 +35,21 @@ test('checkpoints each intent before QQ text and WeCom text/image, then deduplic
   expect(io.sendNotice).toHaveBeenCalledWith(request, expect.stringContaining('QQ拒绝发送'));
   expect(io.sendText).toHaveBeenCalledWith(expect.stringContaining('错误码40034006'));
   expect(io.sendText.mock.calls[0][0]).toContain(request.text);
+  expect(io.sendText.mock.calls[0][0]).toContain(`提问人：QQ 未提供昵称（用户 ${request.user.slice(0, 12)}）`);
   expect(io.sendText.mock.calls[0][0]).not.toMatch(/private-target|private-message|private-prompt/u);
   expect(io.sendImage).toHaveBeenCalledWith(await fs.realpath(image.file));
   expect(await readReceipt()).toMatchObject({ qqNotice: 'sent', wecomText: 'sent', wecomImage: 'sent', imageSha256: image.sha256 });
   expect(JSON.stringify(io.report.mock.calls)).not.toMatch(/private-|fixture-image|栞/u);
+});
+
+test('WeCom identifies the group and member even with a long multibyte prompt', async () => {
+  const { image, io, alerts } = await setup();
+  await alerts.handle({ ...request, senderName: '小鹿', text: '🌙'.repeat(600) }, image, error);
+  const text = io.sendText.mock.calls[0][0];
+  expect(text).toContain(`来源群聊：${qqDigest(JSON.stringify(['group', request.targetId])).slice(0, 12)}\n提问人：小鹿（用户 ${request.user.slice(0, 12)}）`);
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(2048);
+  expect(text).toContain('🌙…');
+  expect(io.sendNotice.mock.calls[0][1]).not.toContain('小鹿');
 });
 
 test.each(['sendNotice', 'sendText', 'sendImage'] as const)('a failed %s does not suppress independent notices or authorize retries', async method => {

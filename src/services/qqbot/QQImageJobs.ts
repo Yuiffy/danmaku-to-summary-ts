@@ -4,6 +4,7 @@ import { QQRequest, QQ_LIMITS, publishableQQAnswer, qqDigest } from './QQPolicy'
 import { QQImageCommand, QQImageDelivery, QQImageResult, QQImageToolResult, qqImageFailureReply, qqImageRecoveryRequested, qqImageDuplicateConfirmed } from './QQImagePolicy';
 import { shanghaiDay } from '../bilibili/comment-replies/CommentPolicy';
 import { QQDiagnostic } from '../../core/admin/qqDiagnostics';
+import { validQQRecord } from '../../core/admin/qqRecords';
 import { qqDiagnostic, qqFailure } from './QQDiagnostics';
 import { validQQImageFormat } from '../../core/qqImageFormat';
 import { QQMediaAccess } from './QQMediaAccess';
@@ -378,6 +379,17 @@ export class QQImageJobs {
       replyWindowKey: request.key,
       createdAt: request.createdAt, user: job.user, key: qqDigest(JSON.stringify(['image-delivery', request.key, job.key])),
       text: '补发本群此前已生成的图片。' };
+    if (!key) {
+      // The borrowed reply window may belong to a different member.
+      try {
+        const file = path.join(this.root, 'data/runtime/qqbot/records', this.appId, job.date, `${job.key}.json`);
+        const original = JSON.parse(await fs.readFile(file, 'utf8'));
+        if (validQQRecord(original) && original.appId === this.appId && original.id === job.key &&
+          original.scope === 'group' && original.conversation === group && original.user === job.user && original.senderName) {
+          deliveryRequest.senderName = original.senderName;
+        }
+      } catch { /* A missing transcript must not prevent delivery. */ }
+    }
     const result = await this.pending(deliveryRequest, job.key);
     return result && (key || result.image) ? { ...result, request: deliveryRequest,
       text: result.image ? key ? '图片生成完成。' : '本群此前的图片已生成，补发在这里。' : result.text } : undefined;
