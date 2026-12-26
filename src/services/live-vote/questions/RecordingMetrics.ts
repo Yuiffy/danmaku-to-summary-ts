@@ -29,7 +29,7 @@ function windowFor(match: RegExpExecArray, at: number) {
   return fromDate <= toDate && midnight(fromDate) < at ? { fromDate, toDate } : undefined;
 }
 
-/** Only whole, single-subject questions qualify. No inference about games, speakers or other filters. */
+/** @deprecated Compatibility parser only. Bot tool selection belongs to the model. */
 export function metricPlan(question: string, askedAt: number, aliases: string[]) {
   if (!Number.isSafeInteger(askedAt) || askedAt <= 0 || askedAt > 4102444800000) return;
   let text = question.normalize('NFKC').toLowerCase().trim().replace(/^@鹿饼(?:shikamochi)?[\s,:]*/u, '')
@@ -56,6 +56,7 @@ export function metricPlan(question: string, askedAt: number, aliases: string[])
   return { input, named, peak, mean };
 }
 
+/** @deprecated Compatibility parser only. */
 export function simpleMetric(question: string, askedAt: number, aliases: string[]) {
   const plan = metricPlan(question, askedAt, aliases);
   return plan && !plan.peak && !plan.mean ? plan.input : undefined;
@@ -168,9 +169,11 @@ export function summarizeMetrics(input: ReturnType<typeof parseMetrics>, media?:
     ...(summary.subtitle && { subtitle: peakCounts('subtitle') }),
     ...(summary.danmaku && { danmaku: peakCounts('danmaku') })
   };
+  const throughQuestionTime = input.until < midnight(input.toDate) + dayMs;
+  const hasGaps = Object.values(summary).includes(null) || !!(media && (media.skipped || media.offline || media.truncated)) ||
+    !!(index && !index.complete);
   return { total: summary, dailyPeaks, groups: input.groupBy === 'total' ? [] : [...bins].map(([period, bin]) => ({ period, ...summarize(bin) })),
-    limited: input.until < midnight(input.toDate) + dayMs || Object.values(summary).includes(null) ||
-      !!(media && (media.skipped || media.offline || media.truncated)) || !!(index && !index.complete),
+    throughQuestionTime, hasGaps, limited: throughQuestionTime || hasGaps,
     ...(media && { mediaCoverage: { timed: media.intervals.length, skipped: media.skipped, offline: media.offline, truncated: media.truncated } }),
     ...(index && { indexAvailable: index.available, indexComplete: index.complete }) };
 }

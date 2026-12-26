@@ -2,7 +2,7 @@ import fetch from 'node-fetch';
 import { questionProviderSettings } from '../../live-vote/questions/DaiyuQuestionClient';
 import { CommentAudience, CommentEvent, CommentPlatformBlocked, CommentReplyConfig, LIMITS, COMMENT_TOOL_LIMITS, publishableAnswer, shanghaiDay } from './CommentPolicy';
 import { CommentContext, CommentPost, CommentSocialContext, fitCommentContext, safeEvidenceText,
-  needsCommentEvidence, videoOnlyQuestion } from './CommentContext';
+  needsCommentEvidence, videoContentQuestion, videoOnlyQuestion } from './CommentContext';
 import { fanTier } from './CommentQuota';
 import { commentReplySystem } from './CommentReplyStyle';
 import { CommentAnswer, FeedbackVideo, COMMENT_FEEDBACK_SYSTEM, canAcknowledgeFeedbackWithoutVideo, feedbackEligible, parseFeedbackAnswer } from './CommentFeedback';
@@ -100,7 +100,9 @@ export function createCommentAnswerer(settings: ReturnType<typeof questionProvid
         throw new Error('Unsupported video participant');
       }
       const descriptionComparison = result.projectsRead && !!finalEvidence?.video?.description;
-      const reply = requiresEvidence && !readVideo &&
+      // An independent archive statistic under a video does not rely on that video's captions.
+      const archiveOnly = result.statisticsRead && !result.video && !videoContentQuestion(text) && !videoOnlyQuestion(text);
+      const reply = requiresEvidence && !readVideo && !archiveOnly &&
         !canAcknowledgeFeedbackWithoutVideo(text, parsed?.feedback) ?
         (descriptionComparison ? '未取到视频字幕，以下据作者简介与项目资料对比。' :
           preview || result.previewRead ? '没获取到字幕，以下仅据抽样预览画面。' : VIDEO_CONTENT_DISCLOSURE) + answer : answer;
@@ -113,18 +115,6 @@ export function createCommentAnswerer(settings: ReturnType<typeof questionProvid
     if (signal.aborted || Array.from(text).length > LIMITS.inputChars) throw new Error('Invalid comment agent input');
     const sources = event && toolSources ? toolSources(event, signal) : undefined;
     try {
-      const direct = sources?.questions?.directMetric;
-      // A bare "今天" under a clip may refer to the source broadcast. Don't infer its subject or date.
-      if (direct && event?.text === text && event.channel !== 'private' &&
-          (event.type !== 1 || direct.named && !/今天|昨天|前天/u.test(text))) {
-        const result = await direct.run();
-        signal.throwIfAborted();
-        const reply = publishableAnswer(result.answer);
-        if (!reply || reply.includes(settings.apiKey)) throw new Error('Invalid comment statistics answer');
-        sources.report?.({ event: 'comment_agent_tool', key: event.key, name: 'recording_metrics', status: 'ok', direct: true });
-        // The worker accepts positive settlements only. Local reads use the minimum unit, as on QQ.
-        return { reply, tokens: 1 };
-      }
       return await generate(text, signal, event, audience, sources);
     } finally { await sources?.questions?.close(); }
   };

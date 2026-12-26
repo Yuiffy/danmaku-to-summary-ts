@@ -62,7 +62,7 @@ it('does not turn filtered, ambiguous or unbounded questions into an uncondition
   }
 });
 
-it('answers the original question without a provider and returns a citable partial result', async () => {
+it('sends the clipped coverage and skipped files to the model for a citable partial answer', async () => {
   const dir = path.join(root, '2025_12_31');
   await fs.mkdir(dir);
   const filename = '录制-100-20251231-235930-000-test';
@@ -74,13 +74,21 @@ it('answers the original question without a provider and returns a citable parti
   const request = { roomId: '100', uid: 'u', askedAt, question: '岁己今年播了多久' };
   const corpus = new QuestionCorpus({ enabled: true, providerConfigPath: '', roomAliases: { '100': ['岁己'] },
     recordingRoots: { '100': [root] } }, request, signal);
-  const complete = jest.fn();
+  const evidenceIds = ['r100_metrics0'];
+  const answer = '跨年部分只算今年这一分钟，另有一份文件无法核实时长。';
+  const complete = jest.fn().mockResolvedValueOnce({ content: null, tool_calls: [{
+    type: 'function', id: 'duration', function: { name: 'recording_metrics', arguments: JSON.stringify(query) }
+  }] }).mockResolvedValueOnce({ content: JSON.stringify({ action: 'answer', certainty: 'supported',
+    evidenceIds, rankedEvidenceIds: evidenceIds, answer, shortAnswer: '录播覆盖一分钟，另有一份时长未知。' }) });
   const result = await runQuestionAgent(request, signal, corpus, complete);
-  expect(result.shortAnswer).toContain('0小时1分0秒');
-  expect(result.shortAnswer).toContain('资料不全');
-  expect(result.answer).toContain('跳过1份无法核实时长的文件');
-  expect(result.source?.kind).toBe('recording-metrics');
-  expect(complete).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ answer, source: { kind: 'recording-metrics' } });
+  expect(complete).toHaveBeenCalledTimes(2);
+  const proof = complete.mock.calls[1][0].messages.find((m: any) => m.role === 'tool');
+  expect(JSON.parse(proof.content).untrustedRecordingEvidence.rooms[0]).toMatchObject({
+    evidenceId: evidenceIds[0], total: { media: { seconds: 60 } }, mediaCoverage: { skipped: 1 },
+    hasGaps: true, throughQuestionTime: true
+  });
+  await corpus.close();
   await expect(readMedia([root], '100', 0, askedAt, AbortSignal.abort())).rejects.toThrow();
 });
 

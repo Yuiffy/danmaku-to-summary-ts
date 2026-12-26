@@ -17,6 +17,44 @@ const at = Date.parse('2026-10-28T02:00:00Z');
 const inbound: QQInbound = { kind: 'group', rawEventType: 'GROUP_AT_MESSAGE_CREATE', senderId: 'private-user', groupOpenid: 'private-group',
   messageId: 'message-a', content: '鹿饼你好', timestamp: new Date(at).toISOString() };
 
+test('a routed recording question survives the pre-model checkpoint, admin read and the next message', async () => {
+  const original = process.env.RECORDING_ASTRA;
+  try {
+    delete process.env.RECORDING_ASTRA;
+    let now = at;
+    const writer = new QQRecords(root, '900000001', () => now), state = newQQState('900000001');
+    const reports: string[] = [], models: string[] = [];
+    const send = jest.fn(async () => {});
+    const worker = new QQWorker({ secretConfigPath: 'secrets.json', maxQueue: 20, maxUserQueue: 2,
+      dailyTokenBudget: QQ_LIMITS.reservation * 8, privateReply: QQ_PRIVATE_REPLY }, state, {
+      now: () => now, save: async () => {}, record: (request, update) => writer.write(request, update),
+      answer: async request => {
+        const row = new AdminQQRecords(root).view().rows.find(r => r.id === request.key)!;
+        models.push(row.model);
+        return { text: '已查到录播覆盖三分钟。', tokens: 100 };
+      },
+      send, sleep: async ms => { now += ms; }, report: event => { reports.push(String(event.event)); }
+    });
+    for (const [messageId, content] of [['stat', '岁己今年直播了多久'], ['chat', '你好']]) {
+      expect(worker.receive({ ...inbound, messageId, content })).toBe(true);
+      await worker.idle();
+      expect(reports).not.toContain('qq_state_failure');
+      expect(state.paused).toBe(false);
+    }
+    expect(models).toEqual(['gpt-6.3-astra', 'gpt-6-luna']);
+    expect(send).toHaveBeenCalledTimes(2);
+    const rows = new AdminQQRecords(root).view().rows;
+    expect(rows).toHaveLength(2);
+    expect(rows.every(r => r.status === 'sent')).toBe(true);
+    expect(rows.find(r => r.question.includes('岁己'))?.model).toBe('gpt-6.3-astra');
+    await expect(writer.write(qqRequest(inbound, at)!, { status: 'generating', model: 'unapproved' }))
+      .rejects.toThrow('Invalid QQ transcript');
+  } finally {
+    if (original === undefined) delete process.env.RECORDING_ASTRA;
+    else process.env.RECORDING_ASTRA = original;
+  }
+});
+
 test('a full video review survives real transcript checkpoints, admin reads and the next question', async () => {
   let now = at;
   const writer = new QQRecords(root, '900000001', () => now), state = newQQState('900000001');

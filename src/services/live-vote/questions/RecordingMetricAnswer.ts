@@ -2,6 +2,7 @@ import type { QuestionAnswer } from './QuestionPolicy';
 import type { QuestionEvidence } from './RecordingEvidence';
 import { metricPlan, timeLabel } from './RecordingMetrics';
 
+/** @deprecated Compatibility export only. Bots use model-selected reads and model-written replies. */
 export async function answerMetric(plan: NonNullable<ReturnType<typeof metricPlan>>,
   evidence: Pick<QuestionEvidence, 'metrics' | 'clue' | 'citation'>, signal: AbortSignal): Promise<QuestionAnswer> {
   signal.throwIfAborted();

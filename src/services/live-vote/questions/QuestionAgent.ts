@@ -1,14 +1,11 @@
-import { metricPlan } from './RecordingMetrics';
-import { answerMetric } from './RecordingMetricAnswer';
-import { investigation, verifiedCount } from './RecordingStats';
+import { investigation } from './RecordingStats';
 import { answerLiveOpinion } from './LiveOpinion';
-import { reactionAnswer, reactionWindow } from './SpeechReactions';
 import { NO_EVIDENCE, NO_PUBLIC_EVIDENCE, QuestionAnswer, QuestionRequest } from './QuestionPolicy';
 import { QuestionEvidence, RecordingSearch } from './RecordingEvidence';
 import { asksHabit } from './EvidenceRanking';
 import { compressEvidenceReview, parseEvidenceReview, reviewedAnswer, REVIEW_PROMPT, reviewValidationIssue } from './QuestionReview';
 import { generalQuestionAnswer, isLiveOpinion, isRoastQuestion, isSocialQuestion, needsCrossDateSummary, needsProductNameLookup, PLAYFUL_ROAST_PROMPT } from './QuestionConversation';
-import { aggregateEvidence, isQuestionToolName, QUESTION_TOOLS, QuestionToolName } from './QuestionTools';
+import { aggregateEvidence, readRecordingStats, isQuestionToolName, QUESTION_TOOLS, QuestionToolName } from './QuestionTools';
 import { BrowseEntry, BrowseResult, browseRefinement, parseListRecordings, parseReadRecordings } from './RecordingBrowser';
 import { parseReadOpenings } from './RecordingOpenings';
 import { OpeningReview } from './OpeningReview';
@@ -74,31 +71,6 @@ export async function runQuestionAgent(request: QuestionRequest, signal: AbortSi
     catch { /* Diagnostics must not change query behavior. */ }
   };
   if (isLiveOpinion(request.question)) return answerLiveOpinion(request, signal, evidence, complete, report);
-  const metric = evidence.rooms?.length === 1 && metricPlan(request.question, request.askedAt ?? Date.now(), evidence.rooms[0].aliases);
-  if (metric && evidence.metrics) {
-    const started = Date.now();
-    const result = await answerMetric(metric, evidence, signal).catch(error => {
-      report(1, 'recording_metrics', started, 'failed');
-      throw error;
-    });
-    report(1, 'recording_metrics', started, 'ok', { decision: 'answer', rankedCount: result.source ? 1 : 0 });
-    return result;
-  }
-  const window = reactionWindow(request.question, request.askedAt ?? Date.now());
-  if (window && evidence.speechReactions) {
-    signal.throwIfAborted();
-    const started = Date.now();
-    const summary = await evidence.speechReactions(window).catch(error => {
-      report(1, 'recording_stats', started, 'failed');
-      throw error;
-    });
-    signal.throwIfAborted();
-    if (summary) {
-      report(1, 'recording_stats', started, 'ok', { decision: 'answer', rankedCount: summary.examples.length });
-      const first = summary.examples[0]?.chat;
-      return { ...reactionAnswer(window, summary), source: first && evidence.citation(first.evidenceId) };
-    }
-  }
   const messages: AgentMessage[] = [
     { role: 'system', content: `${SYSTEM_PROMPT}\n${PUBLIC_QUERY_GUIDANCE}\n直播概况优先read_live_overview；生成概述不证明原话，细节回查字幕。\n查询日期（北京时间）：${queryDate}。${evidence.scopeDescription ? `\n${evidence.scopeDescription}` : ''}` },
     ...(request.previousRecording ? [{ role: 'system' as const, content:
@@ -128,7 +100,6 @@ export async function runQuestionAgent(request: QuestionRequest, signal: AbortSi
   let replannedEventSearch = false;
   let searchedEventTitles = false;
   let refinedEventDetails = false;
-  let fallback: ReturnType<typeof verifiedCount>;
   const titleHints = eventTitleTerms(request.question);
   const actionTerms = recordingActionTerms(request.question);
   let requireEvidenceTool: 'roast' | 'browse' | 'search' | 'public' | 'event' | undefined;
@@ -146,10 +117,6 @@ export async function runQuestionAgent(request: QuestionRequest, signal: AbortSi
       turn = await complete({ messages: [...messages, ...instructions], toolChoice: requireEvidenceTool ? 'required' : count === 0 ? 'auto' : 'none', phase: count && !requireEvidenceTool ? 'review' : 'plan' }, signal);
     } catch (error) {
       report(count + 1, 'model', modelStarted, 'failed');
-      if (!signal.aborted && fallback) {
-        const source = evidence.citation(fallback.id);
-        if (source) return { answer: fallback.answer, source };
-      }
       throw error;
     }
     if (signal.aborted) throw new Error('Question cancelled');
@@ -378,9 +345,7 @@ export async function runQuestionAgent(request: QuestionRequest, signal: AbortSi
           }
           result = metrics;
         } else if (name === 'recording_stats') {
-          if (!evidence.stats) throw new Error('Recording stats unavailable');
-          result = await evidence.stats(args);
-          fallback = verifiedCount(result, request.question);
+          result = await readRecordingStats(evidence, args, request.askedAt ?? Date.now());
         } else if (name === 'read_recording_calendar') {
           try { parseRecordingCalendar(args); } catch { toolIssue = 'invalid_arguments'; throw new Error('Invalid recording calendar arguments'); }
           if (!evidence.calendar) throw new Error('Recording calendar unavailable');

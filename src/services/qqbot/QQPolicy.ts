@@ -1,3 +1,4 @@
+import { RECORDING_QUESTION_MODELS } from '../../core/recordingQuestionModels';
 import { investigationModel } from '../live-vote/questions/RecordingStats';
 import { createHash } from 'crypto';
 import { QQ_AGENT_LIMITS } from '../../core/admin/qqDiagnostics';
@@ -13,7 +14,7 @@ import { QQVideoConfig, validateQQVideoConfig, qqVideoMentioned, qqVideoRequeste
 import { QQVideoFrame, qqVideoFrameSelection } from './QQVideoFramePolicy';
 import { qqImageIntentMode, type QQMediaIntent } from './QQMediaIntent';
 
-export const QQ_MODEL = 'gpt-6-luna';
+export const QQ_MODEL = RECORDING_QUESTION_MODELS.default;
 export const qqAnswerModel = (request: Pick<QQRequest, 'text' | 'imageInput' | 'videoInput'>) =>
   request.imageInput || request.videoInput ? QQ_MODEL : investigationModel(request.text, QQ_MODEL);
 export const QQ_PRIVATE_REPLY = '鹿饼现在只在群聊里回答问题，请把我邀请进群，再艾特我来聊天吧～';

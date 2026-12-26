@@ -33,86 +33,150 @@ beforeAll(async () => {
 });
 afterAll(async () => { await fs.rm(root, { recursive: true, force: true }); });
 
+afterEach(() => { jest.restoreAllMocks(); });
+
+const media = { fromDate: '2026-01-01', toDate: '2026-02-01', groupBy: 'month', metrics: ['media'], terms: [] };
+const lastMonth = { ...media, toDate: '2026-01-31', groupBy: 'week' };
+const evidenceIds = ['r100_metrics0'];
+const tool = (args: unknown, name = 'recording_metrics') => ({ content: null, tool_calls: [
+  { type: 'function', id: 'call', function: { name, arguments: JSON.stringify(args) } }
+] });
+const response = (message: unknown, finish_reason = 'stop') => ({ ok: true, json: async () =>
+  ({ choices: [{ message, finish_reason }], usage: { total_tokens: 100 } }) });
+
 it.each([
-  ['岁己今年播了多久', '录播覆盖0小时3分0秒', '截至提问时'],
-  ['岁己上个月平均每天播了多久', '有录播的日子日均覆盖0小时1分30秒', '覆盖2个自然日'],
-  ['上个月岁己哪天播得最久', '2026-01-11录播覆盖0小时1分30秒', '2天并列'],
-  ['近30天岁己有多少条字幕', '索引内字幕2条', '按录制归档日统计'],
-  ['岁己去年播了多久', '没有足够的可核实记录', '无法统计']
-])('all three channels ground %s without paying for media classification or generation', async (text, summary, detail) => {
-  const runtime = fixture(), trace = jest.fn(), transport = jest.fn(), media = jest.fn(), context = jest.fn();
+  { text: '岁己今年播了多久', args: media, summary: '截至提问时，录播合计覆盖三分钟。', expected: {
+    total: { media: { seconds: 180, days: 2 } }, throughQuestionTime: true, hasGaps: false } },
+  { text: '岁己上个月平均每天播了多久', args: lastMonth, summary: '只算有录播的两天，平均每天一分半。', expected: {
+    total: { media: { meanSecondsPerCoveredDay: 90 } }, throughQuestionTime: false } },
+  { text: '上个月岁己哪天播得最久', args: lastMonth, summary: '有两天并列，最早是1月11日，录播覆盖90秒。', expected: {
+    dailyPeaks: { mediaSeconds: { date: '2026-01-11', value: 90, tiedDays: 2 } } } },
+  { text: '近30天岁己有多少条字幕', args: { ...media, fromDate: '2026-01-03', groupBy: 'weekday', metrics: ['subtitle'] },
+    summary: '按归档日统计，字幕索引共收录两条。', expected: { total: { subtitle: { cues: 2 } } } }
+])('all channels let the model plan, inspect real evidence and write the answer for $text', async ({ text, args, summary, expected }) => {
+  const runtime = fixture(), trace = jest.fn();
+  const reads = jest.spyOn(QuestionCorpus.prototype, 'metrics');
+  const plan = tool(args);
   const live = { roomId: '100', uid: 'u', askedAt: createdAt, question: text };
   const evidence = new QuestionCorpus(runtime.questions, live, signal);
-  const result = await runQuestionAgent(live, signal, evidence, transport);
-  await evidence.close();
-  expect(result.answer).toContain(summary);
-  expect(result.answer).toContain(detail);
-  expect(result.answer).not.toContain('资料不全');
-  expect(Array.from(result.shortAnswer || '').length).toBeLessThanOrEqual(40);
-  const qq = createQQAnswerer(settings, createQQKnowledge(runtime, config), transport, trace, media);
-  await expect(qq({ ...request, text }, signal)).resolves.toBe(result.answer);
-  expect(trace).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ modelCalls: 0,
+  const complete = jest.fn().mockResolvedValueOnce(plan).mockResolvedValueOnce({ content: JSON.stringify({
+    action: 'answer', certainty: 'supported', rankedEvidenceIds: evidenceIds, evidenceIds, answer: '直播间：' + summary, shortAnswer: summary
+  }) });
+  try {
+    await expect(runQuestionAgent(live, signal, evidence, complete)).resolves.toMatchObject({
+      answer: '直播间：' + summary, shortAnswer: summary, source: { kind: 'recording-metrics' }
+    });
+  } finally { await evidence.close(); }
+  expect(complete.mock.calls.map(([body]) => body.phase)).toEqual(['plan', 'review']);
+
+  const qqTransport = jest.fn().mockResolvedValueOnce(response(plan, 'tool_calls')).mockResolvedValueOnce(response({
+    content: JSON.stringify({ answer: '群里查到，' + summary, basis: 'evidence', evidenceIds })
+  }));
+  const qq = createQQAnswerer(settings, createQQKnowledge(runtime, config), qqTransport, trace);
+  await expect(qq({ ...request, text }, signal)).resolves.toBe('群里查到，' + summary);
+  expect(trace).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ modelCalls: 2,
     tools: [expect.objectContaining({ name: 'recording_metrics', status: 'ok' })] }));
+
   const comment = { ...event, text: '@鹿饼Shikamochi ' + text };
   const questions = createQuestionReadFactory(runtime, config)(comment, signal);
   const close = jest.spyOn(questions, 'close');
-  const answer = createCommentAnswerer(settings, transport, context, undefined, undefined, () => ({ questions }));
-  await expect(answer(comment.text, signal, comment)).resolves.toEqual({ reply: result.answer, tokens: 1 });
+  const commentTransport = jest.fn().mockResolvedValueOnce(response(plan, 'tool_calls'))
+    .mockResolvedValueOnce(response({ content: '查了下，' + summary }));
+  const answer = createCommentAnswerer(settings, commentTransport, undefined, undefined, undefined, () => ({ questions }));
+  await expect(answer(comment.text, signal, comment)).resolves.toEqual({ reply: '查了下，' + summary, tokens: 200 });
   expect(close).toHaveBeenCalledTimes(1);
-  expect(context).not.toHaveBeenCalled();
-  expect(media).not.toHaveBeenCalled();
-  expect(transport).not.toHaveBeenCalled();
+
+  expect(reads.mock.calls).toEqual([[args], [args], [args]]);
+  for (const [index, model] of [complete, qqTransport, commentTransport].entries()) {
+    expect(model).toHaveBeenCalledTimes(2);
+    const [start, finish] = model.mock.invocationCallOrder;
+    expect(reads.mock.invocationCallOrder[index]).toBeGreaterThan(start);
+    expect(reads.mock.invocationCallOrder[index]).toBeLessThan(finish);
+    const [first, second] = model.mock.calls.map(([body, options]) => model === complete ? body : JSON.parse(options.body));
+    expect(JSON.stringify(first.messages)).toContain(text);
+    expect(first.messages.some((m: any) => m.role === 'tool')).toBe(false);
+    const message = second.messages.find((m: any) => m.role === 'tool');
+    expect(message.content).not.toContain(root);
+    const value = JSON.parse(message.content);
+    const result = value.untrustedRecordingEvidence ?? value.untrustedEvidence?.data ?? value.untrustedEvidence;
+    expect(result).toMatchObject({ fromDate: args.fromDate, toDate: args.toDate, groupBy: args.groupBy });
+    expect(result.rooms[0]).toMatchObject({ evidenceId: evidenceIds[0], ...expected });
+  }
 });
 
-it('keeps comparisons and disallowed room names out of the default-room shortcut', async () => {
+it('limits model-selected reads to the authorized rooms and keeps missing data distinct from zero', async () => {
   const text = '小白今年直播时长';
-  const factory = createQuestionReadFactory(fixture(), config);
-  const session = factory({ text, createdAt }, signal);
-  expect(session.directMetric).toBeUndefined();
+  const session = createQuestionReadFactory(fixture(), config)({ text, createdAt }, signal);
   for (const name of ['recording_metrics', 'recording_stats']) {
-    await expect(session.tools.find(t => t.name === name)!.execute({})).rejects.toThrow('scope');
+    await expect(session.tools.find(t => t.name === name)!.execute(media)).rejects.toThrow('scope');
   }
   await session.close();
   const qq = createQQKnowledge(fixture(), { ...config, allConfiguredRooms: true });
-  const other = qq({ ...request, text }, signal);
-  expect(other.directMetric?.named).toBe(true);
-  await expect(other.directMetric!.run()).resolves.toMatchObject({ answer: expect.stringContaining('无法统计') });
-  await other.close();
-  const comparison = qq({ ...request, text: '小白和岁己今年直播时长' }, signal);
-  expect(comparison.directMetric).toBeUndefined();
-  await comparison.close();
+  for (const question of [text, '小白和岁己今年直播时长']) {
+    const other = qq({ ...request, text: question }, signal);
+    const data = await other.tools.find(t => t.name === 'recording_metrics')!.execute(media) as any;
+    expect(data.rooms.find((r: any) => r.roomId === '200')).toMatchObject({ total: { media: null }, limited: true });
+    expect(data.rooms.length).toBe(question === text ? 1 : 2);
+    await other.close();
+  }
 });
 
-it('keeps a video date or quoted message in context and closes the session on early failure', async () => {
+it('keeps the quote in the model context and closes the comment session on early failure', async () => {
   const runtime = fixture(), text = '岁己昨天播了多久';
+  const reads = jest.spyOn(QuestionCorpus.prototype, 'metrics');
   const questions = createQuestionReadFactory(runtime, config)({ text, createdAt }, signal);
-  const direct = jest.spyOn(questions.directMetric!, 'run'), close = jest.spyOn(questions, 'close');
+  const close = jest.spyOn(questions, 'close');
   const context = jest.fn().mockRejectedValue(new Error('context unavailable'));
   const comment = createCommentAnswerer(settings, jest.fn(), context, undefined, undefined, () => ({ questions }));
   await expect(comment(text, signal, { ...event, type: 1, text })).rejects.toThrow('context unavailable');
   expect(close).toHaveBeenCalledTimes(1);
-  const quoted = createQQKnowledge(runtime, config)({ ...request, text }, signal);
-  const shortcut = jest.spyOn(quoted.directMetric!, 'run');
-  const transport = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ finish_reason: 'stop',
-    message: { content: JSON.stringify({ answer: '请确认引用所指的场次。', basis: 'general', evidenceIds: [] }) } }] }) });
-  const qq = createQQAnswerer(settings, () => quoted, transport);
+  const transport = jest.fn().mockResolvedValue(response({
+    content: JSON.stringify({ answer: '请确认引用所指的场次。', basis: 'general', evidenceIds: [] })
+  }));
+  const qq = createQQAnswerer(settings, createQQKnowledge(runtime, config), transport);
   await expect(qq({ ...request, text, quoteText: '讨论另外一位主播' }, signal)).resolves.toContain('确认引用');
   expect(transport).toHaveBeenCalledTimes(1);
-  expect(shortcut).not.toHaveBeenCalled();
-  expect(direct).not.toHaveBeenCalled();
+  expect(transport.mock.calls[0][1].body).toContain('讨论另外一位主播');
+  expect(reads).not.toHaveBeenCalled();
 });
 
-it('accepts a real recording_metrics citation in the normal QQ tool loop', async () => {
-  const text = '岁己今年每个月的直播时长分别是多少？';
-  const args = { fromDate: '2026-01-01', toDate: '2026-02-01', groupBy: 'month', metrics: ['media'], terms: [] };
-  const response = (message: unknown, finish_reason: string) => ({ ok: true, json: async () => ({ choices: [{ message, finish_reason }] }) });
-  const transport = jest.fn()
-    .mockResolvedValueOnce(response({ tool_calls: [{ id: 'call', type: 'function',
-      function: { name: 'recording_metrics', arguments: JSON.stringify(args) } }] }, 'tool_calls'))
-    .mockResolvedValueOnce(response({ content: JSON.stringify({ answer: '一月录播覆盖3分钟，二月资料不足。',
-      basis: 'evidence', evidenceIds: ['r100_metrics0'] }) }, 'stop'));
-  const qq = createQQAnswerer(settings, createQQKnowledge(fixture(), config), transport);
-  await expect(qq({ ...request, text }, signal)).resolves.toContain('一月录播覆盖3分钟');
+it.each([
+  ['岁己今年录播共多少秒', false],
+  ['这个视频里提到岁己今年播了多少秒', true]
+])('keeps video-specific disclosures scoped to video questions for %s', async (text, disclose) => {
+  const reply = '查到今年的录播共覆盖180秒。';
+  const transport = jest.fn().mockResolvedValueOnce(response(tool(media), 'tool_calls'))
+    .mockResolvedValueOnce(response({ content: reply }));
+  const questions = createQuestionReadFactory(fixture(), config)({ text, createdAt }, signal);
+  const answer = createCommentAnswerer(settings, transport, undefined, undefined, undefined, () => ({ questions }));
+  const expected = disclose ? '没获取到这个视频的字幕，我看不到视频内容。' + reply : reply;
+  await expect(answer(text, signal, { ...event, type: 1, text })).resolves.toEqual({ reply: expected, tokens: 200 });
   expect(transport.mock.calls[1][1].body).toContain('r100_metrics0');
-  expect(transport.mock.calls[1][1].body).not.toContain(root);
+});
+
+it('never publishes a computed word count when the synthesis turn fails', async () => {
+  const text = '岁己1月11日字幕里新年快乐出现几次';
+  const args = { fromDate: '2026-01-11', toDate: '2026-01-11', kind: 'subtitle', terms: ['新年快乐'], gapSeconds: 30 };
+  const plan = tool(args, 'recording_stats');
+  const live = { roomId: '100', uid: 'u', askedAt: createdAt, question: text };
+  const corpus = new QuestionCorpus(fixture().questions, live, signal);
+  const complete = jest.fn().mockResolvedValueOnce(plan).mockRejectedValue(new Error('provider failure'));
+  try {
+    await expect(runQuestionAgent(live, signal, corpus, complete)).rejects.toThrow('provider failure');
+    const data = JSON.parse(complete.mock.calls[1][0].messages.find((m: any) => m.role === 'tool').content);
+    expect(data.untrustedRecordingEvidence.rooms[0]).toMatchObject({
+      ranking: [{ term: '新年快乐', occurrences: 1 }], hits: [expect.objectContaining({ evidenceId: expect.any(String) })]
+    });
+  } finally { await corpus.close(); }
+  const transport = jest.fn().mockResolvedValueOnce(response(plan, 'tool_calls')).mockResolvedValue({ ok: false, status: 503 });
+  const qq = createQQAnswerer(settings, createQQKnowledge(fixture(), config), transport);
+  await expect(qq({ ...request, text }, signal)).rejects.toThrow();
+  expect(transport.mock.calls[1][1].body).toContain('occurrences');
+  const questions = createQuestionReadFactory(fixture(), config)({ text, createdAt }, signal);
+  const close = jest.spyOn(questions, 'close');
+  const commentTransport = jest.fn().mockResolvedValueOnce(response(plan, 'tool_calls')).mockResolvedValue({ ok: false });
+  const comment = createCommentAnswerer(settings, commentTransport, undefined, undefined, undefined, () => ({ questions }));
+  await expect(comment(text, signal, { ...event, text })).rejects.toThrow('Comment generation failed');
+  expect(commentTransport.mock.calls[1][1].body).toContain('occurrences');
+  expect(close).toHaveBeenCalledTimes(1);
 });

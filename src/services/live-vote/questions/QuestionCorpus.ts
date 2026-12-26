@@ -137,7 +137,7 @@ export class QuestionCorpus implements QuestionEvidence {
       const evidenceId = Object.values(result.total).some(Boolean) ? 'r' + roomId + '_metrics' + this.overviewClues.size : undefined;
       let excerpt: string | undefined;
       if (evidenceId) {
-        const parts = [input.fromDate + '至' + toDate + (result.limited ? '（部分覆盖）' : '')];
+        const parts = [input.fromDate + '至' + toDate + (result.hasGaps ? '（部分覆盖）' : result.throughQuestionTime ? '（截至提问时）' : '')];
         if (result.total.media) parts.push('录播去重覆盖' + result.total.media.duration);
         for (const kind of ['subtitle', 'danmaku'] as const) {
           const counts = result.total[kind];

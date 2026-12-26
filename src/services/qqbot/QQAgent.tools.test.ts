@@ -244,18 +244,26 @@ test('full recording and image schemas can search after browsing while escaping 
   expect(reserved).toBeLessThanOrEqual(QQ_LIMITS.reservation);
 });
 
-test('samples today in Beijing before a summary answer and binds citations to those cues', async () => {
+test('lets the model choose today’s sample in Beijing and cite those cues', async () => {
   const list = jest.fn(async () => ({ recordings: [{ preview: [{ evidenceId: 'ev1', excerpt: '谈加湿器' }] }] }));
-  const transport = jest.fn().mockResolvedValueOnce(final('抽样看到在谈加湿器'));
+  const transport = jest.fn().mockImplementationOnce(async () => {
+    expect(list).not.toHaveBeenCalled();
+    return call('list_recordings', { collection: 'recordings', date: '2026-10-28', kind: 'subtitle',
+      offset: 0, limit: 3, preview: 'sample', cuesPerRecording: 12 });
+  }).mockResolvedValueOnce(final('抽样看到在谈加湿器'));
   const answer = createQQAnswerer(settings, knowledge([tool('list_recordings', list)]), transport);
   expect(await answer({ ...request, text: '岁己今天直播聊了啥' }, signal())).toContain('加湿器');
   expect(list).toHaveBeenCalledWith(expect.objectContaining({ date: '2026-10-28', preview: 'sample', kind: 'subtitle' }));
-  expect(transport.mock.calls[0][1].body).toContain('谈加湿器');
+  expect(transport.mock.calls[0][1].body).not.toContain('谈加湿器');
+  expect(transport.mock.calls[1][1].body).toContain('谈加湿器');
 });
 
 test('checks the named recipient and separate items before answering a historical request', async () => {
   const search = jest.fn(async () => ({ hits: [{ evidenceId: 'ev1', excerpt: '给她买了果汁' }] }));
-  const transport = jest.fn().mockResolvedValueOnce(final('有一段买果汁的线索'));
+  const transport = jest.fn().mockImplementationOnce(async () => {
+    expect(search).not.toHaveBeenCalled();
+    return call('search_recordings', { terms: ['小青', '果汁', '甜点'], kind: 'all', date: null });
+  }).mockResolvedValueOnce(final('有一段买果汁的线索'));
   const answer = createQQAnswerer(settings, knowledge([tool('search_recordings', search)]), transport);
   await answer({ ...request, text: '哪场直播说给小青买果汁或者甜点之类的' }, signal());
   expect(search).toHaveBeenCalledWith({ terms: ['小青', '果汁', '甜点'], kind: 'all', date: null });

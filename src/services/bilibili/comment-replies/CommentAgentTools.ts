@@ -6,7 +6,7 @@ import { CommentContext, CommentVideo, CommentVisualTarget, safeEvidenceText, vi
 import { createProjectReader } from './CommentProjects';
 import { COMMENT_IMAGE_ALLOWANCE, CommentVisual } from './CommentVisual';
 import { QuestionReadSession } from '../../live-vote/questions/QuestionReadTools';
-import { boundedReadEvidence } from '../../live-vote/questions/ReadToolEvidence';
+import { boundedReadEvidence, collectReadCitations } from '../../live-vote/questions/ReadToolEvidence';
 
 export interface CommentAgentSources {
   questions?: QuestionReadSession;
@@ -49,6 +49,7 @@ export async function runCommentModel(settings: ReturnType<typeof questionProvid
   const tools = sources ? definitions(sources) : [];
   const messages = [...input], operations = new Set<string>();
   let charged = 0, tokens = 0, video: CommentContext['video'], projectsRead = false, previewRead = false;
+  const statisticCitations = new Set<string>();
   let previous: string | undefined;
   const maxTurns = tools.length ? COMMENT_TOOL_LIMITS.turns : 1;
   const reservation = tools.length ? COMMENT_TOOL_LIMITS.tokenReservation : LIMITS.tokenReservation;
@@ -99,7 +100,8 @@ export async function runCommentModel(settings: ReturnType<typeof questionProvid
     sources?.report?.({ event: 'comment_agent_model', turn: turn + 1, charged, key: event?.key,
       finishReason: ['stop', 'tool_calls', 'length'].includes(choice?.finish_reason) ? choice.finish_reason : 'other' });
     if (!message || choice.finish_reason === 'length') throw new Error('Incomplete comment response');
-    if (!message.tool_calls) return { message, finishReason: choice.finish_reason, video, projectsRead, previewRead, tokens };
+    if (!message.tool_calls) return { message, finishReason: choice.finish_reason, video, projectsRead, previewRead,
+      statisticsRead: statisticCitations.size > 0, tokens };
     if (!tools.length || body.tool_choice === 'none' || !Array.isArray(message.tool_calls) || message.tool_calls.length !== 1) {
       throw new Error('Invalid comment tool calls');
     }
@@ -170,6 +172,10 @@ export async function runCommentModel(settings: ReturnType<typeof questionProvid
       if (Buffer.byteLength(JSON.stringify(output), 'utf8') > 6200 || !fits(output)) throw new Error('Oversized comment evidence');
       if (call.function.name === 'read_current_video') video = (output as { video: CommentContext['video'] }).video;
       else if (call.function.name === 'read_project') projectsRead ||= !!(output as { projects: unknown[] }).projects.length;
+      else if (name === 'recording_metrics' || name === 'recording_stats') {
+        // Only consider citations that survived filtering and the final prompt budget.
+        collectReadCitations(output, statisticCitations);
+      }
       sources?.report?.({ event: 'comment_agent_tool', key: event?.key, name: call.function.name, status: 'ok',
         ...(call.function.name === 'read_current_video' ? { subtitles: video?.content === 'subtitles', preview: !!preview } : {}) });
     } catch (error) {

@@ -99,7 +99,7 @@ must be updated before using the new task-list/cancellation adapter.
 | `services/live-vote/reminders` | configured-room daily reminders, quiet-window decisions, durable send intent, admin commands and room/WeChat adapters | independent send queue, recorder connections, medication dosage decisions; composition stays in `runVoteBot` and `MultiRoomVoteBot` |
 | `services/live-vote/questions` | bounded configured-room evidence; `QuestionScope` explicit-name routing, `QuestionCorpus` sequential cross-room retrieval, `GiftCatalog` read-only curated gifts; question agent and global admission/cancellation | shell/arbitrary filesystem tools, media processing, publication, independent send queues |
 | `services/live-vote/OpeningAudio` | fixed, cancellable FFmpeg adapter for level measurements from a local FLV paired with a discovered subtitle | model-supplied paths or commands, media writes, speaker attribution |
-| `questions/QuestionTools`, `QuestionReadTools`, `RecordingMetricAnswer`, `ReadToolEvidence`, `PublicSearchRuntime`, `StockSearch` | shared read-only tool catalogue and single-room metric answers for Web, danmaku, QQ and comments, scoped QQ/comment sessions with bounded evidence; per-question public IDs, bounded security resolution/quotes and configured search transport | model credentials from another channel, publication, image jobs, arbitrary URLs/paths |
+| `questions/QuestionTools`, `QuestionReadTools`, `RecordingMetrics`, `RecordingStats`, `ReadToolEvidence`, `PublicSearchRuntime`, `StockSearch` | shared read-only tools for Web, danmaku, QQ and comments with model-selected parameters, deterministic statistics and model-written replies, scoped QQ/comment sessions with bounded evidence, per-question public IDs, bounded security resolution/quotes and configured search transport | model credentials from another channel, publication, image jobs, arbitrary URLs/paths |
 | `questions/RecordingBrowser`, `RecordingOpenings`, `RecordingCalendar`, `CuratedRecordingSources`, `QuestionTools` | per-question opaque recording IDs, dated listing, bounded batch/range reads, multi-day opening windows and recorded-text presence calendars, recorder-clock copy deduplication, previews and arithmetic over cited time offsets | task-specific agents, arbitrary directory traversal, media/queue writes, inferring speakers or authoritative broadcast starts/absence |
 | `questions/StreamerKnowledge` | operator-confirmed broadcaster facts, room-scoped hints shared by the recording agent and QQ | automatic learning from chat, treating audience statements as confirmed facts, claiming current schedules from a habitual cadence |
 | `services/live-vote/questions/SubtitleIndex`, `SubtitleLexicalIndex`, `SubtitleCorpus`, `EmbeddingClient`, `LocalEmbedding` | versioned subtitle shards, bounded full-text/semantic recall, fixed embedding adapters; local inference process has fixed executable/script/arguments from trusted config | agent-controlled process execution, chat publication, cross-room retrieval |
@@ -131,7 +131,8 @@ must be updated before using the new task-list/cancellation adapter.
 
 `qqbot/QQRecords` owns atomic question/answer transcripts independently of short-lived
 dedupe receipts. `admin/AdminQQRecords` exposes a bounded read-only date/filter listing;
-`core/admin/qqRecords` owns the shared schema. Neither page reads provider credentials
+`core/admin/qqRecords` owns the shared schema. The QQ router, transcript writer and admin reader
+share the text model names in `core/recordingQuestionModels`. Neither page reads provider credentials
 nor initiates model calls or QQ publication. See [QQ bot guide](qqbot.md).
 
 `qqbot/QQImageSchedule` owns pure rolling-ten-minute/ten-start admission and queue ETA simulation.

@@ -4,6 +4,7 @@ import type { SubtitleCue, SubtitleSource } from './SubtitleCorpus';
 export interface ReactionWindow { fromDate: string; toDate: string; days: number }
 
 /** Only recent record/count requests. Leave literal quotes, languages and other dates to planning. */
+/** @deprecated Compatibility parser. The model now chooses the archive window. */
 export function reactionWindow(question: string, askedAt: number): ReactionWindow | undefined {
   const q = question.normalize('NFKC').replace(/[\s,。!?]/gu, '').replace(/[“「"]([藏脏]话)[”」"]/gu, '$1');
   if (!/(?:藏话|脏话|髒話|赃话)/u.test(q) || !/记录|(?:几|多少)[次回句]|次数|统计|盘点|有哪些|说过哪些|列出/u.test(q) ||
@@ -52,6 +53,7 @@ export interface ReactionSummary<T> {
   examples: { chat: T; subtitle?: T }[];
 }
 
+/** @deprecated Compatibility formatter. The model now summarizes the returned examples. */
 export function reactionAnswer(window: ReactionWindow, result: ReactionSummary<QuestionClue>): QuestionAnswer {
   const { alerts, groups, paired, checked, examples, coveredDays, scanned, skipped } = result;
   const scope = `${window.fromDate}至${window.toDate}按录制日，读到${coveredDays}天${scanned}份弹幕，跳过${skipped}份，覆盖有限。`;

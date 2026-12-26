@@ -1,10 +1,11 @@
+import { RECORDING_QUESTION_MODELS } from '../../../core/recordingQuestionModels';
 import { parseRecordingCalendar, nextCalendarDate } from './RecordingCalendar';
 import { openingSourceKey, openingSourcePriority, recordingClock } from './RecordingOpenings';
 import type { SubtitleSource, SubtitleCue } from './SubtitleCorpus';
 
 interface Input { fromDate: string; toDate: string; kind: 'subtitle' | 'danmaku'; terms: string[]; gapSeconds: number }
-export const statsDescription = '按北京时间录制日期统计原字幕或弹幕，含首尾最多31天。terms传1至5个关键词分别排名，空数组统计全部条目和可核实的录制时长(仅字幕)。gapSeconds通常30。返回字面次数、相邻命中组、资料覆盖、每日分布与可展开例证。不能把命中组当真实事件。';
-export const investigation = '问给谁做了什么时，search_recordings用人名和动作对象分开的短词，kind=all；弹幕仅供定位，回同场字幕核实代词、否定及后续改口。问人名次数时同时统计全名和常见昵称，分列字面次数，核对同音词。问游戏进度另搜游戏特有地点、机制、敌人，区分实玩与回忆。问累计时长、天数、条数、词频、排行、环比优先用recording_metrics一次覆盖完整所问区间，按需分组，引用房间统计evidenceId，禁止用局部样本外推；问相邻组或查例句再用recording_stats，比较要同口径；分别说明覆盖、字面次数与相邻组。不同词可能重叠，不能相加。多个别名同查时引用matchedCues（至少一词命中的去重字幕条数），明确不是本人提及次数。核对read_context排除读弹幕、嘉宾、播放内容；证据不足说明已知部分。首次/上次按日期找场次，进度再查最后动作、结果；谈歌不算演唱，联动须有同场证据，原因须查前后文。';
+export const statsDescription = '按北京时间录制日期统计原字幕或弹幕，含首尾最多31天。terms传1至5个关键词分别排名，空数组统计全部条目和可核实的录制时长(仅字幕)。gapSeconds通常30。返回字面次数、相邻命中组、资料覆盖、每日分布与可展开例证。不能把命中组当真实事件。岁己单房间可选speech_reactions核查观众“说藏话/脏话”提醒，terms传[]，gapSeconds传30；非本人发言次数。';
+export const investigation = '问给谁做了什么时，search_recordings用人名和动作对象分开的短词，kind=all；弹幕仅供定位，回同场字幕核实代词、否定及后续改口。问人名次数时同时统计全名和常见昵称，分列字面次数，核对同音词。问游戏进度另搜游戏特有地点、机制、敌人，区分实玩与回忆。即使只问直播时长或条数，也必须由你按问题选择统计工具和参数，读取结果后用自己的话回答，不得估算。跨期、日均、单日峰值、时长、条数和词频优先recording_metrics，按北京时间选完整日期范围和分组。时长取media.duration，重叠去重，只是录播覆盖；有录播日均用meanSecondsPerCoveredDay，单日峰值用dailyPeaks并说明并列。hasGaps时说明缺失原因，throughQuestionTime表示截至提问时，单独出现不代表缺资料。引用对应房间统计evidenceId，禁止用局部样本外推。问相邻组或例句用recording_stats；岁己近期“说藏话”提醒可选speech_reactions，近期未指定天数按近14天含今天。比较要同口径；分别说明覆盖、字面次数与相邻组。不同词可能重叠，不能相加。多个别名同查时引用matchedCues（至少一词命中的去重字幕条数），明确不是本人提及次数。核对read_context排除读弹幕、嘉宾、播放内容；证据不足说明已知部分。首次/上次按日期找场次，进度再查最后动作、结果；谈歌不算演唱，联动须有同场证据，原因须查前后文。';
 export function parseStats(value: unknown): Input {
   const v = value as Input;
   if (!v || Object.keys(v).sort().join() !== 'fromDate,gapSeconds,kind,terms,toDate' ||
@@ -110,13 +111,13 @@ export async function recordingStats<T extends SubtitleSource, EvidenceHit>(v: I
 }
 
 export function investigationModel(question: string, base: string): string {
-  if (process.env.RECORDING_ASTRA === '0' || base !== 'gpt-6-luna') return base;
+  if (process.env.RECORDING_ASTRA === '0' || base !== RECORDING_QUESTION_MODELS.default) return base;
   const detail = /几次|几场|多少次|多少天|多久|最早|第一次|上次|最后一次|进度|提到|提过|哪天|排行|最多|统计|平均|同比|环比|累计|对比|分别/u;
   return detail.test(question) && /录播|主播|直播|弹幕|联动|提到|提过|开播|下播|唱过|上次.{0,10}玩|游戏|岁己|小岁|舰长/u.test(question)
-    && !/生图|画图|生成视频|股价|股票|群聊/u.test(question) ? 'gpt-6.3-astra' : base;
+    && !/生图|画图|生成视频|股价|股票|群聊/u.test(question) ? RECORDING_QUESTION_MODELS.investigation : base;
 }
 
-/** Recover an explicit count, never an inferred event or free-form text, after provider failure. */
+/** @deprecated Legacy formatting helper. Bot replies must come from a model turn after the read. */
 export function verifiedCount(value: unknown, question: string) {
   const response = value as { rooms?: Array<{ kind: string; fromDate: string; toDate: string; scanned: number;
     ranking: Array<{ term: string; occurrences: number }>; hits: Array<{ evidenceId: string }> }> };

@@ -1,5 +1,6 @@
 import { metricTool } from './RecordingMetrics';
-import { statsDescription } from './RecordingStats';
+import type { QuestionEvidence } from './RecordingEvidence';
+import { parseStats, statsDescription } from './RecordingStats';
 import { QuestionSource } from './QuestionPolicy';
 import { PUBLIC_SEARCH_TOOLS, PUBLIC_TOOL_NAMES } from './PublicSearchTools';
 
@@ -11,7 +12,7 @@ export function isQuestionToolName(name: unknown): name is QuestionToolName {
 export const BROWSE_TOOLS = [
   { type: 'function', function: { name: 'recording_stats', strict: true, description: statsDescription,
     parameters: { type: 'object', additionalProperties: false, properties: {
-      fromDate: { type: 'string' }, toDate: { type: 'string' }, kind: { type: 'string', enum: ['subtitle', 'danmaku'] },
+      fromDate: { type: 'string' }, toDate: { type: 'string' }, kind: { type: 'string', enum: ['subtitle', 'danmaku', 'speech_reactions'] },
       terms: { type: 'array', items: { type: 'string' }, maxItems: 5 }, gapSeconds: { type: 'integer', minimum: 0, maximum: 300 }
     }, required: ['fromDate', 'toDate', 'kind', 'terms', 'gapSeconds'] } } },
   metricTool,
@@ -93,6 +94,26 @@ export const RECORDING_QUESTION_TOOLS = [
   ...BROWSE_TOOLS
 ];
 export const QUESTION_TOOLS = [...RECORDING_QUESTION_TOOLS, ...PUBLIC_SEARCH_TOOLS];
+
+/** Called only for a model-selected recording_stats operation. Room scope belongs to the corpus. */
+export async function readRecordingStats(evidence: Pick<QuestionEvidence, 'stats' | 'speechReactions'>,
+  args: unknown, askedAt: number) {
+  const input = args as { kind?: string };
+  if (input?.kind !== 'speech_reactions') {
+    if (!evidence.stats) throw new Error('Recording stats unavailable');
+    const data = await evidence.stats(args);
+    return data && typeof data === 'object' && 'rooms' in data ? { kind: 'recording-stats', ...data } : data;
+  }
+  // Reuse the same strict keys, dates and 31-day budget as other archive counts.
+  const { fromDate, toDate, terms, gapSeconds } = parseStats({ ...input, kind: 'danmaku' });
+  const today = new Date(askedAt + 8 * 3600000).toISOString().slice(0, 10);
+  if (terms.length || gapSeconds !== 30 || toDate > today) throw new Error('Invalid reaction parameters');
+  const days = (Date.parse(toDate) - Date.parse(fromDate)) / 86400000 + 1;
+  const summary = await evidence.speechReactions?.({ fromDate, toDate, days });
+  if (!summary) throw new Error('Speech reactions unavailable in this room');
+  return { kind: 'speech_reactions', fromDate, toDate, gapSeconds, ...summary, limited: true,
+    notice: 'alerts为弹幕明确提醒条数，groups为同录制相邻30秒内合并组数，checked为有前25秒字幕可核对的组数，paired为疑似匹配组数。仅为观众反应线索，不证明本人说过或实际次数。' };
+}
 
 export function aggregateEvidence(args: unknown, citation: (id: string) => QuestionSource | undefined): unknown {
   const input = args as { evidenceIds: string[]; groupBy: string };

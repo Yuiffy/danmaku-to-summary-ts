@@ -1,9 +1,7 @@
-import { metricPlan } from './RecordingMetrics';
-import { answerMetric } from './RecordingMetricAnswer';
 import { investigation } from './RecordingStats';
 import { QuestionRuntime } from './EvidenceQuery';
 import { QuestionCorpus } from './QuestionCorpus';
-import { aggregateEvidence, QUESTION_TOOLS, RECORDING_QUESTION_TOOLS } from './QuestionTools';
+import { aggregateEvidence, readRecordingStats, QUESTION_TOOLS, RECORDING_QUESTION_TOOLS } from './QuestionTools';
 import { configuredQuestionRooms, questionScope } from './QuestionScope';
 import { streamerKnowledge } from './StreamerKnowledge';
 import { PublicSearchFactory } from './PublicSearchRuntime';
@@ -17,8 +15,6 @@ export interface QuestionReadTool {
 export interface QuestionReadSession {
   scope: string;
   tools: QuestionReadTool[];
-  /** Bound to this admission, never callable with model-supplied text or room IDs. */
-  directMetric?: { named: boolean; run(): ReturnType<typeof answerMetric> };
   close(): Promise<void>;
 }
 export type QuestionReadFactory = (request: { text: string; createdAt: number }, signal: AbortSignal) => QuestionReadSession;
@@ -37,7 +33,7 @@ const descriptions: Record<string, string> = {
   aggregate_evidence: '对已返回证据的时间偏移计算数量、总和、均值、中位数、最值，可按房间/日期分组；仅代表所选样本。'
 };
 
-/** Each question owns its IDs and room scope. Only an exact metric request bypasses tool selection. */
+/** Each question owns its IDs and room scope. Only model calls execute recording tools. */
 export function createQuestionReadFactory(runtime: QuestionRuntime, config: QuestionReadConfig, publicSearch?: PublicSearchFactory, maxRooms = DEFAULT_QUESTION_ROOM_LIMIT): QuestionReadFactory {
   const rooms = configuredQuestionRooms(runtime.questions);
   const allowed = new Set([config.roomId, ...config.collaborationRooms,
@@ -56,7 +52,6 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
     };
     // Scope is a pure hint. Corpus admission belongs to an actual recording tool, never image/chat admission.
     let scope: string;
-    let directMetric: QuestionReadSession['directMetric'];
     let restricted = false;
     try {
       const selected = questionScope(questions, config.roomId, request.text, maxRooms);
@@ -66,8 +61,6 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
       restricted = !config.allConfiguredRooms && questionScope(runtime.questions, config.roomId, request.text, maxRooms)
         .some(room => !allowed.has(room.roomId));
       if (restricted) scope += '问题指向未授权的主播，不能用默认房间代答或统计。';
-      const plan = !restricted && selected.length === 1 && metricPlan(request.text, request.createdAt, selected[0].aliases);
-      if (plan) directMetric = { named: plan.named, run: () => answerMetric(plan, getCorpus(), signal) };
     } catch {
       restricted = true;
       scope = `本题提及的直播资料范围过多；单次直播检索最多${maxRooms}位主播，请缩小检索范围。此限制不阻止聊天、看图和绘图工具。`;
@@ -93,7 +86,7 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
           case 'read_recent': return corpus.recent(args);
           case 'read_recording_openings': return corpus.openings(args);
           case 'recording_metrics': return corpus.metrics(args);
-          case 'recording_stats': return { kind: 'recording-stats', ...await corpus.stats(args) };
+          case 'recording_stats': return readRecordingStats(corpus, args, request.createdAt);
           case 'read_recording_calendar': return corpus.calendar(args);
           case 'list_recordings': return corpus.list(args);
           case 'read_recordings': return corpus.read(args);
@@ -102,7 +95,7 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
         }
       }
     }));
-    return { directMetric, scope: scope + investigation + '姓名指配置主播；泛问近况先查最新概述，缺概述仍可查该主播ASR/弹幕。' + (publicEvidence ? PUBLIC_QUERY_GUIDANCE : ''),
+    return { scope: scope + investigation + '姓名指配置主播；泛问近况先查最新概述，缺概述仍可查该主播ASR/弹幕。' + (publicEvidence ? PUBLIC_QUERY_GUIDANCE : ''),
       tools, close: async () => { await corpus?.close(); } };
   };
 }

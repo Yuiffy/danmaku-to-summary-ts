@@ -34,7 +34,7 @@ function chatMessages(request: ModelRequest): ChatMessage[] {
 export function createQQAgentModel(settings: ReturnType<typeof questionProviderSettings>, signal: AbortSignal,
   transport = fetch, observe?: (delta: Pick<Usage, 'requests' | 'inputTokens' | 'outputTokens'>) => void,
   recordCall?: (call: QQModelCall) => void | Promise<void>, allowEvidenceBytes?: (bytes: number) => void,
-  imagePreviews?: () => readonly Buffer[], sharedBudget?: QQModelBudget, terminalToolNames: readonly string[] = [], answerModel = QQ_MODEL): Model {
+  imagePreviews?: () => readonly Buffer[], sharedBudget?: QQModelBudget, terminalToolNames: readonly string[] = [], answerModel: string = QQ_MODEL): Model {
   const agent = settings.proxy ? new HttpsProxyAgent(settings.proxy) : undefined;
   const budget = sharedBudget || { reserved: 0, turns: 0 };
   let previewSources: readonly Buffer[] | undefined, planningPreviews: readonly Buffer[] = [];
