@@ -4,7 +4,7 @@ import type { SubtitleSource, SubtitleCue } from './SubtitleCorpus';
 
 interface Input { fromDate: string; toDate: string; kind: 'subtitle' | 'danmaku'; terms: string[]; gapSeconds: number }
 export const statsDescription = '按北京时间录制日期统计原字幕或弹幕，含首尾最多31天。terms传1至5个关键词分别排名，空数组统计全部条目和可核实的录制时长(仅字幕)。gapSeconds通常30。返回字面次数、相邻命中组、资料覆盖、每日分布与可展开例证。不能把命中组当真实事件。';
-export const investigation = '问给谁做了什么时，search_recordings用人名和动作对象分开的短词，kind=all；弹幕仅供定位，回同场字幕核实代词、否定及后续改口。问人名次数时同时统计全名和常见昵称，分列字面次数，核对同音词。问游戏进度另搜游戏特有地点、机制、敌人，区分实玩与回忆。问几次、排行、多少天、环比先用recording_stats逐房逐月统计，比较要同口径；分别说明覆盖、字面次数与相邻组。不同词可能重叠，不能相加。多个别名同查时引用matchedCues（至少一词命中的去重字幕条数），明确不是本人提及次数。核对read_context排除读弹幕、嘉宾、播放内容；证据不足说明已知部分。首次/上次按日期找场次，进度再查最后动作、结果；谈歌不算演唱，联动须有同场证据，原因须查前后文。';
+export const investigation = '问给谁做了什么时，search_recordings用人名和动作对象分开的短词，kind=all；弹幕仅供定位，回同场字幕核实代词、否定及后续改口。问人名次数时同时统计全名和常见昵称，分列字面次数，核对同音词。问游戏进度另搜游戏特有地点、机制、敌人，区分实玩与回忆。问累计时长、天数、条数、词频、排行、环比优先用recording_metrics一次覆盖完整所问区间，按需分组，引用房间统计evidenceId，禁止用局部样本外推；问相邻组或查例句再用recording_stats，比较要同口径；分别说明覆盖、字面次数与相邻组。不同词可能重叠，不能相加。多个别名同查时引用matchedCues（至少一词命中的去重字幕条数），明确不是本人提及次数。核对read_context排除读弹幕、嘉宾、播放内容；证据不足说明已知部分。首次/上次按日期找场次，进度再查最后动作、结果；谈歌不算演唱，联动须有同场证据，原因须查前后文。';
 export function parseStats(value: unknown): Input {
   const v = value as Input;
   if (!v || Object.keys(v).sort().join() !== 'fromDate,gapSeconds,kind,terms,toDate' ||

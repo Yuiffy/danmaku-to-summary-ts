@@ -35,6 +35,8 @@ export interface QuestionEvidence {
   list?(args: unknown): Promise<BrowseResult>;
   read?(args: unknown): Promise<BrowseResult>;
   openings?(args: unknown): Promise<OpeningResult>;
+  rooms?: import('./QuestionScope').QuestionRoom[];
+  metrics?(args: unknown): Promise<import('./RecordingMetrics').MetricResult>;
   stats?(args: unknown): Promise<unknown>;
   speechReactions?(window: ReactionWindow): Promise<ReactionSummary<EvidenceHit> | undefined>;
   calendar?(args: unknown): Promise<RecordingCalendar | { calendars: RecordingCalendar[]; limited: boolean }>;

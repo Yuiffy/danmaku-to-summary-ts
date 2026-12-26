@@ -32,7 +32,7 @@ export interface QuestionRequest {
 }
 
 export interface QuestionSource extends DanmakuAttribution {
-  kind: 'subtitle' | 'danmaku' | 'gift-catalog' | 'highlight' | 'clip-subtitle' | 'public-search' | 'live-overview';
+  kind: 'subtitle' | 'danmaku' | 'gift-catalog' | 'highlight' | 'clip-subtitle' | 'public-search' | 'live-overview' | 'recording-metrics';
   date: string | null;
   time: string;
   roomId?: string;
@@ -215,7 +215,7 @@ export function formatQuestionRecord(record: QuestionRecord): string {
       continue;
     }
     const room = clue.roomId ? `${publicQuestionText(clue.roomName || clue.roomId, 60)}（${clue.roomId}） ` : '';
-    const kind = clue.kind === 'live-overview' ? '直播概述（生成资料，非原话）' : clue.kind === 'gift-catalog' ? `舰礼档案（所属月${clue.catalogMonth || '不详'}）` : clue.kind === 'subtitle' ? '录像字幕' : clue.kind === 'highlight' ? '精选摘要（粗略线索）' : clue.kind === 'clip-subtitle' ? '切片字幕（切片内时间）' : clue.messageType === 'superchat' ? '观众SC' : '观众弹幕';
+    const kind = clue.kind === 'recording-metrics' ? '录播统计' : clue.kind === 'live-overview' ? '直播概述（生成资料，非原话）' : clue.kind === 'gift-catalog' ? `舰礼档案（所属月${clue.catalogMonth || '不详'}）` : clue.kind === 'subtitle' ? '录像字幕' : clue.kind === 'highlight' ? '精选摘要（粗略线索）' : clue.kind === 'clip-subtitle' ? '切片字幕（切片内时间）' : clue.messageType === 'superchat' ? '观众SC' : '观众弹幕';
     const sender = publicQuestionText(clue.senderName || '', 80);
     const uid = clue.senderUid && /^[1-9]\d*$/u.test(clue.senderUid) ? clue.senderUid : '';
     const sentAt = clue.sentAt && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+08:00$/u.test(clue.sentAt) ? clue.sentAt.slice(0, 19).replace('T', ' ') : '';

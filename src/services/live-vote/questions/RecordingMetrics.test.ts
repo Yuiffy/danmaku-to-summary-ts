@@ -1,0 +1,119 @@
+import * as fs from 'fs/promises';
+import * as path from 'path';
+import * as os from 'os';
+import { runQuestionAgent } from './QuestionAgent';
+import { QuestionCorpus } from './QuestionCorpus';
+import { updateRecordingFts } from './RecordingFtsMaintenance';
+import { parseMetrics, simpleMetric, summarizeMetrics } from './RecordingMetrics';
+import { mediaStart, readMedia } from './RecordingMedia';
+
+const at = (date: string) => Date.parse(date + '+08:00');
+const askedAt = at('2026-02-01T01:00');
+const query = { fromDate: '2026-01-01', toDate: '2026-02-01', groupBy: 'month', metrics: ['media'], terms: [] };
+const signal = new AbortController().signal;
+let root: string;
+beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), 'metrics-')); });
+afterEach(async () => { await fs.rm(root, { recursive: true, force: true }); });
+
+it('clips to the requested year and question instant, unions overlaps before rounding and splits at local midnight', () => {
+  const input = parseMetrics(query, askedAt);
+  const result = summarizeMetrics(input, { offline: 0, skipped: 0, truncated: false, intervals: [
+    [at('2025-12-31T23:30'), at('2026-01-01T01:00')],
+    [at('2026-01-31T23:00'), at('2026-02-01T02:00')],
+    [at('2026-01-31T23:30'), at('2026-02-01T00:30')]
+  ] });
+  expect(result.total.media).toMatchObject({ seconds: 10800, days: 3, meanSecondsPerCoveredDay: 3600 });
+  expect(result.groups.map(g => g.media?.seconds)).toEqual([7200, 3600]);
+  expect(result.limited).toBe(true);
+  expect(result.dailyPeaks.mediaSeconds).toEqual({ date: '2026-01-01', value: 3600, tiedDays: 3 });
+  expect(parseMetrics({ ...query, groupBy: 'week' }, askedAt).dates.get('2026-01-01')).toBe('2025-12-29');
+  expect(parseMetrics({ ...query, groupBy: 'weekday' }, askedAt).dates.get('2026-01-01')).toBe('周四');
+});
+
+it('rejects arbitrary parameters, invalid, excessive or future date ranges and invalid terms', () => {
+  for (const change of [{ path: root }, { fromDate: '2025-02-29' }, { metrics: ['sql'] }, { terms: [''] },
+    { fromDate: '2021-01-01' }, { fromDate: '2025-01-01', groupBy: 'day' }, { fromDate: '2027-01-01', toDate: '2027-01-01' }]) {
+    expect(() => parseMetrics({ ...query, ...change }, askedAt)).toThrow();
+  }
+  expect(simpleMetric('今年岁己玩游戏播了多久', askedAt, ['岁己'])).toBeUndefined();
+  expect(simpleMetric('上个月多少条弹幕', askedAt, [])).toMatchObject({ fromDate: '2026-01-01', toDate: '2026-01-31' });
+  expect(mediaStart('录制-2-20260101-010101-002-xx.flv', '1')).toBeUndefined();
+});
+
+it('answers the original question without a provider and returns a citable partial result', async () => {
+  const dir = path.join(root, '2025_12_31');
+  await fs.mkdir(dir);
+  const filename = '录制-100-20251231-235930-000-test';
+  const header = Buffer.alloc(60);
+  header.write('FLV'); header.write('\x00\x08duration\x00', 20); header.writeDoubleBE(90, 31);
+  await fs.writeFile(path.join(dir, filename + '.flv'), header);
+  await fs.writeFile(path.join(dir, filename + '.asr_meta.json'), JSON.stringify({ mediaDurationSeconds: 90 }));
+  await fs.writeFile(path.join(dir, '2025_12_31_23_59_31_invalid.mp4'), Buffer.alloc(32));
+  const request = { roomId: '100', uid: 'u', askedAt, question: '岁己今年播了多久' };
+  const corpus = new QuestionCorpus({ enabled: true, providerConfigPath: '', roomAliases: { '100': ['岁己'] },
+    recordingRoots: { '100': [root] } }, request, signal);
+  const complete = jest.fn();
+  const result = await runQuestionAgent(request, signal, corpus, complete);
+  expect(result.shortAnswer).toContain('0小时1分0秒');
+  expect(result.shortAnswer).toContain('资料不全');
+  expect(result.source?.kind).toBe('recording-metrics');
+  expect(complete).not.toHaveBeenCalled();
+  await expect(readMedia([root], '100', 0, askedAt, AbortSignal.abort())).rejects.toThrow();
+});
+
+it('reads MP4 movie headers after mdat, ignores zero-duration fragments and clips live FLV tags', async () => {
+  const dir = path.join(root, '2026-02-01');
+  await fs.mkdir(dir);
+  const mp4 = Buffer.alloc(96);
+  mp4.writeUInt32BE(16); mp4.write('mdat', 4); mp4.writeUInt32BE(80, 16); mp4.write('moov', 20);
+  mp4.write('mvhd', 28); mp4.writeUInt32BE(1000, 44); mp4.writeUInt32BE(120000, 48);
+  await fs.writeFile(path.join(dir, '2026_02_01_00_00_00_test.mp4'), mp4);
+  mp4.writeUInt32BE(0, 48);
+  await fs.writeFile(path.join(dir, '2026_02_01_00_10_00_test.mp4'), mp4);
+  const live = Buffer.alloc(32);
+  live.write('FLV'); live[16] = 9; live[19] = 1; live.writeUIntBE(120000, 20, 3); live.writeUInt32BE(12, 28);
+  await fs.writeFile(path.join(dir, '录制-100-20260201-005900-000-live.flv'), live);
+  const input = parseMetrics(query, askedAt);
+  const media = await readMedia([root], '100', input.from, input.until, signal);
+  expect(media.skipped).toBe(1);
+  expect(summarizeMetrics(input, media).total.media?.seconds).toBe(180);
+});
+
+it('uses scoped index totals with literal terms and copy deduplication, never counts across cue boundaries', async () => {
+  const dir = path.join(root, '2026_01_01');
+  const lexical = { enabled: true, directory: path.join(root, 'index') };
+  await fs.mkdir(dir);
+  for (const name of ['a', 'b']) await fs.writeFile(path.join(dir, name + '.srt'),
+    '1\n00:00:00,000 --> 00:00:01,000\n岁己岁己 Ａ岁 己\n\n2\n00:00:01,000 --> 00:00:02,000\n岁己');
+  await updateRecordingFts(lexical, '100', [root], signal, undefined, undefined, Date.now() + 60000);
+  const config = { enabled: true, providerConfigPath: '', recordingRoots: { '100': [root] }, lexical };
+  const request = { roomId: '100', question: '字幕', askedAt };
+  const corpus = new QuestionCorpus(config, request, signal);
+  const input = { ...query, metrics: ['subtitle', 'danmaku'], terms: ['岁己', '己岁', 'A岁', '岁 己', '己 A岁'] };
+  const result = await corpus.metrics(input);
+  expect(result.rooms[0].total).toMatchObject({ subtitle: { files: 1, cues: 2, occurrences: [3, 1, 1, 1, 1] }, danmaku: null });
+  expect(corpus.clue(result.rooms[0].evidenceId!)?.kind).toBe('recording-metrics');
+  const direct = await corpus.metrics({ ...input, terms: ['岁己', '己岁'] });
+  expect(direct.rooms[0].dailyPeaks.subtitle?.occurrences[0]).toEqual({ date: '2026-01-01', value: 3, tiedDays: 1 });
+  expect(direct.rooms[0].total.subtitle?.occurrences).toEqual([3, 1]);
+  const wrong = await new QuestionCorpus(config, request, signal, 'other').metrics(input);
+  expect(wrong.rooms[0]).toMatchObject({ limited: true, indexAvailable: false, total: { subtitle: null } });
+});
+
+it('uses multiple dates as one metric citation without forcing a second unrelated search', async () => {
+  for (const date of ['2026_01_01', '2026_01_02']) {
+    const dir = path.join(root, date);
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir, date + '_00_00_00_test.asr_meta.json'), '{"mediaDurationSeconds":90}');
+  }
+  const request = { roomId: '100', uid: 'u', askedAt, question: '今年每月录播有多少小时' };
+  const corpus = new QuestionCorpus({ enabled: true, providerConfigPath: '', recordingRoots: { '100': [root] } }, request, signal);
+  const complete = jest.fn().mockResolvedValueOnce({ content: null, tool_calls: [{ id: 'call', type: 'function',
+    function: { name: 'recording_metrics', arguments: JSON.stringify(query) } }] })
+    .mockResolvedValueOnce({ content: JSON.stringify({ action: 'answer', certainty: 'supported',
+      rankedEvidenceIds: ['r100_metrics0'], evidenceIds: ['r100_metrics0'], answer: '1月录播覆盖3分钟，2月缺资料。', shortAnswer: '1月录播3分钟，2月缺资料。' }) });
+  const result = await runQuestionAgent(request, signal, corpus, complete);
+  expect(result.clues?.[0].excerpt).toContain('录播去重覆盖0小时3分0秒');
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(complete.mock.calls[1][0].messages)).not.toContain(root);
+});

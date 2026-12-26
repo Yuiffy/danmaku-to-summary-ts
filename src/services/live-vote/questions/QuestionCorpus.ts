@@ -1,3 +1,6 @@
+import { parseMetrics, summarizeMetrics } from './RecordingMetrics';
+import { localDate, readMedia } from './RecordingMedia';
+import { readCounts } from './RecordingMetricIndex';
 import { Embedder } from './EmbeddingClient';
 import { readGiftCatalog } from './GiftCatalog';
 import { LiveQuestionConfig, QuestionClue, QuestionRequest } from './QuestionPolicy';
@@ -34,7 +37,7 @@ export class QuestionCorpus implements QuestionEvidence {
   private readonly lexicalReader = new SubtitleLexicalReader();
 
   constructor(private readonly config: LiveQuestionConfig, private readonly request: Pick<QuestionRequest, 'roomId' | 'question' | 'askedAt'>,
-    private readonly signal: AbortSignal, botUid?: string, private readonly makeEmbedder?: () => Embedder, maxRooms = 3) {
+    private readonly signal: AbortSignal, private readonly botUid?: string, private readonly makeEmbedder?: () => Embedder, maxRooms = 3) {
     this.rooms = questionScope(config, request.roomId, request.question, maxRooms);
     this.scopeDescription = `本次查询资料范围：${JSON.stringify(this.rooms.map(({ roomId, name }) => ({ roomId, name })))}。回答与引用必须分清来源。`
       + streamerKnowledge(this.rooms.map(room => room.roomId));
@@ -119,6 +122,34 @@ export class QuestionCorpus implements QuestionEvidence {
     return { ...summary, examples: summary.examples.map(({ chat, subtitle }) => ({
       chat: this.qualify(corpus, chat), subtitle: subtitle && this.qualify(corpus, subtitle)
     })) };
+  }
+  async metrics(args: unknown) {
+    const input = parseMetrics(args, this.request.askedAt ?? Date.now());
+    const rooms = [];
+    const toDate = localDate(input.until - 1);
+    for (const { roomId, name: roomName } of this.rooms) {
+      this.signal.throwIfAborted();
+      const roots = this.config.recordingRoots[roomId];
+      const media = input.metrics.includes('media') ? await readMedia(roots, roomId, input.from, input.until, this.signal) : undefined;
+      const index = input.metrics.some(m => m !== 'media') ? await readCounts(this.config.lexical, roomId, roots,
+        this.botUid, input.fromDate, toDate, input.metrics, input.terms, this.signal) : undefined;
+      const result = summarizeMetrics(input, media, index);
+      const evidenceId = Object.values(result.total).some(Boolean) ? 'r' + roomId + '_metrics' + this.overviewClues.size : undefined;
+      if (evidenceId) {
+        const parts = [input.fromDate + '至' + toDate + (result.limited ? '（部分覆盖）' : '')];
+        if (result.total.media) parts.push('录播去重覆盖' + result.total.media.duration);
+        for (const kind of ['subtitle', 'danmaku'] as const) {
+          const counts = result.total[kind];
+          if (counts) parts.push((kind === 'subtitle' ? '字幕' : '弹幕') + counts.cues + '条' +
+            input.terms.map((term, i) => '，“' + term + '”' + counts.occurrences[i] + '次').join(''));
+        }
+        const excerpt = parts.join('，');
+        this.overviewClues.set(evidenceId, { kind: 'recording-metrics', roomId, roomName, date: toDate, time: '', excerpt });
+      }
+      rooms.push({ roomId, roomName, evidenceId, ...result });
+    }
+    return { rooms, limited: rooms.some(room => room.limited), fromDate: input.fromDate, toDate, groupBy: input.groupBy,
+      terms: input.terms, notice: '时长按录制区间并集切北京时间自然日，非平台直播时长。字幕/弹幕按索引归档日，不同录制时钟可能重复收录同一内容，occurrences对应terms顺序，字面次数不证明本人提及。null为缺资料，不得外推。' };
   }
   async stats(args: unknown) {
     const rooms = [];

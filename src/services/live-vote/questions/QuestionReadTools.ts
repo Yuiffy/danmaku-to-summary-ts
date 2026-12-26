@@ -73,6 +73,7 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
           case 'read_context': return corpus.context(args);
           case 'read_recent': return corpus.recent(args);
           case 'read_recording_openings': return corpus.openings(args);
+          case 'recording_metrics': return corpus.metrics(args);
           case 'recording_stats': return corpus.stats(args);
           case 'read_recording_calendar': return corpus.calendar(args);
           case 'list_recordings': return corpus.list(args);
