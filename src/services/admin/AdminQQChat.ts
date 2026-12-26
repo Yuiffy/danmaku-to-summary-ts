@@ -13,6 +13,8 @@ export interface AdminQQChatView {
   asOf: number;
 }
 
+// QQChatArchive.capture truncates by Unicode code points. A single emoji can use two UTF-16 units.
+const maxTextPoints = 2000;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/u;
 const hashPattern = /^[a-f0-9]{64}$/u;
 
@@ -30,9 +32,10 @@ export class AdminQQChat {
         const value = JSON.parse(line) as QQChatMessage;
         if (value.version !== 1 || !/^[1-9]\d{0,24}$/u.test(value.appId) || !hashPattern.test(value.id) ||
           !hashPattern.test(value.conversation) || !hashPattern.test(value.user) || typeof value.text !== 'string' ||
-          value.text.length > 2000 || !Number.isSafeInteger(value.createdAt)) throw new Error('chat schema');
+          value.text.length > maxTextPoints * 2 || (value.text.length > maxTextPoints && Array.from(value.text).length > maxTextPoints) ||
+          (value.senderName !== undefined && typeof value.senderName !== 'string') || !Number.isSafeInteger(value.createdAt)) throw new Error('chat schema');
         return [value];
-      } catch { throw new Error('chat archive row'); }
+      } catch { throw new AdminError('所选日期的 QQ 群聊归档存在无效消息，请检查该日归档', 503); }
     });
   }
 
@@ -44,21 +47,22 @@ export class AdminQQChat {
     const root = this.archiveRoot(), result: AdminQQChatView = { date: requestedDate, dates: [], total: 0, page, pages: 1, rows: [], asOf: this.now() };
     if (!fs.existsSync(root)) return result;
     const rootStat = fs.lstatSync(root); if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new AdminError('QQ 群聊存档目录无效', 503);
-    const dates = new Set<string>(), rows: QQChatMessage[] = [];
+    const files = new Map<string, string[]>();
     for (const appId of fs.readdirSync(root)) {
       if (!/^[1-9]\d{0,24}$/u.test(appId)) continue;
       const base = path.join(root, appId), baseStat = fs.lstatSync(base);
       if (!baseStat.isDirectory() || baseStat.isSymbolicLink()) throw new Error('chat account directory');
-      for (const date of fs.readdirSync(base)) {
-        if (!datePattern.test(date)) continue;
-        dates.add(date);
-        if (requestedDate && date !== requestedDate) continue;
-        const file = path.join(base, date, 'messages.jsonl');
+      for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.isSymbolicLink() || !datePattern.test(entry.name)) continue;
+        const file = path.join(base, entry.name, 'messages.jsonl');
         if (!fs.existsSync(file)) continue;
-        rows.push(...this.readFile(file));
+        const day = files.get(entry.name) || [];
+        day.push(file);
+        files.set(entry.name, day);
       }
     }
-    result.dates = [...dates].sort().reverse(); result.date = requestedDate || result.dates[0] || '';
+    result.dates = [...files.keys()].sort().reverse(); result.date = requestedDate || result.dates[0] || '';
+    const rows = (files.get(result.date) || []).flatMap(file => this.readFile(file));
     const filtered = [...new Map(rows.map(row => [row.id, row])).values()].filter(row => (!conversation || row.conversation === conversation) &&
       (!search || [row.text, row.senderName || '', row.conversation].some(value => value.toLocaleLowerCase().includes(search))));
     filtered.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
