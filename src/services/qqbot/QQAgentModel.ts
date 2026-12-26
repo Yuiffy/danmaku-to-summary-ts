@@ -1,3 +1,4 @@
+import { MODEL_CALL_TIMEOUT_MS } from '../live-vote/questions/QueryTiming';
 import fetch from 'node-fetch';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { Model, ModelRequest, ModelResponse, Usage, protocol } from '@openai/agents-core';
@@ -103,7 +104,7 @@ export function createQQAgentModel(settings: ReturnType<typeof questionProviderS
         await recordCall?.(call);
         stage = 'model_http';
         signal.throwIfAborted();
-        const response = await transport(settings.url, { method: 'POST', redirect: 'error', timeout: QQ_LIMITS.timeoutMs,
+        const response = await transport(settings.url, { method: 'POST', redirect: 'error', timeout: MODEL_CALL_TIMEOUT_MS,
           size: 64 * 1024, signal: (request.signal || signal) as any, agent,
           headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         if (Number.isInteger(response.status)) call.httpStatus = response.status;

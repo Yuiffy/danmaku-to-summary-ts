@@ -1,3 +1,4 @@
+import type { QueryProgress } from '../live-vote/questions/QueryTiming';
 import fetch from 'node-fetch';
 import { Agent, Runner, tool } from '@openai/agents-core';
 import { questionProviderSettings } from '../live-vote/questions/DaiyuQuestionClient';
@@ -63,7 +64,7 @@ export function createQQAnswerer(settings: ReturnType<typeof questionProviderSet
   recordTrace?: (request: QQRequest, trace: QQAgentTrace) => Promise<void>,
   media?: QQImageToolSession | (() => QQImageToolSession | string | undefined | Promise<QQImageToolSession | string | undefined>),
   chat?: QQChatReader, knowledgeBase?: QQKnowledgeBase, mediaCharacters: readonly QQImageCharacter[] = [], stockMemory?: QQStockMemory) {
-  return async (request: QQRequest, signal: AbortSignal): Promise<string> => {
+  return async (request: QQRequest, signal: AbortSignal, progress?: QueryProgress): Promise<string> => {
     signal.throwIfAborted();
     if (request.scope !== 'group') throw new Error('QQ model only accepts group mentions');
     if (Array.from(request.text).length > LIMITS.inputChars) throw new Error('QQ question too long');
@@ -76,7 +77,7 @@ export function createQQAnswerer(settings: ReturnType<typeof questionProviderSet
     let failure: QQDiagnosticError | undefined;
     let fatalToolFailure: QQDiagnosticError | undefined;
     try {
-      session = knowledge?.(request, signal);
+      session = knowledge?.(request, signal, progress);
       const citations = new Set<string>(), operations = new Set<string>();
       let stockForecastRaw: unknown;
       let evidenceBytes = 6000;

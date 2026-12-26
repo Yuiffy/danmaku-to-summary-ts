@@ -1,3 +1,4 @@
+import { QUESTION_TIMEOUT_MS } from '../live-vote/questions/QueryTiming';
 import { RECORDING_QUESTION_MODELS } from '../../core/recordingQuestionModels';
 import { investigationModel } from '../live-vote/questions/RecordingStats';
 import { createHash } from 'crypto';
@@ -23,7 +24,7 @@ export const QQ_FAILURE_REPLY = '鹿饼这次没能顺利回答，请稍后再�
 export const QQ_QUOTA_REPLY = '鹿饼今天有点困困了，歇一会儿再来叫我吧～';
 export const QQ_LIMITS = { outputChars: 1500, answerTokens: 3072, maxAgeMs: 240000, retentionMs: 86400000, maxReceipts: 10000,
   startsPerMinute: 5, userWindowMs: 18000000, userWindowReplies: 100, sendIntervalMs: 5000,
-  timeoutMs: 90000, privateIntervalMs: 600000, reservation: 262144, agentTurns: QQ_AGENT_LIMITS.modelCalls } as const;
+  timeoutMs: QUESTION_TIMEOUT_MS, privateIntervalMs: 600000, reservation: 262144, agentTurns: QQ_AGENT_LIMITS.modelCalls } as const;
 
 export interface QQConfig extends QQMediaAccess {
   secretConfigPath?: string;

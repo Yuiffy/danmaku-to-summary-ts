@@ -63,7 +63,8 @@ it.each([
   const reads = jest.spyOn(QuestionCorpus.prototype, 'metrics');
   const plan = tool(args);
   const live = { roomId: '100', uid: 'u', askedAt: createdAt, question: text };
-  const evidence = new QuestionCorpus(runtime.questions, live, signal);
+  const liveProgress = jest.fn(), qqProgress = jest.fn();
+  const evidence = new QuestionCorpus(runtime.questions, live, signal, undefined, undefined, 3, liveProgress);
   const complete = jest.fn().mockResolvedValueOnce(plan).mockResolvedValueOnce({ content: JSON.stringify({
     action: 'answer', certainty: 'supported', rankedEvidenceIds: evidenceIds, evidenceIds, answer: '直播间：' + summary, shortAnswer: summary
   }) });
@@ -78,7 +79,7 @@ it.each([
     content: JSON.stringify({ answer: '群里查到，' + summary, basis: 'evidence', evidenceIds })
   }));
   const qq = createQQAnswerer(settings, createQQKnowledge(runtime, config), qqTransport, trace);
-  await expect(qq({ ...request, text }, signal)).resolves.toBe('群里查到，' + summary);
+  await expect(qq({ ...request, text }, signal, qqProgress)).resolves.toBe('群里查到，' + summary);
   expect(trace).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ modelCalls: 2,
     tools: [expect.objectContaining({ name: 'recording_metrics', status: 'ok' })] }));
 
@@ -92,6 +93,15 @@ it.each([
   expect(close).toHaveBeenCalledTimes(1);
 
   expect(reads.mock.calls).toEqual([[args], [args], [args]]);
+  for (const [index, progress] of [liveProgress, qqProgress].entries()) {
+    if (args.fromDate !== '2025-01-01') expect(progress).not.toHaveBeenCalled();
+    else {
+      expect(progress).toHaveBeenCalledTimes(1);
+      expect(progress).toHaveBeenCalledWith({ topic: '录播时长', seconds: 20, dates: [args.fromDate, args.toDate] });
+      expect(progress.mock.invocationCallOrder[0]).toBeGreaterThan(reads.mock.invocationCallOrder[index]);
+      expect(progress.mock.invocationCallOrder[0]).toBeLessThan([complete, qqTransport][index].mock.invocationCallOrder[1]);
+    }
+  }
   for (const [index, model] of [complete, qqTransport, commentTransport].entries()) {
     expect(model).toHaveBeenCalledTimes(2);
     const [start, finish] = model.mock.invocationCallOrder;

@@ -298,3 +298,39 @@ it('rejects configuration that expands filesystem scope or disables frequency pr
   expect(() => validateQuestionConfig({ ...config, recordingRoots: { '100': ['../secrets'] } })).toThrow();
   expect(() => validateQuestionConfig({ ...config, providerConfigPath: 'config/production.json' })).toThrow();
 });
+
+it('announces a long read once, supersedes an unsent acknowledgement and waits beyond the old 90s deadline', async () => {
+  const sent = jest.fn(), pending = deferred();
+  const answer: QuestionAnswerer = async (_request, _signal, progress) => {
+    await progress!({ topic: '录播时长', seconds: 20 });
+    await progress!({ topic: '字幕统计', seconds: 30 });
+    return pending.promise;
+  };
+  const session = sessionWithAuthority(config, answer, sent);
+  session.ingest(message(), () => true, now);
+  await jest.advanceTimersByTimeAsync(95_000);
+  expect(sent.mock.calls[0][2]()).toBe(false);
+  expect(sent.mock.calls[1][2]()).toBe(true);
+  expect(sent.mock.calls.map(call => call[1]).slice(1)).toEqual(['正在查询录播时长，可能还需20秒。']);
+  pending.resolve({ answer: '录播合计三分钟。' });
+  await session.flush();
+  expect(sent.mock.calls.at(-1)![1]).toContain('三分钟');
+  expect(sent.mock.calls[1][2]()).toBe(false);
+});
+
+it('does not deliver a stale progress or result after the room disappears', async () => {
+  const sent = jest.fn(), pending = deferred();
+  let notify!: NonNullable<Parameters<QuestionAnswerer>[2]>;
+  const session = sessionWithAuthority(config, async (_request, _signal, progress) => {
+    notify = progress!;
+    return pending.promise;
+  }, sent);
+  session.ingest(message(), () => true, now);
+  await Promise.resolve();
+  session.cancelRoom('100');
+  await notify({ topic: '弹幕统计', seconds: 20 });
+  pending.resolve({ answer: '过期回复' });
+  await session.flush();
+  expect(sent).toHaveBeenCalledTimes(1);
+  expect(sent.mock.calls[0][2]()).toBe(false);
+});

@@ -1,3 +1,4 @@
+import type { QueryProgress } from './QueryTiming';
 import { investigation } from './RecordingStats';
 import { QuestionRuntime } from './EvidenceQuery';
 import { QuestionCorpus } from './QuestionCorpus';
@@ -17,7 +18,7 @@ export interface QuestionReadSession {
   tools: QuestionReadTool[];
   close(): Promise<void>;
 }
-export type QuestionReadFactory = (request: { text: string; createdAt: number }, signal: AbortSignal) => QuestionReadSession;
+export type QuestionReadFactory = (request: { text: string; createdAt: number }, signal: AbortSignal, progress?: QueryProgress) => QuestionReadSession;
 export interface QuestionReadConfig { roomId: string; collaborationRooms: string[]; allConfiguredRooms?: boolean }
 const DEFAULT_QUESTION_ROOM_LIMIT = 3;
 
@@ -43,12 +44,12 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
   }
   const questions = { ...runtime.questions, semantic: undefined, recordingRoots: Object.fromEntries(
     [...allowed].map(id => [id, runtime.questions.recordingRoots[id]])) };
-  return (request, signal) => {
+  return (request, signal, progress) => {
     let corpus: QuestionCorpus | undefined;
     const getCorpus = () => {
       signal.throwIfAborted();
       return corpus ||= new QuestionCorpus(questions, { roomId: config.roomId, question: request.text, askedAt: request.createdAt },
-        signal, runtime.botUid, undefined, maxRooms);
+        signal, runtime.botUid, undefined, maxRooms, progress);
     };
     // Scope is a pure hint. Corpus admission belongs to an actual recording tool, never image/chat admission.
     let scope: string;

@@ -1,3 +1,4 @@
+import { MODEL_CALL_TIMEOUT_MS } from '../../live-vote/questions/QueryTiming';
 import fetch from 'node-fetch';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { questionProviderSettings } from '../../live-vote/questions/DaiyuQuestionClient';
@@ -92,7 +93,7 @@ export async function runCommentModel(settings: ReturnType<typeof questionProvid
     const response = await transport(settings.url, { method: 'POST',
       headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body), agent, signal: signal as any, redirect: 'error',
-      timeout: sources ? COMMENT_TOOL_LIMITS.timeoutMs : LIMITS.timeoutMs, size: 32 * 1024 });
+      timeout: sources ? MODEL_CALL_TIMEOUT_MS : LIMITS.timeoutMs, size: 32 * 1024 });
     if (!response.ok) throw new Error('Comment provider unavailable');
     const result = await response.json() as any, choice = result?.choices?.[0], message = choice?.message;
     const usage = result?.usage?.total_tokens;

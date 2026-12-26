@@ -1,3 +1,4 @@
+import { QueryProgress, queryMessage } from '../live-vote/questions/QueryTiming';
 import { SAFETY_NOTICE, shanghaiDay, unsafeComment } from '../bilibili/comment-replies/CommentPolicy';
 import { QQConfig, QQInbound, QQRequest, QQ_FAILURE_REPLY, QQ_LIMITS, QQ_QUOTA_REPLY, publishableQQAnswer, publishableQQVideoReview, publishableQQReferenceReply, qqFixedReply, qqRequest, qqImageReplyTrigger, qqVideoConversation, qqBilibiliImageRequest, qqRequestImageGeneration } from './QQPolicy';
 import { QQState } from './QQState';
@@ -58,9 +59,9 @@ export interface QQWorkerIO {
   semanticMediaRouting?: boolean;
   save(state: QQState): Promise<void>;
   record(request: QQRequest, update: QQRecordUpdate): Promise<void>;
-  acknowledge?(request: QQRequest, text: string): Promise<boolean>;
+  acknowledge?(request: QQRequest, text: string, signal?: AbortSignal): Promise<boolean>;
   answer(request: QQRequest, signal: AbortSignal, executeImage?: QQExecuteImage, imageTasks?: QQImageTaskActions,
-    mediaReady?: () => Promise<string | undefined>): Promise<QQTextAnswer>;
+    mediaReady?: () => Promise<string | undefined>, queryProgress?: QueryProgress): Promise<QQTextAnswer>;
   image?(request: QQRequest, signal: AbortSignal, command?: QQImageCommand): Promise<QQImageResult>;
   pendingImage?(request: QQRequest): Promise<QQImageDelivery | undefined>;
   readImageTask?(request: QQRequest, position?: number): Promise<QQImageTaskStatus>;
@@ -304,8 +305,10 @@ export class QQWorker {
           this.io.report({ event: 'qq_generation_started', requestId: request.key, scope: request.scope, route: 'text', queuedMs: Math.max(0, started - request.createdAt) });
           const controller = new AbortController(), abort = () => controller.abort(qqFailure('agent_run', 'aborted'));
           this.lifetime.signal.addEventListener('abort', abort, { once: true });
-          const remaining = this.config.images?.enabled ? Math.max(1, QQ_LIMITS.maxAgeMs - (this.io.now() - request.createdAt) - 10000) : QQ_LIMITS.timeoutMs;
+          const replyWindow = Math.max(1, QQ_LIMITS.maxAgeMs - (started - request.createdAt) - 10000);
+          const remaining = this.config.images?.enabled ? replyWindow : Math.min(replyWindow, QQ_LIMITS.timeoutMs);
           const timer = setTimeout(() => controller.abort(qqFailure('agent_run', 'timeout')), remaining);
+          let progressRejected = false, notified = !!progress;
           try {
             let imageAttempted = false, collected = false;
             const executeImage: QQExecuteImage = async requestedCommand => {
@@ -407,20 +410,39 @@ export class QQWorker {
                 } catch (error) { throw new QQDiagnosticError(qqDiagnostic(error, 'state', 'record_failed')); }
               }
             } : undefined;
-            let progressRejected = false;
             const mediaReady = this.io.semanticMediaRouting ? async () => {
               const image = qqRequestImageGeneration(request) && this.config.images?.enabled;
               const video = request.mediaIntent === 'video' && this.config.videos?.enabled;
               const blocked = image && imageAdmission();
               if (blocked) return blocked;
               const message = image ? '收到生图要求，正在处理。' : video ? '收到视频要求，正在处理；需要确认的草稿会先发给你检查。' : undefined;
-              if (!progress && message && this.io.acknowledge && !await this.io.acknowledge(request, message)) {
-                progressRejected = true;
-                return '处理提示发送失败。';
+              if (!notified && message && this.io.acknowledge) {
+                notified = true;
+                if (!await this.io.acknowledge(request, message)) {
+                  progressRejected = true;
+                  return '处理提示发送失败。';
+                }
               }
               return undefined;
             } : undefined;
-            const result = await this.io.answer(request, controller.signal, this.config.images?.enabled ? executeImage : undefined, imageTasks, mediaReady);
+            const queryProgress: QueryProgress | undefined = this.io.acknowledge && request.scope === 'group' ? async notice => {
+              if (notified || controller.signal.aborted || state.paused || this.remainingReplies(request) < 5 ||
+                  this.io.now() - started + notice.seconds * 1000 + QQ_LIMITS.sendIntervalMs >= remaining) return;
+              notified = true;
+              try {
+                if (!await this.io.acknowledge!(request, queryMessage(notice), controller.signal)) {
+                  progressRejected = true;
+                  abort();
+                }
+              } catch {
+                // An unconfirmed send is durable 'unknown'. Never retry as a tool error or overwrite it with a final reply.
+                const failure = qqFailure('state', 'record_failed');
+                controller.abort(failure);
+                throw failure;
+              }
+            } : undefined;
+            const result = await this.io.answer(request, controller.signal, this.config.images?.enabled ? executeImage : undefined,
+              imageTasks, mediaReady, queryProgress);
             if (progressRejected) {
               state.receipts[request.key].status = 'skipped';
               await checkpoint();
@@ -442,7 +464,9 @@ export class QQWorker {
             const failure = qqDiagnostic(error, 'agent_run', 'unexpected', controller.signal, { elapsedMs: Math.max(0, this.io.now() - started) });
             this.io.report({ event: 'qq_model_failed', scope: request.scope, requestId: request.key, failure });
             if (failure.code === 'record_failed') throw error;
-            answer = imageTaskMessage || pendingMessage || imageLimitMessage || (image ? '图片已生成。' : QQ_FAILURE_REPLY);
+            if (progressRejected) { state.receipts[request.key].status = 'skipped'; await checkpoint(); return; }
+            const fallback = failure.code === 'timeout' ? '这次查询超时了，可以缩短时间范围再问我。' : QQ_FAILURE_REPLY;
+            answer = imageTaskMessage || pendingMessage || imageLimitMessage || (image ? '图片已生成。' : fallback);
             await this.io.record(request, { status: 'generating', error: 'model_failed', failure });
           }
           finally {

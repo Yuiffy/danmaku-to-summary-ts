@@ -1,3 +1,4 @@
+import { QueryProgress, QUESTION_TIMEOUT_MS } from './QueryTiming';
 import * as path from 'path';
 import { EmbeddingConfig } from './EmbeddingClient';
 import { DanmakuAttribution } from './DanmakuEvidence';
@@ -56,8 +57,8 @@ export interface QuestionAnswer {
   publicQuotes?: StockQuote[];
 }
 
-export type QuestionAnswerer = (request: QuestionRequest, signal: AbortSignal) => Promise<QuestionAnswer>;
-export type QuestionAnnounce = (roomId: string, message: string, isCurrent: () => boolean) => void;
+export type QuestionAnswerer = (request: QuestionRequest, signal: AbortSignal, progress?: QueryProgress) => Promise<QuestionAnswer>;
+export type QuestionAnnounce = (roomId: string, message: string, isCurrent: () => boolean) => void | Promise<unknown>;
 export type QuestionAuthorize = (roomId: string, uid: string) => boolean;
 export interface QuestionRecord { request: QuestionRequest; result: QuestionAnswer }
 export type QuestionRecordWriter = (record: QuestionRecord, signal: AbortSignal, isCurrent: () => boolean) => Promise<void>;
@@ -66,7 +67,7 @@ export const QUESTION_LIMITS = {
   globalCooldownMs: 30000,
   userCooldownMs: 120000,
   noticeCooldownMs: 15000,
-  timeoutMs: 90000,
+  timeoutMs: QUESTION_TIMEOUT_MS,
   maxQuestionsPerHour: 20
 } as const;
 

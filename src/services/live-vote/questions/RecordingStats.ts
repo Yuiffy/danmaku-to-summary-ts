@@ -1,3 +1,4 @@
+import { RECORDING_READ_TIMEOUT_MS } from './QueryTiming';
 import { RECORDING_QUESTION_MODELS } from '../../../core/recordingQuestionModels';
 import { parseRecordingCalendar, nextCalendarDate } from './RecordingCalendar';
 import { openingSourceKey, openingSourcePriority, recordingClock } from './RecordingOpenings';
@@ -50,7 +51,7 @@ export async function recordingStats<T extends SubtitleSource, EvidenceHit>(v: I
   const hits: EvidenceHit[] = [];
   const sessions = new Set<string>();
   let scanned = 0, skipped = 0, cues = 0, matchedCues = 0;
-  const deadline = Date.now() + 30000;
+  const deadline = Date.now() + RECORDING_READ_TIMEOUT_MS;
   for (const f of groups.values()) {
     check();
     if (scanned + skipped >= 250 || Date.now() >= deadline) { limited = true; break; }

@@ -1,3 +1,5 @@
+import { RecordingFtsWriter } from './RecordingFtsIndex';
+import { readCounts } from './RecordingMetricIndex';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
@@ -158,6 +160,16 @@ it('uses scoped index totals with literal terms and copy deduplication, never co
   const direct = await corpus.metrics({ ...input, terms: ['岁己', '己岁'] });
   expect(direct.rooms[0].dailyPeaks.subtitle?.occurrences[0]).toEqual({ date: '2026-01-01', value: 3, tiedDays: 1 });
   expect(direct.rooms[0].total.subtitle?.occurrences).toEqual([3, 1]);
+  const clock = jest.spyOn(Date, 'now').mockReturnValueOnce(askedAt).mockReturnValue(askedAt + 10_000);
+  try {
+    const counts = await readCounts(lexical, '100', [root], undefined, query.fromDate, query.toDate, ['subtitle'], ['岁己'], signal);
+    expect(counts.rows[0]).toMatchObject({ cues: 2, counts: [3] });
+    const stopped = await readCounts(lexical, '100', [root], undefined, query.fromDate, query.toDate, ['subtitle'], [], signal, askedAt);
+    expect(stopped).toMatchObject({ rows: [], limit: 'deadline', complete: false });
+    const partial = summarizeMetrics(parseMetrics(input, askedAt), undefined, { ...stopped, rows: counts.rows });
+    expect(partial).toMatchObject({ total: { subtitle: null }, indexLimit: 'deadline', indexNotice: expect.stringContaining('未完成') });
+    expect(partial.groups.every(group => group.subtitle === null)).toBe(true);
+  } finally { clock.mockRestore(); }
   const wrong = await new QuestionCorpus(config, request, signal, 'other').metrics(input);
   expect(wrong.rooms[0]).toMatchObject({ limited: true, indexAvailable: false, total: { subtitle: null } });
 });
@@ -178,4 +190,43 @@ it('uses multiple dates as one metric citation without forcing a second unrelate
   expect(result.clues?.[0].excerpt).toContain('录播去重覆盖0小时3分0秒');
   expect(complete).toHaveBeenCalledTimes(2);
   expect(JSON.stringify(complete.mock.calls[1][0].messages)).not.toContain(root);
+});
+
+it.each([1, 200, 400])('allows a cold 40s media scan over %i days and still enforces the 120s limit', async days => {
+  const from = askedAt - days * 86_400_000;
+  const clock = jest.spyOn(Date, 'now').mockReturnValueOnce(askedAt).mockReturnValue(askedAt + 40_000);
+  try {
+    expect((await readMedia([root], '100', from, askedAt, signal)).truncated).toBe(false);
+    clock.mockReturnValueOnce(askedAt).mockReturnValue(askedAt + 120_000);
+    expect(await readMedia([root], '100', from, askedAt, signal)).toMatchObject({ truncated: true, limit: 'deadline' });
+  } finally { clock.mockRestore(); }
+});
+
+it('waits for a validated long read before notifying, without leaking search terms', async () => {
+  const notify = jest.fn();
+  const config = { enabled: true, providerConfigPath: '', recordingRoots: { '100': [root] } };
+  const corpus = new QuestionCorpus(config, { roomId: '100', question: '统计', askedAt }, signal, undefined, undefined, 3, notify);
+  const args = { ...query, metrics: ['subtitle'], terms: ['私有关键词'] };
+  await expect(corpus.metrics({ ...args, fromDate: '2025-02-30' })).rejects.toThrow();
+  expect(notify).not.toHaveBeenCalled();
+  await corpus.metrics(args);
+  await corpus.metrics({ ...args, fromDate: '2025-01-01' });
+  expect(notify.mock.calls).toEqual([[{ topic: '字幕统计', seconds: 30, dates: [query.fromDate, query.toDate] }]]);
+  await corpus.close();
+});
+
+it('paginates past empty match pages and counts literal punctuation, substrings and non-overlapping repeats', async () => {
+  const lexical = { enabled: true, directory: path.join(root, 'fts') };
+  await fs.mkdir(lexical.directory);
+  const writer = new RecordingFtsWriter(lexical);
+  try {
+    writer.replace({ roomId: '100', configuredRoot: root, root, file: 'a.srt', kind: 'subtitle',
+      date: '2026-01-01', hash: 'a', size: 1, mtime: 1, parserKey: 'test' },
+    Array.from({ length: 259 }, (_, i) => ({ cue: i, endCue: i + 1, seconds: i, clock: '00:00:00',
+      body: i === 258 ? "晚安晚安 ＡＢＣ %_?' 哈哈哈" : '无关文本' })));
+    writer.status('100', [root], true);
+  } finally { writer.close(); }
+  const counts = await readCounts(lexical, '100', [root], undefined, '2026-01-01', '2026-01-01',
+    ['subtitle'], ['晚安', 'bc', "%_?'", '哈哈', '不存在'], signal);
+  expect(counts).toMatchObject({ complete: true, rows: [{ cues: 259, counts: [2, 1, 1, 1, 0] }] });
 });

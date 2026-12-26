@@ -1,5 +1,5 @@
 import { dayMs, localDate, MediaCoverage } from './RecordingMedia';
-import { CountRow } from './RecordingMetricIndex';
+import { CountResult, CountRow } from './RecordingMetricIndex';
 import { intervalSeconds } from './RecordingStats';
 
 const period = /^(?:(今年|去年|20\d\d年)(?:(1[0-2]|0?[1-9])月)?|((?:最近|近)(?:[1-9]\d{0,2}天|一周|七天|两周)|本周|这周|上周|本月|这个月|上个月|上月|今天|昨天|前天))/u;
@@ -113,7 +113,7 @@ export function timeLabel(seconds: number) {
 }
 
 export function summarizeMetrics(input: ReturnType<typeof parseMetrics>, media?: MediaCoverage,
-  index?: { rows: CountRow[]; available: boolean; complete: boolean }) {
+  index?: CountResult) {
   function bucket() {
     return { intervals: [] as [number, number][], replaySeconds: 0, days: new Set<string>(), rows: [] as CountRow[] };
   }
@@ -146,7 +146,7 @@ export function summarizeMetrics(input: ReturnType<typeof parseMetrics>, media?:
       bin.days.add(date);
     }
   }
-  for (const row of index?.rows || []) {
+  for (const row of index && !index.limit ? index.rows : []) {
     const bin = bins.get(input.dates.get(row.date)!);
     if (bin) {
       bin.rows.push(row); total.rows.push(row); daily.get(row.date)!.rows.push(row);
@@ -198,5 +198,7 @@ export function summarizeMetrics(input: ReturnType<typeof parseMetrics>, media?:
     ...(media && { mediaCoverage: { timed: media.intervals.length + (media.dayOnly?.length || 0), skipped: media.skipped, offline: media.offline,
       truncated: media.truncated, ...(media.truncated && { limit: media.limit, notice:
         '录播扫描未完成，时长已隐藏。按更短日期分段重新查询，不能将未扫描到的月份说成缺档或未播。' }) } }),
-    ...(index && { indexAvailable: index.available, indexComplete: index.complete }) };
+    ...(index && { indexAvailable: index.available, indexComplete: index.complete,
+      ...(index.limit && { indexLimit: index.limit, indexNotice:
+        '字幕或弹幕扫描未完成，计数已隐藏。请缩短日期分段重查，不能将未扫描的月份说成缺档或零条。' }) }) };
 }

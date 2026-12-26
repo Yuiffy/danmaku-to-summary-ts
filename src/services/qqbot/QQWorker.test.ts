@@ -1,3 +1,4 @@
+import { sendQQProgress } from './QQReplyDelivery';
 import { QQConfig, QQInbound, QQRequest, QQ_FAILURE_REPLY, QQ_IMAGE_REPLY, QQ_LIMITS, QQ_PRIVATE_REPLY, qqRequest } from './QQPolicy';
 import { QQTextAnswer, QQWorker, QQWorkerIO } from './QQWorker';
 import { newQQState, validateQQState } from './QQState';
@@ -184,9 +185,11 @@ test('deadline expiry is distinct from worker shutdown in persisted diagnostics'
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     }));
     worker.receive(message());
-    await jest.advanceTimersByTimeAsync(QQ_LIMITS.timeoutMs + 1); await worker.idle();
+    await jest.advanceTimersByTimeAsync(90_001);
+    expect(io.send).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(QQ_LIMITS.timeoutMs - 90_000); await worker.idle();
     expect(io.record.mock.calls.find(([, update]) => update.failure)?.[1].failure?.code).toBe('timeout');
-    expect(io.send.mock.calls[0][1]).toBe(QQ_FAILURE_REPLY);
+    expect(io.send.mock.calls[0][1]).toContain('查询超时');
   } finally { jest.useRealTimers(); }
 });
 test('successful agents settle all model turns after a durable ceiling reservation, while invalid settlement keeps the ceiling', async () => {
@@ -706,4 +709,56 @@ test('rapid image submissions use the twenty-item inbound capacity while ordinar
   for (let i = 0; i < 20; i++) expect(f.worker.receive(f.message(`burst-${i}`, { content: '生成星空图片' }))).toBe(true);
   expect(f.worker.receive(f.message('overflow', { content: '生成星空图片' }))).toBe(false);
   f.worker.stop(); await f.worker.idle();
+});
+
+test.each(['sent', 'rejected', 'unknown'])('a %s query notice is reserved once and never mistaken for the final answer', async outcome => {
+  const f = setup();
+  const events: string[] = [];
+  const acknowledge: NonNullable<QQWorkerIO['acknowledge']> = async (request, text) => sendQQProgress(request, text, f.state, {
+    ...f.io, stopping: () => false, send: async message => {
+      events.push(message);
+      expect(f.state.receipts[request.key]).toMatchObject({ replies: 1, status: 'sending' });
+      if (outcome === 'unknown') throw new Error('uncertain');
+      if (outcome === 'rejected') throw new QQSendRejectedError(304023);
+      return { id: 'progress' };
+    }
+  });
+  f.io.answer.mockImplementation(async (_request, _signal, _image, _tasks, _media, progress) => {
+    events.push('plan');
+    await progress!({ topic: '录播时长', seconds: 20 });
+    events.push('read');
+    await progress!({ topic: '弹幕统计', seconds: 30 });
+    return '根据录播记录查到的结果。';
+  });
+  f.io.send.mockImplementation(async (_, text) => { events.push(text); });
+  const worker = new QQWorker(config, f.state, { ...f.io, acknowledge });
+  worker.receive(f.message('stats', { content: '请对比今年和去年的时长' }));
+  await worker.idle();
+  const receipt = Object.values(f.state.receipts)[0];
+  expect(events).toEqual(['plan', '正在查询录播时长，可能还需20秒。',
+    ...(outcome === 'unknown' ? [] : ['read', '根据录播记录查到的结果。'])]);
+  expect(f.state.paused).toBe(outcome === 'unknown');
+  if (outcome === 'unknown') {
+    expect(receipt.status).toBe('unknown');
+    expect(f.io.record.mock.calls.at(-1)?.[1].status).toBe('unknown');
+  } else {
+    expect(receipt.status).toBe('sent');
+    expect(f.io.sleep.mock.calls[0][0]).toBe(QQ_LIMITS.sendIntervalMs);
+  }
+});
+
+test('avoids a second acknowledgement for a request already announced as media', async () => {
+  const f = setup({ images });
+  const acknowledge = jest.fn(async () => true);
+  const worker = new QQWorker({ ...config, images }, f.state, { ...f.io, acknowledge, semanticMediaRouting: true });
+  f.io.answer.mockImplementation(async (request, _signal, _image, _tasks, ready, progress) => {
+    request.mediaIntent = 'image_create';
+    await ready!();
+    await progress!({ topic: '历史录播', seconds: 25 });
+    return '结果。';
+  });
+  worker.receive(f.message('mixed', { content: '画张图' }));
+  await worker.idle();
+  expect(acknowledge).toHaveBeenCalledTimes(1);
+  expect(acknowledge.mock.calls[0]).toContain('收到生图要求，正在处理。');
 });

@@ -230,11 +230,12 @@ export async function runQQBot(args: string[]): Promise<void> {
       },
       resolveImageQuote: request => recentImages.resolveQuote(request),
       semanticMediaRouting: !!(config.images?.enabled || videoConfig?.enabled),
-      acknowledge: (request, text) => sendQQProgress(request, text, state, { ...replyIO,
+      acknowledge: (request, text, signal) => sendQQProgress(request, text, state, { ...replyIO,
+        stopping: () => stopping || !!signal?.aborted,
         send: answer => sendQQReply(bot!, request, answer, undefined, sendReceipt => report({
           event: 'qq_send_receipt', requestId: request.key, scope: request.scope, sendReceipt })),
         report: event => report({ event, requestId: request.key, scope: request.scope }) }),
-      answer: async (request, signal, executeImage, imageTasks, mediaReady) => {
+      answer: async (request, signal, executeImage, imageTasks, mediaReady, queryProgress) => {
         if (request.bilibiliInput && /^(?:请|帮我|给我|麻烦)*\s*(?:查看|读取|提取|下载|获取|看看)(?:这(?:条|个|段))?(?:B站|视频|B站视频)?(?:的)?字幕[。？?！!]?$/iu.test(request.text)) {
           let text: string;
           try { text = await biliInputs.subtitlePreview(request, signal); }
@@ -283,10 +284,10 @@ export async function runQQBot(args: string[]): Promise<void> {
         const answer = createQQAnswerer(settings, knowledge, undefined, async (question, agent) => {
           tokens = Math.min(QQ_LIMITS.reservation, Math.max(1, agent.inputTokens + agent.outputTokens));
           report({ event: 'qq_agent_trace', requestId: question.key, scope: question.scope, agent });
-          await records.write(question, { status: 'generating', agent });
+          if (state.receipts[question.key]?.status === 'generating') await records.write(question, { status: 'generating', agent });
         }, mediaReady || request.videoFrame ? routeMedia : buildMediaTools(), chatArchive, localKnowledge, characters, stockMemory);
         let generatedAnswer: string;
-        try { generatedAnswer = await answer(request, signal); }
+        try { generatedAnswer = await answer(request, signal, queryProgress); }
         catch (error) {
           if ((!videoMessage && !reference) || qqDiagnostic(error, 'agent_run', 'unexpected', signal).code === 'record_failed') throw error;
           generatedAnswer = videoMessage || reference!.text;

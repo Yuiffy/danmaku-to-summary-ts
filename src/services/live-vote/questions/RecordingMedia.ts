@@ -1,3 +1,4 @@
+import { RECORDING_READ_TIMEOUT_MS } from './QueryTiming';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { fragmentSeconds } from './RecordingFragments';
@@ -112,9 +113,7 @@ export async function readMedia(roots: string[], room: string, from: number, unt
   const candidates: { file: string; root: string; start: number; hourOnly?: boolean }[] = [];
   const replays: Replay[] = [];
   let entries = 0, bytes = 0;
-  // Cold multi-year reads can touch several disks. Keep the short query budget for small ranges.
-  const timeout = until - from > 366 * dayMs ? 36000 : until - from > 183 * dayMs ? 24000 : 12000;
-  const deadline = Date.now() + (options.timeoutMs ?? timeout);
+  const deadline = Date.now() + (options.timeoutMs ?? RECORDING_READ_TIMEOUT_MS);
   const stop = () => {
     signal.throwIfAborted();
     result.limit ??= Date.now() >= deadline ? 'deadline' : entries > 80000 ? 'entries' :
