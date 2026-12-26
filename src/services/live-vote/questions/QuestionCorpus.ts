@@ -1,5 +1,6 @@
 import { parseMetrics, summarizeMetrics } from './RecordingMetrics';
 import { localDate, readMedia } from './RecordingMedia';
+import { loadMediaIndex } from './RecordingMediaIndex';
 import { readCounts } from './RecordingMetricIndex';
 import { Embedder } from './EmbeddingClient';
 import { readGiftCatalog } from './GiftCatalog';
@@ -130,7 +131,9 @@ export class QuestionCorpus implements QuestionEvidence {
     for (const { roomId, name: roomName } of this.rooms) {
       this.signal.throwIfAborted();
       const roots = this.config.recordingRoots[roomId];
-      const media = input.metrics.includes('media') ? await readMedia(roots, roomId, input.from, input.until, this.signal) : undefined;
+      const media = input.metrics.includes('media') ? await readMedia(roots, roomId, input.from, input.until, this.signal, {
+        durations: await loadMediaIndex(this.config.lexical?.enabled ? this.config.lexical.directory : undefined, roomId, this.signal)
+      }) : undefined;
       const index = input.metrics.some(m => m !== 'media') ? await readCounts(this.config.lexical, roomId, roots,
         this.botUid, input.fromDate, toDate, input.metrics, input.terms, this.signal) : undefined;
       const result = summarizeMetrics(input, media, index);

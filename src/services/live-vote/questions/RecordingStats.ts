@@ -5,7 +5,7 @@ import type { SubtitleSource, SubtitleCue } from './SubtitleCorpus';
 
 interface Input { fromDate: string; toDate: string; kind: 'subtitle' | 'danmaku'; terms: string[]; gapSeconds: number }
 export const statsDescription = '按北京时间录制日期统计原字幕或弹幕，含首尾最多31天。terms传1至5个关键词分别排名，空数组统计全部条目和可核实的录制时长(仅字幕)。gapSeconds通常30。返回字面次数、相邻命中组、资料覆盖、每日分布与可展开例证。不能把命中组当真实事件。岁己单房间可选speech_reactions核查观众“说藏话/脏话”提醒，terms传[]，gapSeconds传30；非本人发言次数。';
-export const investigation = '问给谁做了什么时，search_recordings用人名和动作对象分开的短词，kind=all；弹幕仅供定位，回同场字幕核实代词、否定及后续改口。问人名次数时同时统计全名和常见昵称，分列字面次数，核对同音词。问游戏进度另搜游戏特有地点、机制、敌人，区分实玩与回忆。即使只问直播时长或条数，也必须由你按问题选择统计工具和参数，读取结果后用自己的话回答，不得估算。跨期、日均、单日峰值、时长、条数和词频优先recording_metrics，按北京时间选完整日期范围和分组。时长取media.duration，重叠去重，只是录播覆盖；有录播日均用meanSecondsPerCoveredDay，单日峰值用dailyPeaks并说明并列。hasGaps时说明缺失原因，throughQuestionTime表示截至提问时，单独出现不代表缺资料。引用对应房间统计evidenceId，禁止用局部样本外推。问相邻组或例句用recording_stats；岁己近期“说藏话”提醒可选speech_reactions，近期未指定天数按近14天含今天。比较要同口径；分别说明覆盖、字面次数与相邻组。不同词可能重叠，不能相加。多个别名同查时引用matchedCues（至少一词命中的去重字幕条数），明确不是本人提及次数。核对read_context排除读弹幕、嘉宾、播放内容；证据不足说明已知部分。首次/上次按日期找场次，进度再查最后动作、结果；谈歌不算演唱，联动须有同场证据，原因须查前后文。';
+export const investigation = '问给谁做了什么时，search_recordings用人名和动作对象分开的短词，kind=all；弹幕仅供定位，回同场字幕核实代词、否定及后续改口。问人名次数时同时统计全名和常见昵称，分列字面次数，核对同音词。问游戏进度另搜游戏特有地点、机制、敌人，区分实玩与回忆。即使只问直播时长或条数，也必须由你按问题选择统计工具和参数，读取结果后用自己的话回答，不得估算。跨期、日均、单日峰值、时长、条数和词频优先recording_metrics，按北京时间选完整日期范围和分组。跨年按月查用groupBy=month，年合计用yearTotals，勿手加各月。mediaCoverage.truncated时缩短日期分段补查，未扫完不能说缺档。时长取media.duration，重叠去重，只是录播覆盖；有录播日均用meanSecondsPerCoveredDay，单日峰值用dailyPeaks并说明并列。hasGaps时说明缺失原因，throughQuestionTime表示截至提问时，单独出现不代表缺资料。引用对应房间统计evidenceId，禁止用局部样本外推。问相邻组或例句用recording_stats；岁己近期“说藏话”提醒可选speech_reactions，近期未指定天数按近14天含今天。比较要同口径；分别说明覆盖、字面次数与相邻组。不同词可能重叠，不能相加。多个别名同查时引用matchedCues（至少一词命中的去重字幕条数），明确不是本人提及次数。核对read_context排除读弹幕、嘉宾、播放内容；证据不足说明已知部分。首次/上次按日期找场次，进度再查最后动作、结果；谈歌不算演唱，联动须有同场证据，原因须查前后文。';
 export function parseStats(value: unknown): Input {
   const v = value as Input;
   if (!v || Object.keys(v).sort().join() !== 'fromDate,gapSeconds,kind,terms,toDate' ||
@@ -17,9 +17,9 @@ export function parseStats(value: unknown): Input {
   return { ...v, terms: [...new Set(v.terms.map(t => t.normalize('NFKC').trim().toLowerCase()))] };
 }
 
-export function intervalSeconds(intervals: Array<[number, number]>): number | null {
-  if (!intervals.length) return null;
-  let end = -Infinity, total = 0;
+export function intervalSeconds(intervals: Array<[number, number]>, disjointSeconds = 0): number | null {
+  if (!intervals.length && !disjointSeconds) return null;
+  let end = -Infinity, total = disjointSeconds;
   for (const [a, b] of [...intervals].sort((a, b) => a[0] - b[0])) {
     total += Math.max(0, b - Math.max(end, a));
     end = Math.max(end, b);

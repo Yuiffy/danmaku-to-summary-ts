@@ -67,6 +67,27 @@ it('fits a full year of monthly comparisons across eight rooms with gaps kept as
   }
 });
 
+it('keeps two years of monthly media results and their annual subtotals inside the QQ/comment tool envelope', () => {
+  const input = parseMetrics({ terms: [], fromDate: '2025-01-01', toDate: '2026-12-31',
+    metrics: ['media'], groupBy: 'month' }, Date.parse('2026-12-26T08:00:00Z'));
+  const summary = summarizeMetrics(input, { offline: 0, skipped: 2, truncated: false,
+    intervals: [...input.dates.keys()].map(day => [Date.parse(day), Date.parse(day) + 3600000]) });
+  const room = { roomId: '100', roomName: '主播', evidenceId: 'r100_metrics0', excerpt: '2025年至今，录播去重覆盖',
+    kind: 'recording-metrics', ...summary };
+  const data = { kind: 'recording-metrics', terms: [], groupBy: 'month', rooms: [room] };
+  const view = boundedReadEvidence(data, 6000).data as typeof data;
+  expect(view.rooms[0].groups).toHaveLength(24);
+  expect(view.rooms[0].yearTotals?.map(g => g.media?.seconds)).toEqual([365 * 3600, 360 * 3600]);
+  const compressed = boundedReadEvidence(data, 2200).data as typeof data;
+  expect(compressed.rooms[0].yearTotals).toEqual(room.yearTotals);
+  expect(compressed.rooms[0].groups).toHaveLength(24);
+  const many = { ...data, rooms: Array.from({ length: 8 }, (_, i) => ({ ...room, roomId: String(i + 1) })) };
+  const tight = boundedReadEvidence(many, 3900);
+  expect(Buffer.byteLength(JSON.stringify(tight.data))).toBeLessThanOrEqual(3900);
+  expect(tight.data).toMatchObject({ yearTotalsOmitted: true,
+    rooms: many.rooms.map(() => expect.objectContaining({ total: summary.total })) });
+});
+
 it('keeps short-range rankings, weekly term alignment and visible examples for each room', () => {
   const terms = ['甲', '乙', '丙'];
   const rooms = ['100', '200'].map(roomId => ({

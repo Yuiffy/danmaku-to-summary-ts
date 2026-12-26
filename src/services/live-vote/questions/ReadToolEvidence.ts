@@ -49,8 +49,8 @@ function fitMetrics(input: Metrics, maxBytes: number) {
   }
   // Only the model projection uses compact rows. Keep nulls for missing observations
   // and include the period in each row, so missing months never shift a comparison.
-  const compact = input.rooms.map(({ groups, dailyPeaks, excerpt, ...room }) => ({
-    room: { ...room, excerpt: excerpt?.split('，', 1)[0] }, dailyPeaks,
+  const compact = input.rooms.map(({ groups, dailyPeaks, yearTotals, excerpt, ...room }) => ({
+    room: { ...room, excerpt: excerpt?.split('，', 1)[0] }, dailyPeaks, yearTotals,
     rows: groups.map(group => {
       const row: Array<string | number | number[] | null> = [group.period];
       if (media) row.push(group.media?.seconds ?? null, group.media?.days ?? null, group.media?.meanSecondsPerCoveredDay ?? null);
@@ -62,12 +62,15 @@ function fitMetrics(input: Metrics, maxBytes: number) {
       return row;
     })
   }));
+  let omitYears = false;
   const view = (keep: number, peaks: boolean) => ({
     ...input, ...(keep > 0 && { groupColumns: columns }), omittedGroupsPerRoom: count - keep, dailyPeaksOmitted: !peaks,
-    rooms: compact.map(({ room, dailyPeaks, rows }) => ({
-      ...room, ...(peaks && { dailyPeaks }), groups: rows.slice(0, keep)
+    ...(omitYears && { yearTotalsOmitted: true }),
+    rooms: compact.map(({ room, dailyPeaks, yearTotals, rows }) => ({
+      ...room, ...(!omitYears && yearTotals && { yearTotals }), ...(peaks && { dailyPeaks }), groups: rows.slice(0, keep)
     }))
   });
+  if (compact.some(c => c.yearTotals) && bytes(view(0, false)) > maxBytes) omitYears = true;
   const fit = fitPrefix(maxBytes, 0, count, keep => view(keep, false));
   if (!fit) return tooLarge();
   const withPeaks = view(fit.kept, true);

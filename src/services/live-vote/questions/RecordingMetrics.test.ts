@@ -30,6 +30,37 @@ it('clips to the requested year and question instant, unions overlaps before rou
   expect(parseMetrics({ ...query, groupBy: 'weekday' }, askedAt).dates.get('2026-01-01')).toBe('周四');
 });
 
+it('computes annual totals from unrounded intervals, preserving null months and term order', () => {
+  const args = parseMetrics({ ...query, fromDate: '2025-01-01', metrics: ['media', 'subtitle'], terms: ['a', 'b'] }, askedAt);
+  const observed = summarizeMetrics(args, { skipped: 0, offline: 0, truncated: false, intervals: [
+    [at('2025-01-01T12:00'), at('2025-01-01T12:00') + 400],
+    [at('2025-12-31T23:59:59.600'), at('2026-01-01T00:00:01.600')]
+  ] }, { available: true, complete: true, rows: [
+    { date: '2025-12-31', kind: 'subtitle', cues: 10, counts: [5, 2] },
+    { date: '2026-01-01', kind: 'subtitle', cues: 6, counts: [1, 3] }
+  ] });
+  expect(observed.yearTotals).toMatchObject([
+    { year: '2025', media: { seconds: 1, days: 2 }, subtitle: { cues: 10, occurrences: [5, 2] } },
+    { year: '2026', media: { seconds: 2 }, subtitle: { cues: 6, occurrences: [1, 3] } }
+  ]);
+  expect(observed.groups).toHaveLength(14);
+  expect(observed.groups[1]).toMatchObject({ period: '2025-02', media: null, subtitle: null });
+});
+
+it('never exposes a first-drive prefix as a full total, ranking or monthly report when a scan hits its budget', async () => {
+  const args = parseMetrics({ ...query, fromDate: '2025-01-01', metrics: ['media', 'subtitle'] }, askedAt);
+  const partial = await readMedia([root], '100', args.from, args.until, signal, { timeoutMs: 0 });
+  expect(partial).toMatchObject({ truncated: true, limit: 'deadline' });
+  partial.intervals.push([at('2025-01-01T12:00'), at('2025-01-01T13:00')]);
+  const observed = summarizeMetrics(args, partial, { available: true, complete: true, rows: [
+    { date: '2026-01-01', kind: 'subtitle', cues: 6, counts: [] }
+  ] });
+  expect(observed).toMatchObject({ total: { media: null, subtitle: { cues: 6 } }, limited: true,
+    dailyPeaks: { mediaSeconds: null }, mediaCoverage: { limit: 'deadline', notice: expect.stringContaining('未完成') } });
+  expect(observed.groups.every(g => g.media === null)).toBe(true);
+  expect(observed.yearTotals?.every(g => g.media === null)).toBe(true);
+});
+
 it('rejects arbitrary parameters, invalid, excessive or future date ranges and invalid terms', () => {
   for (const change of [{ path: root }, { fromDate: '2025-02-29' }, { metrics: ['sql'] }, { terms: [''] },
     { fromDate: '2021-01-01' }, { fromDate: '2025-01-01', groupBy: 'day' }, { fromDate: '2027-01-01', toDate: '2027-01-01' }]) {

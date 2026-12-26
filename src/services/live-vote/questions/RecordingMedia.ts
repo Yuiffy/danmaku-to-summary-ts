@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { recordingFolderDate, within } from './SubtitleCorpus';
+import { fragmentSeconds } from './RecordingFragments';
+import { digest, recordingFolderDate, within } from './SubtitleCorpus';
 
 export const dayMs = 86400000;
 export const localDate = (ms: number) => new Date(ms + 28800000).toISOString().slice(0, 10);
@@ -31,7 +32,9 @@ async function mp4Seconds(read: Reader, size: number) {
       const version = box[header + 8];
       const scale = header + (version === 1 ? 28 : 20);
       if (version > 1) return;
-      return (version ? Number(box.readBigUInt64BE(scale + 4)) : box.readUInt32BE(scale + 4)) / box.readUInt32BE(scale);
+      const ticks = version ? Number(box.readBigUInt64BE(scale + 4)) : box.readUInt32BE(scale + 4);
+      if (!ticks) return fragmentSeconds(read, size, offset + header, length - header);
+      return ticks / box.readUInt32BE(scale);
     }
     offset += length;
   }
@@ -60,17 +63,64 @@ async function duration(file: string, size: number, read: Reader) {
   return undefined;
 }
 
-export interface MediaCoverage {
-  intervals: [number, number][]; skipped: number; offline: number; truncated: boolean;
+const hourMs = 3600000;
+type Replay = { earliest: number; seconds: number };
+
+/** Hour-only platform replays can contribute a duration, never a fabricated wall-clock start. */
+function replayHour(name: string, date: string) {
+  const match = /^【直播回放】.+ (20\d\d)年(\d\d)月(\d\d)日([01]?\d|2[0-3])点场\.mp4$/u.exec(name);
+  if (!match || match.slice(1, 4).join('-') !== date) return;
+  return Date.parse(date + 'T00:00:00+08:00') + Number(match[4]) * hourMs;
 }
-export async function readMedia(roots: string[], room: string, from: number, until: number, signal: AbortSignal): Promise<MediaCoverage> {
+
+function disjointReplays(replays: Replay[], result: MediaCoverage, from: number, until: number) {
+  if (!replays.length || result.truncated) return;
+  // The entire possible window must fall within one day and be disjoint from every other recording.
+  const windows = replays.map(({ earliest, seconds }) => ({ start: earliest, end: earliest + hourMs + seconds * 1000, seconds }));
+  const spans = [...windows, ...result.intervals.map(([start, end]) => ({ start, end, seconds: 0 }))];
+  spans.sort((a, b) => a.start - b.start);
+  let latest = -Infinity;
+  for (const [i, { start, end, seconds }] of spans.entries()) {
+    if (seconds) {
+      if (start >= from && end <= until && localDate(start) === localDate(end - 1) &&
+          latest <= start && (spans[i + 1]?.start ?? Infinity) >= end) {
+        (result.dayOnly ??= []).push({ date: localDate(start), seconds });
+      } else result.skipped++;
+    }
+    latest = Math.max(latest, end);
+  }
+}
+
+export interface MediaCoverage {
+  dayOnly?: { date: string; seconds: number }[];
+  intervals: [number, number][]; skipped: number; offline: number; truncated: boolean;
+  limit?: 'deadline' | 'entries' | 'bytes'; cacheHits?: number;
+}
+interface MediaReadOptions {
+  durations?: ReadonlyMap<string, number>;
+  onDuration?: (key: string, seconds: number) => void;
+  timeoutMs?: number;
+}
+const fingerprint = (file: string, stat: import('fs').Stats) =>
+  digest(JSON.stringify([file, stat.size, stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs]));
+const validDuration = (n: number | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 86400;
+
+export async function readMedia(roots: string[], room: string, from: number, until: number, signal: AbortSignal,
+  options: MediaReadOptions = {}): Promise<MediaCoverage> {
   const result: MediaCoverage = { intervals: [], skipped: 0, offline: 0, truncated: false };
-  const candidates: { file: string; root: string; start: number }[] = [];
+  let cacheHits = 0;
+  const candidates: { file: string; root: string; start: number; hourOnly?: boolean }[] = [];
+  const replays: Replay[] = [];
   let entries = 0, bytes = 0;
-  const deadline = Date.now() + 12000;
+  // Cold multi-year reads can touch several disks. Keep the short query budget for small ranges.
+  const timeout = until - from > 366 * dayMs ? 36000 : until - from > 183 * dayMs ? 24000 : 12000;
+  const deadline = Date.now() + (options.timeoutMs ?? timeout);
   const stop = () => {
     signal.throwIfAborted();
-    return result.truncated ||= Date.now() >= deadline || entries > 80000 || bytes > 64 * 1024 * 1024;
+    result.limit ??= Date.now() >= deadline ? 'deadline' : entries > 80000 ? 'entries' :
+      bytes > 64 * 1024 * 1024 ? 'bytes' : undefined;
+    result.truncated = !!result.limit;
+    return result.truncated;
   };
   for (const configured of roots) {
     if (stop()) break;
@@ -88,7 +138,12 @@ export async function readMedia(roots: string[], room: string, from: number, unt
             if (stop()) break;
             if (!entry.isFile() || !/\.(flv|mp4|asr_meta\.json)$/iu.test(entry.name) || /^blank_/iu.test(entry.name)) continue;
             const start = mediaStart(entry.name, room);
-            if (start === undefined) { result.skipped++; continue; }
+            if (start === undefined) {
+              const hour = replayHour(entry.name, date);
+              if (hour === undefined) result.skipped++;
+              else if (hour >= from && hour < until) candidates.push({ root, file: path.join(folder, entry.name), start: hour, hourOnly: true });
+              continue;
+            }
             if (start < until && start >= from - dayMs) candidates.push({ root, file: path.join(folder, entry.name), start });
           }
         } catch { result.offline++; }
@@ -98,27 +153,49 @@ export async function readMedia(roots: string[], room: string, from: number, unt
   const measured = new Set<string>();
   const sources = candidates.filter(c => !/\.json$/iu.test(c.file));
   let index = 0;
+  async function measure(file: string): Promise<number | undefined> {
+    // Match only freshly enumerated, in-root files. A stale snapshot never creates a recording.
+    if (options.durations?.size) {
+      const stat = await fs.stat(file);
+      if (!stat.isFile()) return;
+      const key = fingerprint(file, stat), seconds = options.durations.get(key);
+      if (validDuration(seconds)) {
+        cacheHits++;
+        options.onDuration?.(key, seconds);
+        return seconds;
+      }
+    }
+    const handle = await fs.open(file, 'r');
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) return;
+      const seconds = await duration(file, stat.size, async (offset, length) => {
+        if (stop()) throw new Error('Media budget');
+        const buffer = Buffer.alloc(Math.min(stat.size - offset, length));
+        bytes += buffer.length;
+        if (stop()) throw new Error('Media budget');
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
+        return buffer.subarray(0, bytesRead);
+      });
+      if (options.onDuration && validDuration(seconds)) {
+        const key = fingerprint(file, stat);
+        if (key === fingerprint(file, await handle.stat())) options.onDuration(key, seconds);
+      }
+      return seconds;
+    } finally { await handle.close(); }
+  }
   async function worker() {
     while (index < sources.length && !stop()) {
-      const { root, file, start } = sources[index++];
+      const { root, file, start, hourOnly } = sources[index++];
       try {
         const resolved = await fs.realpath(file);
         if (!within(root, resolved)) { result.skipped++; continue; }
-        const handle = await fs.open(resolved, 'r');
-        try {
-          const { size } = await handle.stat();
-          const seconds = await duration(file, size, async (offset, length) => {
-            if (stop()) throw new Error('Media budget');
-            const buffer = Buffer.alloc(Math.min(size - offset, length));
-            bytes += buffer.length;
-            const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
-            return buffer.subarray(0, bytesRead);
-          });
-          if (!seconds || !Number.isFinite(seconds) || seconds <= 0 || seconds > 86400) { result.skipped++; continue; }
-          measured.add(file.replace(/\.(flv|mp4)$/iu, ''));
-          const end = Math.min(until, start + seconds * 1000);
-          if (end > from) result.intervals.push([Math.max(start, from), end]);
-        } finally { await handle.close(); }
+        const seconds = await measure(resolved);
+        if (!validDuration(seconds)) { result.skipped++; continue; }
+        if (hourOnly) { replays.push({ earliest: start, seconds }); continue; }
+        measured.add(file.replace(/\.(flv|mp4)$/iu, ''));
+        const end = Math.min(until, start + seconds * 1000);
+        if (end > from) result.intervals.push([Math.max(start, from), end]);
       } catch { signal.throwIfAborted(); result.skipped++; }
     }
   }
@@ -131,5 +208,6 @@ export async function readMedia(roots: string[], room: string, from: number, unt
   }
   await Promise.all(Array.from({ length: 4 }, worker));
   signal.throwIfAborted();
-  return result;
+  disjointReplays(replays, result, from, until);
+  return { ...result, cacheHits };
 }

@@ -23,7 +23,7 @@ function fixture() {
 beforeAll(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'channel-parity-'));
   const { questions } = fixture();
-  for (const date of ['2026_01_11', '2026_01_13']) {
+  for (const date of ['2025_12_01', '2026_01_11', '2026_01_13']) {
     const dir = path.join(questions.recordingRoots['100'][0], date);
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(dir, date + '_00_00_00_test.asr_meta.json'), '{"mediaDurationSeconds":90}');
@@ -47,6 +47,11 @@ const response = (message: unknown, finish_reason = 'stop') => ({ ok: true, json
 it.each([
   { text: '岁己今年播了多久', args: media, summary: '截至提问时，录播合计覆盖三分钟。', expected: {
     total: { media: { seconds: 180, days: 2 } }, throughQuestionTime: true, hasGaps: false } },
+  { text: '岁己今年直播时长对比去年直播时长，再给出每个月的直播时长', args: { ...media, fromDate: '2025-01-01' },
+    summary: '去年录播覆盖一分半，今年截至提问时三分钟。', expected: {
+      yearTotals: [{ year: '2025', media: { seconds: 90 } }, { year: '2026', media: { seconds: 180 } }],
+      groups: expect.arrayContaining([expect.objectContaining({ period: '2025-12', media: expect.objectContaining({ seconds: 90 }) })])
+    } },
   { text: '岁己上个月平均每天播了多久', args: lastMonth, summary: '只算有录播的两天，平均每天一分半。', expected: {
     total: { media: { meanSecondsPerCoveredDay: 90 } }, throughQuestionTime: false } },
   { text: '上个月岁己哪天播得最久', args: lastMonth, summary: '有两天并列，最早是1月11日，录播覆盖90秒。', expected: {

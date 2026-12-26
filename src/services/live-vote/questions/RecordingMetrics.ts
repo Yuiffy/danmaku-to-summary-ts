@@ -73,7 +73,7 @@ export interface MetricInput {
   fromDate: string; toDate: string; groupBy: typeof groups[number]; metrics: typeof metrics[number][]; terms: string[];
 }
 export const metricTool = { type: 'function', function: { name: 'recording_metrics', strict: true,
-  description: '跨期统计首选。北京时间起止日期YYYY-MM-DD含首尾，最多731天、64组。media算录播覆盖时长、天数与日均；subtitle字幕、danmaku弹幕算索引文件数、天数、条数和terms各词字面次数(无词传[])。按月/周一/星期几等分组，给总计及单日峰值(并列给最早日和天数)。不能外推或当平台时长。',
+  description: '跨期统计首选。北京时间起止日期YYYY-MM-DD含首尾，最多731天、64组。media算录播覆盖时长、天数与日均；subtitle字幕、danmaku弹幕算索引文件数、天数、条数和terms各词字面次数(无词传[])。跨年按月查另给各年yearTotals。按月/周一/星期几等分组，给总计及单日峰值(并列给最早日和天数)。不能外推或当平台时长。',
   parameters: { type: 'object', additionalProperties: false, properties: {
     fromDate: { type: 'string' }, toDate: { type: 'string' }, groupBy: { type: 'string', enum: groups },
     metrics: { type: 'array', items: { type: 'string', enum: metrics }, minItems: 1, maxItems: 3 },
@@ -115,26 +115,46 @@ export function timeLabel(seconds: number) {
 export function summarizeMetrics(input: ReturnType<typeof parseMetrics>, media?: MediaCoverage,
   index?: { rows: CountRow[]; available: boolean; complete: boolean }) {
   function bucket() {
-    return { intervals: [] as [number, number][], days: new Set<string>(), rows: [] as CountRow[] };
+    return { intervals: [] as [number, number][], replaySeconds: 0, days: new Set<string>(), rows: [] as CountRow[] };
   }
   const total = bucket();
   const daily = new Map([...input.dates.keys()].map(date => [date, bucket()]));
   const bins = new Map([...input.dates.values()].map(key => [key, bucket()]));
-  for (const [a, b] of media?.intervals || []) {
+  const years = new Map<string, ReturnType<typeof bucket>>();
+  if (input.groupBy === 'month' && input.fromDate.slice(0, 4) !== localDate(input.until - 1).slice(0, 4)) {
+    for (const month of bins.keys()) {
+      const year = month.slice(0, 4);
+      if (!years.has(year)) years.set(year, bucket());
+    }
+  }
+  // Stopping early biases totals towards whichever drive was scanned first. Never cite that prefix.
+  for (const [a, b] of media && !media.truncated ? media.intervals : []) {
     for (let t = Math.max(a, input.from); t < Math.min(b, input.until);) {
       const date = localDate(t), end = Math.min(b, input.until, midnight(date) + dayMs);
-      for (const bin of [total, daily.get(date)!, bins.get(input.dates.get(date)!)!]) {
+      for (const bin of [total, daily.get(date)!, bins.get(input.dates.get(date)!)!, years.get(date.slice(0, 4))]) {
+        if (!bin) continue;
         bin.intervals.push([t / 1000, end / 1000]); bin.days.add(date);
       }
       t = end;
     }
   }
+  for (const { date, seconds } of media && !media.truncated ? media.dayOnly || [] : []) {
+    if (!input.dates.has(date)) continue;
+    for (const bin of [total, daily.get(date), bins.get(input.dates.get(date)!), years.get(date.slice(0, 4))]) {
+      if (!bin) continue;
+      bin.replaySeconds += seconds;
+      bin.days.add(date);
+    }
+  }
   for (const row of index?.rows || []) {
     const bin = bins.get(input.dates.get(row.date)!);
-    if (bin) { bin.rows.push(row); total.rows.push(row); daily.get(row.date)!.rows.push(row); }
+    if (bin) {
+      bin.rows.push(row); total.rows.push(row); daily.get(row.date)!.rows.push(row);
+      years.get(row.date.slice(0, 4))?.rows.push(row);
+    }
   }
   function summarize(bin: ReturnType<typeof bucket>) {
-    const seconds = intervalSeconds(bin.intervals);
+    const seconds = intervalSeconds(bin.intervals, bin.replaySeconds);
     const counts = (kind: CountRow['kind']) => {
       const rows = bin.rows.filter(r => r.kind === kind);
       if (!rows.length) return null;
@@ -173,7 +193,10 @@ export function summarizeMetrics(input: ReturnType<typeof parseMetrics>, media?:
   const hasGaps = Object.values(summary).includes(null) || !!(media && (media.skipped || media.offline || media.truncated)) ||
     !!(index && !index.complete);
   return { total: summary, dailyPeaks, groups: input.groupBy === 'total' ? [] : [...bins].map(([period, bin]) => ({ period, ...summarize(bin) })),
+    ...(years.size > 0 && { yearTotals: [...years].map(([year, bin]) => ({ year, ...summarize(bin) })) }),
     throughQuestionTime, hasGaps, limited: throughQuestionTime || hasGaps,
-    ...(media && { mediaCoverage: { timed: media.intervals.length, skipped: media.skipped, offline: media.offline, truncated: media.truncated } }),
+    ...(media && { mediaCoverage: { timed: media.intervals.length + (media.dayOnly?.length || 0), skipped: media.skipped, offline: media.offline,
+      truncated: media.truncated, ...(media.truncated && { limit: media.limit, notice:
+        '录播扫描未完成，时长已隐藏。按更短日期分段重新查询，不能将未扫描到的月份说成缺档或未播。' }) } }),
     ...(index && { indexAvailable: index.available, indexComplete: index.complete }) };
 }
