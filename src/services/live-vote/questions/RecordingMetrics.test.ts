@@ -4,7 +4,7 @@ import * as os from 'os';
 import { runQuestionAgent } from './QuestionAgent';
 import { QuestionCorpus } from './QuestionCorpus';
 import { updateRecordingFts } from './RecordingFtsMaintenance';
-import { parseMetrics, simpleMetric, summarizeMetrics } from './RecordingMetrics';
+import { metricPlan, parseMetrics, simpleMetric, summarizeMetrics } from './RecordingMetrics';
 import { mediaStart, readMedia } from './RecordingMedia';
 
 const at = (date: string) => Date.parse(date + '+08:00');
@@ -40,6 +40,28 @@ it('rejects arbitrary parameters, invalid, excessive or future date ranges and i
   expect(mediaStart('录制-2-20260101-010101-002-xx.flv', '1')).toBeUndefined();
 });
 
+it.each([
+  ['@鹿饼Shikamochi 岁己今年播了多久？', '2026-01-01', '2026-02-01', 'media'],
+  ['请问本周岁己的字幕条数', '2026-01-26', '2026-02-01', 'subtitle'],
+  ['上周岁己有多少条弹幕', '2026-01-19', '2026-01-25', 'danmaku'],
+  ['近７天的岁己直播总时长', '2026-01-26', '2026-02-01', 'media'],
+  ['最近两周哪天弹幕最多', '2026-01-19', '2026-02-01', 'danmaku'],
+  ['去年平均每天播多久', '2025-01-01', '2025-12-31', 'media'],
+  ['2024年2月岁己哪天播得最久', '2024-02-01', '2024-02-29', 'media']
+])('plans a bounded Beijing calendar range for %s', (text, fromDate, toDate, metric) => {
+  expect(metricPlan(text, askedAt, ['岁己'])).toMatchObject({
+    named: text.includes('岁己'), mean: text.includes('平均'), peak: text.includes('哪天'),
+    input: { fromDate, toDate, metrics: [metric], terms: [], groupBy: 'total' }
+  });
+});
+
+it('does not turn filtered, ambiguous or unbounded questions into an unconditional total', () => {
+  for (const text of ['今年岁己说了几次弹幕', '岁己和小明上周谁播得久', '近732天播了多久', '2026年3月弹幕条数',
+    '上周直播了多久原神', '昨天一共多少条晚安弹幕', '今年每月直播时长', '今年播得最久的游戏']) {
+    expect(metricPlan(text, askedAt, ['岁己'])).toBeUndefined();
+  }
+});
+
 it('answers the original question without a provider and returns a citable partial result', async () => {
   const dir = path.join(root, '2025_12_31');
   await fs.mkdir(dir);
@@ -56,6 +78,7 @@ it('answers the original question without a provider and returns a citable parti
   const result = await runQuestionAgent(request, signal, corpus, complete);
   expect(result.shortAnswer).toContain('0小时1分0秒');
   expect(result.shortAnswer).toContain('资料不全');
+  expect(result.answer).toContain('跳过1份无法核实时长的文件');
   expect(result.source?.kind).toBe('recording-metrics');
   expect(complete).not.toHaveBeenCalled();
   await expect(readMedia([root], '100', 0, askedAt, AbortSignal.abort())).rejects.toThrow();

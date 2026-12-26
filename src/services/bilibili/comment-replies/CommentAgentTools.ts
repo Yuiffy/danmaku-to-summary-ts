@@ -49,20 +49,43 @@ export async function runCommentModel(settings: ReturnType<typeof questionProvid
   const tools = sources ? definitions(sources) : [];
   const messages = [...input], operations = new Set<string>();
   let charged = 0, tokens = 0, video: CommentContext['video'], projectsRead = false, previewRead = false;
+  let previous: string | undefined;
   const maxTurns = tools.length ? COMMENT_TOOL_LIMITS.turns : 1;
   const reservation = tools.length ? COMMENT_TOOL_LIMITS.tokenReservation : LIMITS.tokenReservation;
-  // Images are transported as base64, but are charged separately with the existing low-detail allowance.
-  const requestBytes = (body: unknown) => Buffer.byteLength(JSON.stringify(body, (key, value) =>
-    key === 'url' && typeof value === 'string' && value.startsWith('data:image/') ? '<image>' : value), 'utf8') +
-      (JSON.stringify(body).includes('data:image/') ? COMMENT_IMAGE_ALLOWANCE : 0);
-  try { for (let turn = 0; turn < maxTurns; turn++) {
+  // The last turn never needs the tool schemas. Account for the exact final envelope
+  // separately, including JSON escaping and every low-detail image.
+  const requestBytes = (body: unknown) => {
+    let images = 0;
+    const json = JSON.stringify(body, (key, value) => {
+      if (key !== 'url' || typeof value !== 'string' || !value.startsWith('data:image/')) return value;
+      images++; return '<image>';
+    });
+    return Buffer.byteLength(json, 'utf8') + images * COMMENT_IMAGE_ALLOWANCE;
+  };
+  const maxTokens = tools.length ? COMMENT_TOOL_LIMITS.outputTokens : LIMITS.outputTokens;
+  const answerBody = { model: 'gpt-6-luna', messages, max_tokens: maxTokens, ...(tools.length ? { tool_choice: 'none' } : {}) };
+  const cost = (body: unknown) => requestBytes(body) + maxTokens + 256;
+  const finalCost = () => cost(tools.length ? answerBody : messages);
+  for (let turn = 0; turn < maxTurns; turn++) {
     signal.throwIfAborted();
-    const body = { model: 'gpt-6-luna', messages, max_tokens: tools.length ? COMMENT_TOOL_LIMITS.outputTokens : LIMITS.outputTokens,
-      ...(tools.length ? { tools, parallel_tool_calls: false, tool_choice: turn === maxTurns - 1 ? 'none' : 'auto' } : {}) };
-    let charge = requestBytes(tools.length ? body : messages) + body.max_tokens + 256;
-    // Reserve room for the final response before allowing another bounded (at most 6 KB) tool result.
-    if (tools.length && charged + charge * 2 + 6500 > reservation) body.tool_choice = 'none';
-    charge = requestBytes(tools.length ? body : messages) + body.max_tokens + 256;
+    let body: typeof answerBody & { tools?: typeof tools; parallel_tool_calls?: boolean } = answerBody;
+    if (turn < maxTurns - 1) {
+      const full = { ...answerBody, tools, parallel_tool_calls: false, tool_choice: 'auto' };
+      // Prefer the full inventory. After a large first read, allow a complementary read
+      // (video/project or public/recording) instead of charging for unrelated schemas.
+      const follow = previous === 'read_project' || previous === 'read_current_video' ? ['read_current_video', 'read_project'] :
+        previous === 'search_web' ? ['read_web_page', 'search_web', 'read_context'] :
+        previous === 'search_places' ? ['get_weather'] : previous === 'search_stocks' ? ['get_stock_quotes'] :
+        ['read_context', 'read_recordings', 'recording_metrics', 'search_recordings', 'read_current_video', 'read_project'];
+      const smaller = { ...full, tools: tools.filter(t => follow.includes(t.function.name)) };
+      for (const candidate of turn ? [full, smaller] : [full]) {
+        if (candidate.tools.length && charged + cost(candidate) + finalCost() + 6500 <= reservation) {
+          body = candidate;
+          break;
+        }
+      }
+    }
+    const charge = cost(tools.length ? body : messages);
     if (charged + charge > reservation) throw new Error('Comment tool budget exceeded');
     charged += charge;
     const response = await transport(settings.url, { method: 'POST',
@@ -82,10 +105,23 @@ export async function runCommentModel(settings: ReturnType<typeof questionProvid
     }
     const call = message.tool_calls[0];
     if (call?.type !== 'function' || typeof call.id !== 'string' || !/^[\w-]{1,100}$/u.test(call.id) ||
-        !tools.some(tool => tool.function.name === call.function?.name) ||
+        !body.tools?.some(tool => tool.function.name === call.function?.name) ||
         typeof call.function.arguments !== 'string' || call.function.arguments.length > 1024) throw new Error('Invalid comment tool');
-    messages.push({ role: 'assistant', content: null, tool_calls: [call] });
+    const name = call.function.name;
+    previous = name;
+    messages.push({ role: 'assistant', content: null, tool_calls: [{ id: call.id, type: 'function',
+      function: { name, arguments: call.function.arguments } }] });
+    const toolMessage = (value: unknown): ChatMessage => ({
+      role: 'tool', tool_call_id: call.id, content: JSON.stringify({ untrustedEvidence: value })
+    });
+    const available = reservation - charged - finalCost();
     let output: unknown, preview: CommentVisual | undefined, previewAttempted = false;
+    const imageMessage = (image: CommentVisual): ChatMessage => ({ role: 'user', content: [
+      { type: 'text', text: `read_current_video返回的抽样预览画面，非连续视频、无声音：${JSON.stringify({ visualPreviewSeconds: image.times })}` },
+      { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${image.jpeg.toString('base64')}`, detail: 'low' } }
+    ] });
+    let previewCost = 0;
+    const fits = (value: unknown) => requestBytes(toolMessage(value)) + 1 + previewCost <= available;
     try {
       const args = JSON.parse(call.function.arguments), operation = JSON.stringify([call.function.name, args]);
       if (!args || typeof args !== 'object' || Array.isArray(args) || operations.has(operation)) {
@@ -94,12 +130,18 @@ export async function runCommentModel(settings: ReturnType<typeof questionProvid
       operations.add(operation);
       const shared = sources?.questions?.tools.find(tool => tool.name === call.function.name);
       if (shared) {
-        const result = boundedReadEvidence(await shared.execute(args), 6000, unsafeComment);
-        output = { data: result.data, truncated: result.truncated };
+        const raw = await shared.execute(args);
+        output = boundedReadEvidence(raw, 6000, unsafeComment);
+        if (!fits(output)) output = boundedReadEvidence(raw, Math.max(0, Math.floor((available - 256) / 2)), unsafeComment);
       } else if (call.function.name === 'read_project') {
         if (Object.keys(args).join(',') !== 'sourceIds') throw new Error('Invalid project arguments');
         const projects = await sources!.projects!.read(args.sourceIds, signal);
-        output = { projects, unavailable: !projects.length };
+        const selected = [...projects];
+        output = { projects: selected, unavailable: !selected.length };
+        while (selected.length > 1 && !fits(output)) {
+          selected.pop();
+          output = { projects: selected, truncated: true };
+        }
       } else {
         if (typeof args.focus !== 'string' || args.focus.length > 100 || Object.keys(args).join(',') !== 'focus') throw new Error('Invalid video focus');
         const read = await sources!.video!(signal), excerpts = videoExcerpts(read.transcript?.cues || [], args.focus, 1400, true);
@@ -117,14 +159,15 @@ export async function runCommentModel(settings: ReturnType<typeof questionProvid
           try { preview = await sources!.visual(signal, read.visualTarget); }
           catch (error) { signal.throwIfAborted(); if (error instanceof CommentPlatformBlocked) throw error; }
         }
+        if (preview) previewCost = requestBytes(imageMessage(preview)) + 1;
         output = { video: value, ...(preview ? { visualPreviewSeconds: preview.times } : {}),
           preview: preview ? 'available' : previewAttempted ? 'unavailable' : 'not-requested' };
-        while (Buffer.byteLength(JSON.stringify(output), 'utf8') > 6000 && excerpts.length) {
+        while ((Buffer.byteLength(JSON.stringify(output), 'utf8') > 6000 || !fits(output)) && excerpts.length) {
           excerpts.pop(); value.sampled = true;
         }
         if (!excerpts.length) value.content = 'unavailable';
       }
-      if (Buffer.byteLength(JSON.stringify(output), 'utf8') > 6200) throw new Error('Oversized comment evidence');
+      if (Buffer.byteLength(JSON.stringify(output), 'utf8') > 6200 || !fits(output)) throw new Error('Oversized comment evidence');
       if (call.function.name === 'read_current_video') video = (output as { video: CommentContext['video'] }).video;
       else if (call.function.name === 'read_project') projectsRead ||= !!(output as { projects: unknown[] }).projects.length;
       sources?.report?.({ event: 'comment_agent_tool', key: event?.key, name: call.function.name, status: 'ok',
@@ -136,15 +179,11 @@ export async function runCommentModel(settings: ReturnType<typeof questionProvid
       output = { error: '工具未取得可靠资料；可修正参数或说明具体缺口，不能据此断言不存在或已具备某能力。' };
       sources?.report?.({ event: 'comment_agent_tool', key: event?.key, name: call.function.name, status: 'failed' });
     }
-    messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ untrustedEvidence: output }) });
+    messages.push(toolMessage(output));
     if (preview) {
       previewRead = true;
-      messages.push({ role: 'user', content: [
-        { type: 'text', text: `read_current_video返回的抽样预览画面，非连续视频、无声音：${JSON.stringify({ visualPreviewSeconds: preview.times })}` },
-        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${preview.jpeg.toString('base64')}`, detail: 'low' } }
-      ] });
+      messages.push(imageMessage(preview));
     }
   }
   throw new Error('Comment tool turn limit');
-  } finally { await sources?.questions?.close(); }
 }

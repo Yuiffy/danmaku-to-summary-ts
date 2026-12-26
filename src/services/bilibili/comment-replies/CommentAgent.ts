@@ -1,6 +1,6 @@
 import fetch from 'node-fetch';
 import { questionProviderSettings } from '../../live-vote/questions/DaiyuQuestionClient';
-import { CommentAudience, CommentEvent, CommentPlatformBlocked, CommentReplyConfig, LIMITS, COMMENT_TOOL_LIMITS, publishableAnswer } from './CommentPolicy';
+import { CommentAudience, CommentEvent, CommentPlatformBlocked, CommentReplyConfig, LIMITS, COMMENT_TOOL_LIMITS, publishableAnswer, shanghaiDay } from './CommentPolicy';
 import { CommentContext, CommentPost, CommentSocialContext, fitCommentContext, safeEvidenceText,
   needsCommentEvidence, videoOnlyQuestion } from './CommentContext';
 import { fanTier } from './CommentQuota';
@@ -32,8 +32,8 @@ export function createCommentAnswerer(settings: ReturnType<typeof questionProvid
     feedbackVideo?(event: CommentEvent, signal: AbortSignal): Promise<FeedbackVideo> },
   visual?: ReturnType<typeof createCommentVisualReader>,
   toolSources?: (event: CommentEvent, signal: AbortSignal) => CommentAgentSources) {
-  return async (text: string, signal: AbortSignal, event?: CommentEvent, audience?: CommentAudience): Promise<string | CommentAnswer> => {
-    if (signal.aborted || Array.from(text).length > LIMITS.inputChars) throw new Error('Invalid comment agent input');
+  const generate = async (text: string, signal: AbortSignal, event?: CommentEvent, audience?: CommentAudience,
+    availableSources?: CommentAgentSources): Promise<string | CommentAnswer> => {
     const evidence = context && event ? await context(event, signal) : undefined;
     signal.throwIfAborted();
     let surroundings: CommentSocialContext | undefined;
@@ -60,16 +60,17 @@ export function createCommentAnswerer(settings: ReturnType<typeof questionProvid
     if (visual && event && needsCommentVisual(event, evidence)) try { preview = await visual(event, signal, evidence?.visualTarget); }
     catch (error) { if (error instanceof CommentPlatformBlocked || signal.aborted) throw error; }
     signal.throwIfAborted();
-    const availableSources = event && toolSources ? toolSources(event, signal) : undefined;
     const sources = availableSources?.questions || availableSources?.video || availableSources?.projects?.catalog.length ? { ...availableSources,
       ...(visual && event?.type === 1 && availableSources.video && !preview ? {
         visual: (signal: AbortSignal, target?: Parameters<typeof visual>[2]) => visual(event, signal, target) } : {}) } : undefined;
     const system = (collectFeedback ? COMMENT_FEEDBACK_SYSTEM : commentReplySystem(text, event?.type,
       { knowledge: !!context, projects: !!social?.config.projectSources?.length, visual: !!visual })).replace(sources ? '无工具，' : '\u0000', '') +
-      (sources ? COMMENT_TOOL_SYSTEM + (sources.questions?.scope || '') : '') + (preview || sources?.visual ? COMMENT_VISUAL_RULES : '');
+      (sources ? COMMENT_TOOL_SYSTEM + (sources.questions?.scope || '') +
+        (event && sources.questions ? '提问日期（北京时间）' + shanghaiDay(event.createdAt) + '，视频相对日期优先按来源时间。' : '') : '') + (preview || sources?.visual ? COMMENT_VISUAL_RULES : '');
     const visualMap = preview ? { visualPreviewSeconds: preview.times } : undefined;
     const mapBytes = Buffer.byteLength(JSON.stringify(visualMap || {}), 'utf8');
-    const promptBytes = sources ? 6500 : 3456;
+    // Keep a separate input allowance for the actual post, captions and clues as shared tool guidance grows.
+    const promptBytes = sources ? Buffer.byteLength(system, 'utf8') + 3800 : 3456;
     const messages = fitCommentContext(text, system, evidence, surroundings, preview ? promptBytes - COMMENT_IMAGE_ALLOWANCE - mapBytes : promptBytes);
     const fittedEvidence: CommentContext | undefined = JSON.parse(messages[1].content).untrustedEvidence;
     // UTF-8 bytes give a conservative token bound for the fixed tokenizer family, plus framing/output.
@@ -107,5 +108,24 @@ export function createCommentAnswerer(settings: ReturnType<typeof questionProvid
       return sources ? { reply, tokens: result.tokens, ...(parsed?.feedback ? { feedback: parsed.feedback } : {}) } :
         parsed?.feedback ? { reply, feedback: parsed.feedback } : reply;
     } catch (error) { if (error instanceof CommentPlatformBlocked) throw error; throw new Error('Comment generation failed'); }
+  };
+  return async (text: string, signal: AbortSignal, event?: CommentEvent, audience?: CommentAudience): Promise<string | CommentAnswer> => {
+    if (signal.aborted || Array.from(text).length > LIMITS.inputChars) throw new Error('Invalid comment agent input');
+    const sources = event && toolSources ? toolSources(event, signal) : undefined;
+    try {
+      const direct = sources?.questions?.directMetric;
+      // A bare "今天" under a clip may refer to the source broadcast. Don't infer its subject or date.
+      if (direct && event?.text === text && event.channel !== 'private' &&
+          (event.type !== 1 || direct.named && !/今天|昨天|前天/u.test(text))) {
+        const result = await direct.run();
+        signal.throwIfAborted();
+        const reply = publishableAnswer(result.answer);
+        if (!reply || reply.includes(settings.apiKey)) throw new Error('Invalid comment statistics answer');
+        sources.report?.({ event: 'comment_agent_tool', key: event.key, name: 'recording_metrics', status: 'ok', direct: true });
+        // The worker accepts positive settlements only. Local reads use the minimum unit, as on QQ.
+        return { reply, tokens: 1 };
+      }
+      return await generate(text, signal, event, audience, sources);
+    } finally { await sources?.questions?.close(); }
   };
 }

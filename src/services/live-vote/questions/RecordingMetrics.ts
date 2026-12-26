@@ -2,28 +2,63 @@ import { dayMs, localDate, MediaCoverage } from './RecordingMedia';
 import { CountRow } from './RecordingMetricIndex';
 import { intervalSeconds } from './RecordingStats';
 
-/** Only unambiguous totals bypass the model. Leave topic filters and comparisons intact. */
-export function simpleMetric(question: string, askedAt: number, aliases: string[]) {
-  let text = question.normalize('NFKC').toLowerCase().replace(/[\s?。]/gu, '');
-  for (const alias of [...aliases].sort((a, b) => b.length - a.length)) {
-    const name = alias.normalize('NFKC').toLowerCase();
-    if (name && text.includes(name)) { text = text.replace(name, ''); break; }
-  }
-  const match = /^(今年|去年|本月|这个月|上个月|上月|今天|昨天|20\d\d年)(?:的)?(?:一共|总共|累计|总)?((?:直播|开播|播)(?:了)?(?:多久|多少小时|多长时间)|(?:直播|录播)(?:总)?时长(?:是多少|多少)?|(?:有)?多少条(?:弹幕|字幕)|(?:弹幕|字幕)(?:总)?数(?:是多少|多少)?)$/u.exec(text);
-  if (!match) return;
-  const today = localDate(askedAt), year = Number(today.slice(0, 4));
+const period = /^(?:(今年|去年|20\d\d年)(?:(1[0-2]|0?[1-9])月)?|((?:最近|近)(?:[1-9]\d{0,2}天|一周|七天|两周)|本周|这周|上周|本月|这个月|上个月|上月|今天|昨天|前天))/u;
+const midnight = (day: string) => Date.parse(day + 'T00:00:00+08:00');
+
+function windowFor(match: RegExpExecArray, at: number) {
+  const today = localDate(at), year = Number(today.slice(0, 4));
+  const [label, y, m] = match;
   let fromDate = today, toDate = today;
-  if (match[1].endsWith('年')) {
-    const y = match[1] === '今年' ? year : match[1] === '去年' ? year - 1 : Number(match[1].slice(0, 4));
-    if (y > year) return;
-    fromDate = y + '-01-01';
-    if (y < year) toDate = y + '-12-31';
-  } else if (match[1].endsWith('月')) {
-    if (match[1].startsWith('上')) toDate = localDate(midnight(today.slice(0, 7) + '-01') - dayMs);
+  if (y) {
+    const target = y === '今年' ? year : y === '去年' ? year - 1 : Number(y.slice(0, 4));
+    fromDate = target + '-' + (m || '1').padStart(2, '0') + '-01';
+    const last = localDate(Date.UTC(target, m ? Number(m) : 12, 0));
+    if (last < today) toDate = last;
+  } else if (label.startsWith('近') || label.startsWith('最近')) {
+    const days = label.endsWith('两周') ? 14 : /一周|七天/u.test(label) ? 7 : Number(/\d+/u.exec(label)?.[0]);
+    if (!days || days > 731) return;
+    fromDate = localDate(midnight(today) - (days - 1) * dayMs);
+  } else if (label.endsWith('周')) {
+    const monday = midnight(today) - ((new Date(today).getUTCDay() + 6) % 7) * dayMs;
+    fromDate = localDate(monday - (label === '上周' ? 7 : 0) * dayMs);
+    if (label === '上周') toDate = localDate(monday - dayMs);
+  } else if (label.endsWith('月')) {
+    if (label.startsWith('上')) toDate = localDate(midnight(today.slice(0, 7) + '-01') - dayMs);
     fromDate = toDate.slice(0, 7) + '-01';
-  } else if (match[1] === '昨天') fromDate = toDate = localDate(midnight(today) - dayMs);
+  } else if (label !== '今天') fromDate = toDate = localDate(midnight(today) - (label === '昨天' ? 1 : 2) * dayMs);
+  return fromDate <= toDate && midnight(fromDate) < at ? { fromDate, toDate } : undefined;
+}
+
+/** Only whole, single-subject questions qualify. No inference about games, speakers or other filters. */
+export function metricPlan(question: string, askedAt: number, aliases: string[]) {
+  if (!Number.isSafeInteger(askedAt) || askedAt <= 0 || askedAt > 4102444800000) return;
+  let text = question.normalize('NFKC').toLowerCase().trim().replace(/^@鹿饼(?:shikamochi)?[\s,:]*/u, '')
+    .replace(/\s+/gu, '').replace(/[?。!]+$/u, '').replace(/^(?:请问|帮我查一下|帮我统计一下)/u, '');
+  const names = aliases.map(a => a.normalize('NFKC').toLowerCase().replace(/\s+/gu, '')).filter(Boolean).sort((a, b) => b.length - a.length);
+  const stripName = () => {
+    const name = names.find(alias => text.startsWith(alias));
+    if (name) text = text.slice(name.length).replace(/^的/u, '');
+    return !!name;
+  };
+  const prefix = stripName();
+  const match = period.exec(text);
+  if (!match) return;
+  const dates = windowFor(match, askedAt);
+  if (!dates) return;
+  text = text.slice(match[0].length).replace(/^的/u, '');
+  const named = prefix || stripName();
+  text = text.replace(/^(?:一共|总共|累计|总)/u, '').replace(/(?:呢|呀|啊)$/u, '');
+  const peak = /^(?:哪天|哪一天)(?:(?:直播|播)(?:得|的|了)?最久|(?:直播|录播)时长最长|(?:弹幕|字幕)(?:数|条数)?最多)$/u.test(text);
+  const mean = /^(?:日均|平均每天|每天平均)(?:直播|录播|播)(?:了)?(?:多久|时长|多少个?小时|多长时间)$/u.test(text);
+  if (!peak && !mean && !/^(?:(?:直播|开播|播)(?:了)?(?:多久|多少个?小时|多长时间)|(?:直播|录播)(?:总)?时长(?:是多少|多少)?|(?:有|发了)?多少条(?:弹幕|字幕)|(?:弹幕|字幕)(?:总)?(?:条数|数|数量|量)(?:是多少|多少)?|(?:弹幕|字幕)(?:有|发了)?多少条)$/u.test(text)) return;
   const metric = text.includes('弹幕') ? 'danmaku' : text.includes('字幕') ? 'subtitle' : 'media';
-  return { fromDate, toDate, metrics: [metric], terms: [], groupBy: 'total' } satisfies MetricInput;
+  const input: MetricInput = { ...dates, metrics: [metric], terms: [], groupBy: 'total' };
+  return { input, named, peak, mean };
+}
+
+export function simpleMetric(question: string, askedAt: number, aliases: string[]) {
+  const plan = metricPlan(question, askedAt, aliases);
+  return plan && !plan.peak && !plan.mean ? plan.input : undefined;
 }
 
 export interface MetricResult {
@@ -44,7 +79,6 @@ export const metricTool = { type: 'function', function: { name: 'recording_metri
     terms: { type: 'array', items: { type: 'string' }, maxItems: 5 }
   }, required: ['fromDate', 'toDate', 'groupBy', 'metrics', 'terms'] } } };
 
-const midnight = (date: string) => Date.parse(date + 'T00:00:00+08:00');
 function group(date: string, by: MetricInput['groupBy']) {
   const weekday = (new Date(date).getUTCDay() + 6) % 7;
   switch (by) {

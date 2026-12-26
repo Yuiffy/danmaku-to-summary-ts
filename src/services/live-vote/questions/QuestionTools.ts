@@ -1,7 +1,7 @@
 import { metricTool } from './RecordingMetrics';
 import { statsDescription } from './RecordingStats';
 import { QuestionSource } from './QuestionPolicy';
-import { PUBLIC_TOOL_NAMES } from './PublicSearchTools';
+import { PUBLIC_SEARCH_TOOLS, PUBLIC_TOOL_NAMES } from './PublicSearchTools';
 
 export const QUESTION_TOOL_NAMES = ['read_live_overview', 'search_recordings', 'read_context', 'read_recent', 'read_recording_openings', 'read_recording_calendar', 'recording_stats', 'recording_metrics', 'list_recordings', 'read_recordings', 'aggregate_evidence', ...PUBLIC_TOOL_NAMES] as const;
 export type QuestionToolName = typeof QUESTION_TOOL_NAMES[number];
@@ -52,6 +52,47 @@ export const BROWSE_TOOLS = [
       groupBy: { type: 'string', enum: ['all', 'room', 'date'] }
     }, required: ['evidenceIds', 'groupBy'] } } }
 ];
+
+// Single catalogue for the live agent and the read-only QQ/comment adapters.
+export const RECORDING_QUESTION_TOOLS = [
+  {
+    type: 'function', function: {
+      name: 'search_recordings', strict: true,
+      description: '只读搜索限定直播间资料。collection选择原录播recordings、精选摘要highlights、切片字幕clips。terms只搜索正文；titleTerms只在recordings按录播标题筛选场次，1至3个备选片段OR匹配，null不限定标题。query是本步语义检索问题；关键词命中但答非所问时填入具体query补充语义召回，null优先关键词。withinEvidenceId只接受原录播证据ID，锁定该录播及分段；从highlight/clip查原录播时必须设null，用主题词及date定位。date为年份、年月、日期或null。limited表示覆盖受限。',
+      parameters: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          terms: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 5 },
+          kind: { type: 'string', enum: ['all', 'subtitle', 'danmaku'] },
+          date: { type: ['string', 'null'] },
+          query: { type: ['string', 'null'], maxLength: 120 },
+          withinEvidenceId: { type: ['string', 'null'] },
+          collection: { type: 'string', enum: ['recordings', 'highlights', 'clips'] },
+          titleTerms: { type: ['array', 'null'], items: { type: 'string', minLength: 1, maxLength: 40 }, minItems: 1, maxItems: 3 }
+        }, required: ['terms', 'kind', 'date', 'query', 'withinEvidenceId', 'collection', 'titleTerms']
+      }
+    }
+  },
+  {
+    type: 'function', function: {
+      name: 'read_context', strict: true, description: '扩展已返回evidenceId前后90秒内最多21条字幕或弹幕，每条都有可引用ID，核对上下文和归属。',
+      parameters: {
+        type: 'object', additionalProperties: false,
+        properties: { evidenceId: { type: 'string' } }, required: ['evidenceId']
+      }
+    }
+  },
+  {
+    type: 'function', function: {
+      name: 'read_recent', strict: true,
+      description: '读取本次选定直播间当前仍在录制的一场最近5或10分钟的字幕和观众弹幕，返回字幕延迟和覆盖限制。总结刚才/现在/最近内容时优先使用，无需关键词。',
+      parameters: { type: 'object', additionalProperties: false,
+        properties: { minutes: { type: 'integer', enum: [5, 10] } }, required: ['minutes'] }
+    }
+  },
+  ...BROWSE_TOOLS
+];
+export const QUESTION_TOOLS = [...RECORDING_QUESTION_TOOLS, ...PUBLIC_SEARCH_TOOLS];
 
 export function aggregateEvidence(args: unknown, citation: (id: string) => QuestionSource | undefined): unknown {
   const input = args as { evidenceIds: string[]; groupBy: string };

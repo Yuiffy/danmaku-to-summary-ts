@@ -79,6 +79,21 @@ export function createQQAnswerer(settings: ReturnType<typeof questionProviderSet
     let fatalToolFailure: QQDiagnosticError | undefined;
     try {
       session = knowledge?.(request, signal);
+      if (session?.directMetric && !request.imageInput && !request.videoInput && !request.videoFrame &&
+          !request.bilibiliInput && !request.quoteText && !request.missingImageQuote && !request.replyMsgId &&
+          (!request.mediaIntent || request.mediaIntent === 'none')) {
+        const started = Date.now();
+        const step: QQAgentTrace['tools'][number] = { name: 'recording_metrics', status: 'failed', elapsedMs: 0 };
+        trace.tools.push(step);
+        try {
+          const result = await session.directMetric.run();
+          signal.throwIfAborted();
+          const text = publishableQQAnswer(result.answer);
+          if (!text || text.includes(settings.apiKey)) throw qqFailure('answer_validation', 'unsafe_answer');
+          step.status = 'ok';
+          return text;
+        } finally { step.elapsedMs = Math.max(0, Date.now() - started); }
+      }
       const citations = new Set<string>(), operations = new Set<string>();
       let stockForecastRaw: unknown;
       let evidenceBytes = 6000;
