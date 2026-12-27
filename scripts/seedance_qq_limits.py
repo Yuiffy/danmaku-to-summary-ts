@@ -24,10 +24,19 @@ def admitted_at(task):
     return task.get("created_at") if task.get("status") not in {"draft", "cancelled"} else None
 
 
+def occupies_slot(task):
+    # Rejected jobs stay paused for pickup and replay, but have no work left.
+    # Keep ambiguous submissions and recoverable pauses blocking admission.
+    if task.get("status") == "paused":
+        return not (task.get("failure_code") in {"provider_rejected", "audio_copyright_failed"}
+                    and not task.get("inflight") and not task.get("submission_reservations"))
+    return task.get("status") in {"pending", "submitted", "needs_review"}
+
+
 def admission(tasks, owner, limits, now, exclude=None):
     scoped = [task for task in tasks if task.get("qq", {}).get("app") == owner["app"] and task.get("id") != exclude]
     mine = [task for task in scoped if task["qq"]["user"] == owner["user"]]
-    if sum(task.get("status") in {"pending", "submitted", "needs_review", "paused"} for task in mine) >= limits["maxActive"]:
+    if sum(occupies_slot(task) for task in mine) >= limits["maxActive"]:
         return dict(status="busy")
     history = sorted((at, task["qq"]["user"]) for task in scoped if isinstance((at := admitted_at(task)), int))
     personal = [at for at, user in history if user == owner["user"]]

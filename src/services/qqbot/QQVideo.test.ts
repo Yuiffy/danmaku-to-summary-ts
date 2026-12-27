@@ -385,6 +385,10 @@ test('pickup distinguishes invalid task parameters from provider availability', 
   expect((await queue.collect(request('领取视频'), signal())).message).toContain('参数未通过校验');
   io.bridge.mockResolvedValue({ status: 'paused', failureCode: 'provider_unavailable' });
   expect((await queue.collect(request('领取视频'), signal())).message).toContain('生成服务暂时不可用');
+  io.bridge.mockResolvedValue({ status: 'paused', failureCode: 'audio_copyright_failed' });
+  expect((await queue.collect(request('领取视频'), signal())).message).toContain('音频未通过版权校验（20114）');
+  io.bridge.mockResolvedValue({ status: 'paused', failureCode: 'provider_rejected' });
+  expect((await queue.collect(request('领取视频'), signal())).message).toContain('没有更具体的原因');
   expect(io.account).not.toHaveBeenCalled();
 });
 test('collection returns only a registered MP4 within the scoped result directory', async () => {

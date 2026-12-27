@@ -232,6 +232,8 @@ export class QQVideoQueue {
     }
     if (result.failureCode === 'insufficient_credits') return { status: 'failed', message: QQ_VIDEO_CREDIT_REPLY };
     if (result.failureCode === 'account_unavailable') return { status: 'failed', message: QQ_VIDEO_AUTH_REPLY };
+    if (result.failureCode === 'audio_copyright_failed') return { status: 'failed', message: '生成的音频未通过版权校验（20114），没有可领取的视频。可以换用无配乐的参考视频，或在新请求里注明“不要背景音乐”。不会自动重试。' };
+    if (result.failureCode === 'provider_rejected') return { status: 'failed', message: '视频生成失败，任务记录里没有更具体的原因。不会自动重试。' };
     if (result.failureCode === 'invalid_request') return { status: 'failed', message: '视频任务参数未通过校验，已暂停，请管理员检查配置；不会重复生成。' };
     if (result.failureCode === 'provider_unavailable') return { status: 'failed', message: '视频生成服务暂时不可用，任务已暂停，请管理员检查；不会重复生成。' };
     if (['confirmation_required', 'billing_unavailable'].includes(result.failureCode || '')) return { status: 'blocked',

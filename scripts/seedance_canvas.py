@@ -219,10 +219,11 @@ def query(task):
     resources = result.get("resources") or []
     if result.get("submissionError"):
         return {"gen_status": "fail", "failure_code": failure(result)}
-    if any(resource.get("state", "").lower() in {"failed", "canceled"} for resource in resources):
-        return {"gen_status": "fail", "failure_code": "provider_rejected"}
-    if result.get("state", "").lower() in {"failed", "canceled", "cancelled"}:
-        return {"gen_status": "fail", "failure_code": "provider_rejected"}
+    terminal_errors = {"failed", "canceled", "cancelled"}
+    failed = [resource for resource in resources if resource.get("state", "").lower() in terminal_errors]
+    if failed or result.get("state", "").lower() in terminal_errors:
+        copyright_failure = any(str(resource.get("serviceCode")) == "20114" for resource in failed)
+        return {"gen_status": "fail", "failure_code": "audio_copyright_failed" if copyright_failure else "provider_rejected"}
     if result.get("state", "").lower() in {"success", "succeeded"} and len(resources) == 1 and resources[0].get("state", "").lower() in {"success", "succeeded"}:
         return {"gen_status": "success", "resourceId": resources[0]["resourceId"]}
     if result.get("submission", {}).get("state") in {"absent", "unknown"}:

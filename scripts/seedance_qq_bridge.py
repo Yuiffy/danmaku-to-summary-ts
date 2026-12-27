@@ -14,12 +14,11 @@ import uuid
 from pathlib import Path
 
 from seedance_queue_store import QueueStore
-from seedance_qq_limits import admission, policy
+from seedance_qq_limits import admission, occupies_slot, policy
 
 from seedance_model_caps import CANVAS_MODELS, canvas_mode
 
 RATIOS = {"9:16", "16:9", "1:1", "3:4", "4:3", "21:9"}
-ACTIVE = {"draft", "pending", "submitted", "needs_review", "paused"}
 
 
 def scope(payload):
@@ -153,7 +152,8 @@ def handle(queue: Path, payload: dict):
             if existing.get("qq") != owner:
                 raise ValueError("owner mismatch")
             return public_status(existing)
-        active = [task for task in data["tasks"] if task.get("qq") and task.get("status") in ACTIVE]
+        active = [task for task in data["tasks"] if task.get("qq")
+                  and (task.get("status") == "draft" or occupies_slot(task))]
         previous = [task for task in active if owned(task, owner)]
         limits = policy(payload)
         if len(active) >= 24 and not any(task.get("status") == "draft" for task in previous):
