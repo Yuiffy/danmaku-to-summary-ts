@@ -23,9 +23,9 @@ class CanvasRejected(RuntimeError):
         self.credits = credits
 
 
-def cli(args):
+def cli(args, timeout=180):
     cp = subprocess.run(["dreamina-canvas", "--format", "json", "--non-interactive", *args],
-                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     # CLI failures use stderr; preserve their machine error instead of masking it as an outage.
     for raw in (cp.stdout, cp.stderr):
         try:
@@ -213,9 +213,10 @@ def submit(task, queue):
     return config["submitId"]
 
 
-def query(task):
+def query(task, *, lookup_only=False):
     config = task["canvas"]
-    result = require(cli(["operation", "status", config["submitId"], "--project-id", config["projectId"]]))
+    args = ["operation", "status", config["submitId"], "--project-id", config["projectId"]]
+    result = require(cli(args, timeout=8) if lookup_only else cli(args))
     resources = result.get("resources") or []
     if result.get("submissionError"):
         return {"gen_status": "fail", "failure_code": failure(result)}

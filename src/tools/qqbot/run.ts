@@ -35,6 +35,7 @@ import type { MediaFileType, MessageResponse } from '@tencent-connect/qqbot-node
 import type { QQImageResult } from '../../services/qqbot/QQImagePolicy';
 import type { QQRequest } from '../../services/qqbot/QQPolicy';
 import { QQVideoQueue, qqVideoProcess } from '../../services/qqbot/QQVideoQueue';
+import { qqMediaQuota } from '../../services/qqbot/QQMediaQuota';
 import { QQVideoInputError, QQVideoInputs } from '../../services/qqbot/QQVideoInputs';
 import { QQBilibiliInputs } from '../../services/qqbot/QQBilibiliInputs';
 import { createQQVideoTools, mergeQQMediaTools } from '../../services/qqbot/QQVideoTools';
@@ -235,6 +236,8 @@ export async function runQQBot(args: string[]): Promise<void> {
           event: 'qq_send_receipt', requestId: request.key, scope: request.scope, sendReceipt })),
         report: event => report({ event, requestId: request.key, scope: request.scope }) }),
       answer: async (request, signal, executeImage, imageTasks, mediaReady) => {
+        const quota = await qqMediaQuota(request, config, state, videoQueue, Date.now(), signal);
+        if (quota) return { text: quota, tokens: 1 };
         if (request.bilibiliInput && /^(?:请|帮我|给我|麻烦)*\s*(?:查看|读取|提取|下载|获取|看看)(?:这(?:条|个|段))?(?:B站|视频|B站视频)?(?:的)?字幕[。？?！!]?$/iu.test(request.text)) {
           let text: string;
           try { text = await biliInputs.subtitlePreview(request, signal); }

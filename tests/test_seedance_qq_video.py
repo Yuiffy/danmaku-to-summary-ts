@@ -39,7 +39,7 @@ class QQVideoTests(unittest.TestCase):
         return QueueStore(self.queue).load()["tasks"]
 
     def action(self, action, **extra):
-        return bridge.handle(self.queue, dict(action=action, owner=self.owner, **extra))
+        return bridge.handle(self.queue, {"action": action, "owner": self.owner, **extra})
 
     def test_draft_is_not_schedulable_even_after_normalization_or_reservation(self):
         self.assertEqual(self.enqueue()["status"], "draft")
@@ -92,6 +92,36 @@ class QQVideoTests(unittest.TestCase):
         self.assertEqual(self.enqueue(owner={**self.owner, "request": "d" * 64})["status"], "draft")
         self.assertEqual(self.action("approve")["status"], "pending")
         self.assertEqual(self.tasks()[0]["status"], "paused")
+
+    def test_historical_failure_lookup_is_read_only_scoped_and_bounded(self):
+        self.enqueue()
+        store = QueueStore(self.queue)
+        with store.transaction() as data:
+            task = data["tasks"][0]
+            task.update(status="paused", failure_code="provider_rejected", submit_ids=[task["canvas"]["submitId"]])
+            store.save(data)
+        before = self.queue.read_bytes()
+        with patch.object(canvas, "cli", return_value=dict(ok=True, data=dict(resources=[
+                dict(state="failed", serviceCode=20114)]))) as cli:
+            self.assertEqual(self.action("status", owner={**self.owner, "conversation": "f" * 64})["status"], "missing")
+            self.assertEqual(self.action("lookup")["failureCode"], "provider_rejected")
+            cli.assert_not_called()
+            self.assertEqual(self.action("status")["failureCode"], "audio_copyright_failed")
+            cli.assert_called_once_with(["operation", "status", task["canvas"]["submitId"],
+                                         "--project-id", task["canvas"]["projectId"]], timeout=8)
+        with patch.object(canvas, "cli", side_effect=OSError()):
+            self.assertEqual(self.action("status")["failureCode"], "provider_rejected")
+        self.assertEqual(self.queue.read_bytes(), before)
+
+    def test_quota_counts_across_groups_without_exposing_or_changing_tasks(self):
+        self.enqueue()
+        self.action("approve")
+        before = self.queue.read_bytes()
+        other_group = self.action("quota", owner={**self.owner, "conversation": "f" * 64})
+        self.assertEqual([other_group[k] for k in ("daily", "window", "active")], [1, 1, 1])
+        self.assertNotIn("taskId", other_group)
+        self.assertEqual(self.action("quota", owner={**self.owner, "user": "d" * 64})["daily"], 0)
+        self.assertEqual(self.queue.read_bytes(), before)
 
     def test_status_draft_and_approval_are_bound_to_user_and_group(self):
         self.enqueue()

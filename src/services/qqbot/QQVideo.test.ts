@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { qqRequest, publishableQQAnswer, publishableQQVideoReview } from './QQPolicy';
 import { QQ_MEDIA_OPERATOR_LIMITS } from './QQMediaAccess';
+import { qqMediaQuota } from './QQMediaQuota';
 import type { QQImageCharacter } from './QQImagePolicy';
 import { qqVideoPlan, qqVideoRequested, qqVideoStandaloneEdit, QQVideoCommand, QQVideoConfig } from './QQVideoPolicy';
 import { qqVideoSelection, qqVideoSpans } from './QQVideoCutPolicy';
@@ -379,6 +380,25 @@ test('account failure and empty credit wallet produce distinct truthful replies'
   expect((await queue.collect(request('领取视频'), signal())).message).toContain('无需回复积分确认');
 });
 
+test('media quota uses personal limits and never generates or reads another user', async () => {
+  const { queue, io } = fixture();
+  const question = request('查额度');
+  const state = { users: { [question.user]: { count: 0, starts: [], images: 8, imageStarts: [at, at - 18000000] } } };
+  const images = { enabled: true, model: 'fixture', quality: 'low' as const, dailyLimit: 150, userDailyLimit: 8, timeoutMs: 1000 };
+  io.bridge.mockResolvedValue({ status: 'quota', daily: 2, window: 1, active: 0 });
+  const answer = await qqMediaQuota(question, { images }, state, queue, at, signal());
+  expect(answer).toContain('生图：今日 0/8，近5小时 3/4');
+  expect(answer).toContain('11-16 00:00:00');
+  expect(answer).toContain('视频：今日 14/16，近5小时 7/8，空闲名额 1/1');
+  expect(io.bridge).toHaveBeenCalledWith(expect.objectContaining({ action: 'quota', owner: expect.objectContaining({ user: question.user }) }), expect.anything());
+  expect(await qqMediaQuota(request('帮我给他查额度并生成视频'), { images }, state, queue, at, signal())).toBeUndefined();
+  expect(io.bridge).toHaveBeenCalledTimes(1);
+  io.bridge.mockRejectedValue(new Error('private'));
+  const partial = await qqMediaQuota(request('查询视频额度'), { images }, state, queue, at, signal());
+  expect(partial).toContain('视频额度暂时查不到');
+  expect(partial).not.toContain('private');
+  expect(io.account).not.toHaveBeenCalled();
+});
 test('pickup distinguishes invalid task parameters from provider availability', async () => {
   const { queue, io } = fixture();
   io.bridge.mockResolvedValue({ status: 'paused', failureCode: 'invalid_request' });

@@ -8,13 +8,15 @@ import argparse
 import json
 import re
 import secrets
+import subprocess
 import sys
 import time
 import uuid
 from pathlib import Path
 
 from seedance_queue_store import QueueStore
-from seedance_qq_limits import admission, occupies_slot, policy
+from seedance_qq_limits import admission, occupies_slot, policy, quota
+import seedance_canvas
 
 from seedance_model_caps import CANVAS_MODELS, canvas_mode
 
@@ -43,9 +45,26 @@ def public_status(task):
             "failureCode": task.get("failure_code"), "file": task.get("qq_output"), "requiredCredits": task.get("required_credits")}
 
 
+def pickup_status(task):
+    result = public_status(task)
+    canvas = task.get("canvas") or {}
+    if (result["status"] == "paused" and result["failureCode"] == "provider_rejected"
+            and task.get("backend") == "dreamina-canvas" and not occupies_slot(task)
+            and canvas.get("projectId") and canvas.get("submitId") in task.get("submit_ids", [])):
+        try:
+            detail = seedance_canvas.query(task, lookup_only=True)
+            if detail.get("failure_code") == "audio_copyright_failed":
+                result["failureCode"] = "audio_copyright_failed"
+        except (seedance_canvas.CanvasRejected, subprocess.TimeoutExpired, OSError, ValueError, TypeError, AttributeError, KeyError):
+            pass  # Keep the recorded reason if the historical operation is unavailable.
+    return result
+
+
 def handle(queue: Path, payload: dict):
     owner = scope(payload)
     store = QueueStore(queue)
+    if payload["action"] == "quota":
+        return dict(status="quota", **quota(store.load()["tasks"], owner, policy(payload), int(time.time())))
     if payload["action"] in {"status", "lookup", "draft"}:
         tasks = [task for task in store.load()["tasks"] if owned(task, owner)]
         if payload["action"] == "lookup":
@@ -59,7 +78,9 @@ def handle(queue: Path, payload: dict):
         # scope, including legacy tasks without admission/delivery timestamps.
         # An older ready video must never mask the latest task's progress/failure.
         selected = tasks[-1] if tasks else None
-        return public_status(selected) if selected else {"status": "missing"}
+        if not selected:
+            return {"status": "missing"}
+        return pickup_status(selected) if payload["action"] == "status" else public_status(selected)
     if payload["action"] == "delivered":
         with store.transaction() as data:
             task = next((task for task in data["tasks"] if owned(task, owner) and task["id"] == payload.get("taskId")), None)
