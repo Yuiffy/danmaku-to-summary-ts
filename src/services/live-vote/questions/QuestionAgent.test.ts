@@ -316,6 +316,19 @@ it('can answer general questions in one model turn without searching recordings'
   await expect(runQuestionAgent(request, signal, evidence, complete)).rejects.toThrow('planning validation failed');
 });
 
+it.each(['direct', 'plan repair', 'review repair'])('accepts validated general estimates during %s', async stage => {
+  const signal = new AbortController().signal, evidence = new RecordingEvidence([fixture], signal);
+  const search = jest.spyOn(evidence, 'search'), complete = jest.fn();
+  if (stage === 'review repair') complete.mockResolvedValueOnce({ content: null, tool_calls: [tool()] });
+  if (stage !== 'direct') complete.mockResolvedValueOnce({ content: '{"action":"general"}' });
+  complete.mockResolvedValueOnce({ content: JSON.stringify({ action: 'general',
+    answer: '还需要身高、年龄、活动量和每个蛋挞的热量。', shortAnswer: '仅凭体重无法确定。' }) });
+  const question = '成年90斤女性每日能量消耗多少,吃多少个蛋挞能平衡';
+  expect((await runQuestionAgent({ ...request, question }, signal, evidence, complete)).basis).toBe('general');
+  expect(search).toHaveBeenCalledTimes(stage === 'review repair' ? 1 : 0);
+  if (stage === 'plan repair') expect(complete.mock.calls[1][0].toolChoice).toBe('auto');
+});
+
 it('replans an unsupported no-tool conclusion before reporting an evidence result', async () => {
   const signal = new AbortController().signal, evidence = new RecordingEvidence([fixture], signal);
   const observe = jest.fn(), search = jest.spyOn(evidence, 'search');
@@ -526,7 +539,7 @@ it('pins daiYu/gpt-6-luna, keeps credentials outside context, prevents redirects
   const body = JSON.parse(options.body);
   expect(body).toMatchObject({ model: 'gpt-6-luna', tool_choice: 'required', parallel_tool_calls: false, max_tokens: 2048 });
   expect(options.body).not.toContain('provider-secret');
-  expect(body.tools.map((item: any) => item.function.name)).toEqual(['search_recordings', 'read_context', 'read_recent', 'recording_stats', 'read_live_overview', 'read_recording_calendar', 'read_recording_openings', 'list_recordings', 'read_recordings', 'aggregate_evidence',
+  expect(body.tools.map((item: any) => item.function.name)).toEqual(['search_recordings', 'read_context', 'read_recent', 'recording_stats', 'recording_metrics', 'read_live_overview', 'read_recording_calendar', 'read_recording_openings', 'list_recordings', 'read_recordings', 'aggregate_evidence',
     'lookup_stock_quotes', 'search_web', 'read_web_page', 'search_stocks', 'get_stock_quotes', 'forecast_stock', 'search_places', 'get_weather', 'search_encyclopedia']);
   await complete({ ...input, toolChoice: 'none', phase: 'review' }, new AbortController().signal);
   expect(JSON.parse(transport.mock.calls[1][1].body).response_format).toEqual({ type: 'json_object' });

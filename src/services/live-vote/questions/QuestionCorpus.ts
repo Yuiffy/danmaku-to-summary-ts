@@ -1,3 +1,9 @@
+import { parseMetrics, summarizeMetrics } from './RecordingMetrics';
+import { QueryProgress, recordingProgress, RECORDING_READ_TIMEOUT_MS } from './QueryTiming';
+import { parseStats } from './RecordingStats';
+import { dayMs, localDate, readMedia } from './RecordingMedia';
+import { loadMediaIndex } from './RecordingMediaIndex';
+import { readCounts } from './RecordingMetricIndex';
 import { Embedder } from './EmbeddingClient';
 import { readGiftCatalog } from './GiftCatalog';
 import { LiveQuestionConfig, QuestionClue, QuestionRequest } from './QuestionPolicy';
@@ -13,6 +19,7 @@ import { parseRecordingCalendar, RecordingCalendar } from './RecordingCalendar';
 import { streamerKnowledge } from './StreamerKnowledge';
 import type { ReactionWindow } from './SpeechReactions';
 import { readLiveOverview } from './LiveOverview';
+import { defaultFile, recall } from '../../../workflows/memory/store';
 
 interface RoomCorpus { room: QuestionRoom; recordings: RecordingEvidence; gifts?: Promise<EvidenceSearchHit[]> }
 interface Origin { corpus: RoomCorpus; localId: string; gift?: EvidenceSearchHit }
@@ -23,6 +30,7 @@ export class QuestionCorpus implements QuestionEvidence {
   readonly rooms: QuestionRoom[];
   readonly coverage = new Map<string, { indexedFiles: number; indexComplete: boolean; catalogStatus: 'disabled' | 'ready' | 'unavailable'; lexicalStatus: 'disabled' | 'ready' | 'partial' }>();
   embeddingStatus: 'disabled' | 'ready' | 'unavailable';
+  private readonly withProgress: ReturnType<typeof recordingProgress>;
   private readonly corpora: RoomCorpus[];
   private readonly origins = new Map<string, Origin>();
   private readonly overviewClues = new Map<string, QuestionClue>();
@@ -34,10 +42,12 @@ export class QuestionCorpus implements QuestionEvidence {
   private readonly lexicalReader = new SubtitleLexicalReader();
 
   constructor(private readonly config: LiveQuestionConfig, private readonly request: Pick<QuestionRequest, 'roomId' | 'question' | 'askedAt'>,
-    private readonly signal: AbortSignal, botUid?: string, private readonly makeEmbedder?: () => Embedder, maxRooms = 3) {
+    private readonly signal: AbortSignal, private readonly botUid?: string, private readonly makeEmbedder?: () => Embedder, maxRooms = 3,
+    progress?: QueryProgress) {
+    this.withProgress = recordingProgress(signal, progress);
     this.rooms = questionScope(config, request.roomId, request.question, maxRooms);
     this.scopeDescription = `本次查询资料范围：${JSON.stringify(this.rooms.map(({ roomId, name }) => ({ roomId, name })))}。回答与引用必须分清来源。`
-      + streamerKnowledge(this.rooms.map(room => room.roomId));
+      + streamerKnowledge(this.rooms.map(room => room.roomId), request.question);
     this.embeddingStatus = config.semantic?.enabled ? 'unavailable' : 'disabled';
     this.corpora = this.rooms.map(room => {
       this.coverage.set(room.roomId, { indexedFiles: 0, indexComplete: false, catalogStatus: config.giftCatalogs?.[room.roomId] ? 'unavailable' : 'disabled', lexicalStatus: config.lexical?.enabled || config.semantic?.enabled ? 'partial' : 'disabled' });
@@ -114,16 +124,62 @@ export class QuestionCorpus implements QuestionEvidence {
   async speechReactions(window: ReactionWindow) {
     const [corpus] = this.corpora;
     if (this.corpora.length !== 1) return;
-    const summary = await corpus.recordings.speechReactions(window);
+    const summary = await this.withProgress('弹幕反应', window.days >= 7 ? 20 : undefined,
+      () => corpus.recordings.speechReactions(window), [window.fromDate, window.toDate]);
     if (!summary) return;
     return { ...summary, examples: summary.examples.map(({ chat, subtitle }) => ({
       chat: this.qualify(corpus, chat), subtitle: subtitle && this.qualify(corpus, subtitle)
     })) };
   }
+  async metrics(args: unknown) {
+    const input = parseMetrics(args, this.request.askedAt ?? Date.now());
+    const topic = input.metrics.length > 1 ? '录播统计' : input.metrics[0] === 'media' ? '录播时长'
+      : input.metrics[0] === 'subtitle' ? '字幕统计' : '弹幕统计';
+    const days = input.dates.size * this.rooms.length;
+    const estimate = days >= 90 || this.rooms.length > 1 || (days >= 30 && input.terms.length)
+      ? (days > 730 || input.terms.length ? 30 : 20) : undefined;
+    return this.withProgress(topic, estimate, () => this.collectMetrics(input), [input.fromDate, localDate(input.until - 1)]);
+  }
+  private async collectMetrics(input: ReturnType<typeof parseMetrics>) {
+    const rooms = [];
+    const deadline = Date.now() + RECORDING_READ_TIMEOUT_MS;
+    const toDate = localDate(input.until - 1);
+    for (const { roomId, name: roomName } of this.rooms) {
+      this.signal.throwIfAborted();
+      const roots = this.config.recordingRoots[roomId];
+      const media = input.metrics.includes('media') ? await readMedia(roots, roomId, input.from, input.until, this.signal, {
+        durations: await loadMediaIndex(this.config.lexical?.enabled ? this.config.lexical.directory : undefined, roomId, this.signal),
+        timeoutMs: Math.max(0, deadline - Date.now())
+      }) : undefined;
+      const index = input.metrics.some(m => m !== 'media') ? await readCounts(this.config.lexical, roomId, roots,
+        this.botUid, input.fromDate, toDate, input.metrics, input.terms, this.signal, deadline) : undefined;
+      const result = summarizeMetrics(input, media, index);
+      const evidenceId = Object.values(result.total).some(Boolean) ? 'r' + roomId + '_metrics' + this.overviewClues.size : undefined;
+      let excerpt: string | undefined;
+      if (evidenceId) {
+        const parts = [input.fromDate + '至' + toDate + (result.hasGaps ? '（部分覆盖）' : result.throughQuestionTime ? '（截至提问时）' : '')];
+        if (result.total.media) parts.push('录播去重覆盖' + result.total.media.duration);
+        for (const kind of ['subtitle', 'danmaku'] as const) {
+          const counts = result.total[kind];
+          if (counts) parts.push((kind === 'subtitle' ? '字幕' : '弹幕') + counts.cues + '条' +
+            input.terms.map((term, i) => '，“' + term + '”' + counts.occurrences[i] + '次').join(''));
+        }
+        excerpt = parts.join('，');
+        this.overviewClues.set(evidenceId, { kind: 'recording-metrics', roomId, roomName, date: toDate, time: '', excerpt });
+      }
+      rooms.push({ roomId, roomName, ...(evidenceId && { kind: 'recording-metrics' as const, evidenceId, excerpt }), ...result });
+    }
+    return { kind: 'recording-metrics' as const, rooms, limited: rooms.some(room => room.limited),
+      fromDate: input.fromDate, toDate, groupBy: input.groupBy,
+      terms: input.terms, notice: '时长按录制区间并集切北京时间自然日，非平台直播时长。字幕/弹幕按索引归档日，不同录制时钟可能重复收录同一内容，occurrences对应terms顺序，字面次数不证明本人提及。null为缺资料，不得外推。' };
+  }
   async stats(args: unknown) {
+    const input = parseStats(args);
+    const long = Date.parse(input.toDate) - Date.parse(input.fromDate) >= 6 * dayMs || this.rooms.length > 1;
     const rooms = [];
     for (const corpus of this.corpora) {
-      const result = await corpus.recordings.stats(args);
+      const result = await this.withProgress(input.kind === 'subtitle' ? '字幕统计' : '弹幕统计',
+        long ? 20 : undefined, () => corpus.recordings.stats(input), [input.fromDate, input.toDate]);
       rooms.push({ roomId: corpus.room.roomId, roomName: corpus.room.name, ...result,
         hits: result.hits.map(hit => this.qualify(corpus, hit)) });
     }
@@ -134,7 +190,7 @@ export class QuestionCorpus implements QuestionEvidence {
     const calendars = [];
     for (const corpus of this.corpora) {
       this.signal.throwIfAborted();
-      const result = await corpus.recordings.calendar(args);
+      const result = await this.withProgress('直播日历', undefined, () => corpus.recordings.calendar(args));
       calendars.push({ ...result, roomId: corpus.room.roomId, roomName: corpus.room.name,
         days: result.days.map(day => ({ ...day, recordingIds: day.recordingIds.map(localId => {
           const id = `r${corpus.room.roomId}_${localId}`;
@@ -150,8 +206,26 @@ export class QuestionCorpus implements QuestionEvidence {
     const call = ++this.overviewCalls;
     for (const room of this.rooms) {
       this.signal.throwIfAborted();
-      const value = await readLiveOverview(this.config.recordingRoots[room.roomId], room.roomId, input.date, this.request.askedAt ?? Date.now(), this.signal);
-      overviews.push({ room: room.name, roomId: room.roomId, ...value, artifacts: value.artifacts.map((artifact, index) => {
+      const value = await this.withProgress('历史录播', undefined, () => readLiveOverview(this.config.recordingRoots[room.roomId],
+        room.roomId, input.date, this.request.askedAt ?? Date.now(), this.signal));
+      let memories: ReturnType<typeof recall> = [];
+      if (this.config.streamerMemoryFile !== false) {
+        try {
+          memories = recall(this.config.streamerMemoryFile || defaultFile, {
+            room: room.roomId, roots: this.config.recordingRoots[room.roomId], date: input.date,
+            at: this.request.askedAt ?? Date.now(), question: this.request.question
+          });
+        } catch { /* A missing or unavailable optional index must not prevent overview reads. */ }
+      }
+      const memory = memories.map((event, index) => {
+        const evidenceId = `r${room.roomId}_memory${call}_${index + 1}`;
+        const time = new Date(event.offset * 1000).toISOString().slice(11, 19);
+        const clue: QuestionClue = { kind: 'live-overview', roomId: room.roomId, roomName: room.name,
+          date: event.date, time, title: '直播记忆', excerpt: JSON.stringify(event) };
+        this.overviewClues.set(evidenceId, clue);
+        return { ...event, evidenceId, sourceKind: clue.kind, time };
+      });
+      overviews.push({ room: room.name, roomId: room.roomId, ...value, ...(memory.length ? { memory } : {}), artifacts: value.artifacts.map((artifact, index) => {
         const evidenceId = `r${room.roomId}_overview${call}_${index + 1}`;
         const clue: QuestionClue = { kind: 'live-overview', roomId: room.roomId, roomName: room.name,
           date: value.session?.date || null, time: value.session?.time || '', title: artifact.kind, excerpt: artifact.text };
@@ -167,7 +241,7 @@ export class QuestionCorpus implements QuestionEvidence {
     const result: BrowseResult = { recordings: [], total: 0, nextOffset: null, limited: false };
     for (const corpus of this.corpora) {
       this.signal.throwIfAborted();
-      const page = this.qualifyBrowse(corpus, await corpus.recordings.list({ ...input, limit }));
+      const page = this.qualifyBrowse(corpus, await this.withProgress('历史录播', undefined, () => corpus.recordings.list({ ...input, limit })));
       result.recordings.push(...page.recordings);
       result.total += page.total; result.limited ||= page.limited;
       if (page.nextOffset !== null) result.nextOffset = input.offset + limit;
@@ -185,7 +259,7 @@ export class QuestionCorpus implements QuestionEvidence {
     const result: BrowseResult = { recordings: [], total: input.recordingIds.length, nextOffset: null, limited: false };
     for (const [corpus, recordingIds] of groups) {
       this.signal.throwIfAborted();
-      const page = this.qualifyBrowse(corpus, await corpus.recordings.read({ ...input, recordingIds }));
+      const page = this.qualifyBrowse(corpus, await this.withProgress('历史录播', undefined, () => corpus.recordings.read({ ...input, recordingIds })));
       result.recordings.push(...page.recordings); result.limited ||= page.limited;
     }
     return result;
@@ -196,7 +270,8 @@ export class QuestionCorpus implements QuestionEvidence {
     const result: OpeningResult = { recordings: [], total: 0, nextOffset: null, limited: false, coverage: [] };
     for (const corpus of this.corpora) {
       this.signal.throwIfAborted();
-      const local = await corpus.recordings.openings({ ...input, limit, cuesPerRecording });
+      const local = await this.withProgress('开场字幕', input.limit >= 10 ? 20 : undefined,
+        () => corpus.recordings.openings({ ...input, limit, cuesPerRecording }));
       const page = this.qualifyBrowse(corpus, local);
       result.recordings.push(...page.recordings); result.total += page.total; result.limited ||= page.limited;
       result.coverage.push(...local.coverage.map(coverage => ({ ...coverage, roomId: corpus.room.roomId })));
@@ -208,7 +283,7 @@ export class QuestionCorpus implements QuestionEvidence {
     const hits: EvidenceSearchHit[] = [], coverage: unknown[] = [];
     let limited = false;
     for (const corpus of this.corpora) {
-      const result = await corpus.recordings.recent(args);
+      const result = await this.withProgress('历史录播', undefined, () => corpus.recordings.recent(args));
       const { hits: roomHits, ...metadata } = result;
       coverage.push({ roomId: corpus.room.roomId, ...metadata });
       limited ||= result.limited;
@@ -234,7 +309,8 @@ export class QuestionCorpus implements QuestionEvidence {
     for (const corpus of this.corpora) {
       if (anchor && anchor.corpus !== corpus) continue;
       this.signal.throwIfAborted();
-      const recordings = await corpus.recordings.search({ ...input, withinEvidenceId: anchor?.localId || null });
+      const recordings = await this.withProgress('历史录播', !anchor && this.rooms.length > 1 ? 25 : undefined,
+        () => corpus.recordings.search({ ...input, withinEvidenceId: anchor?.localId || null }));
       const gifts: EvidenceSearchHit[] = [];
       const catalog = this.config.giftCatalogs?.[corpus.room.roomId];
       if ((!input.collection || input.collection === 'recordings') && !anchor && catalog && input.kind !== 'danmaku' && isGiftQuestion(this.request.question + input.terms.join(' '))) {

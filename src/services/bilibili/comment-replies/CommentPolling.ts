@@ -1,5 +1,5 @@
 export interface CommentFeedDiagnostic {
-  feed: 'reply' | 'at';
+  feed: 'reply' | 'at' | 'private';
   reason: 'network' | 'http' | 'platform' | 'payload';
   httpStatus?: number;
   code?: number;

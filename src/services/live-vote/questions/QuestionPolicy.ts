@@ -1,3 +1,4 @@
+import { QueryProgress, QUESTION_TIMEOUT_MS } from './QueryTiming';
 import * as path from 'path';
 import { EmbeddingConfig } from './EmbeddingClient';
 import { DanmakuAttribution } from './DanmakuEvidence';
@@ -5,6 +6,7 @@ import { RecordingFtsConfig } from './RecordingFtsIndex';
 import { StockQuote } from './StockSearch';
 
 export interface LiveQuestionConfig {
+  streamerMemoryFile?: string | false;
   enabled: boolean;
   providerConfigPath: string;
   /** Explicit room-specific directories, never paths supplied by chat or the model. */
@@ -32,7 +34,7 @@ export interface QuestionRequest {
 }
 
 export interface QuestionSource extends DanmakuAttribution {
-  kind: 'subtitle' | 'danmaku' | 'gift-catalog' | 'highlight' | 'clip-subtitle' | 'public-search' | 'live-overview';
+  kind: 'subtitle' | 'danmaku' | 'gift-catalog' | 'highlight' | 'clip-subtitle' | 'public-search' | 'live-overview' | 'recording-metrics';
   date: string | null;
   time: string;
   roomId?: string;
@@ -56,8 +58,8 @@ export interface QuestionAnswer {
   publicQuotes?: StockQuote[];
 }
 
-export type QuestionAnswerer = (request: QuestionRequest, signal: AbortSignal) => Promise<QuestionAnswer>;
-export type QuestionAnnounce = (roomId: string, message: string, isCurrent: () => boolean) => void;
+export type QuestionAnswerer = (request: QuestionRequest, signal: AbortSignal, progress?: QueryProgress) => Promise<QuestionAnswer>;
+export type QuestionAnnounce = (roomId: string, message: string, isCurrent: () => boolean) => void | Promise<unknown>;
 export type QuestionAuthorize = (roomId: string, uid: string) => boolean;
 export interface QuestionRecord { request: QuestionRequest; result: QuestionAnswer }
 export type QuestionRecordWriter = (record: QuestionRecord, signal: AbortSignal, isCurrent: () => boolean) => Promise<void>;
@@ -66,7 +68,7 @@ export const QUESTION_LIMITS = {
   globalCooldownMs: 30000,
   userCooldownMs: 120000,
   noticeCooldownMs: 15000,
-  timeoutMs: 90000,
+  timeoutMs: QUESTION_TIMEOUT_MS,
   maxQuestionsPerHour: 20
 } as const;
 
@@ -76,6 +78,8 @@ export const NO_PUBLIC_EVIDENCE = '本次公开资料查询未找到足够依据
 export function validateQuestionConfig(config: LiveQuestionConfig): void {
   if (!config || typeof config.enabled !== 'boolean') throw new Error('questions.enabled must be boolean');
   if (!config.enabled) return;
+  if (config.streamerMemoryFile !== undefined && config.streamerMemoryFile !== false &&
+      !path.isAbsolute(config.streamerMemoryFile)) throw new Error('Expected absolute streamerMemoryFile');
   if (config.unlimitedUids !== undefined && (!Array.isArray(config.unlimitedUids) || config.unlimitedUids.length > 1000 ||
       config.unlimitedUids.some(uid => typeof uid !== 'string' || !/^[1-9]\d*$/u.test(uid)))) {
     throw new Error('questions.unlimitedUids must contain numeric UID strings');
@@ -215,7 +219,7 @@ export function formatQuestionRecord(record: QuestionRecord): string {
       continue;
     }
     const room = clue.roomId ? `${publicQuestionText(clue.roomName || clue.roomId, 60)}（${clue.roomId}） ` : '';
-    const kind = clue.kind === 'live-overview' ? '直播概述（生成资料，非原话）' : clue.kind === 'gift-catalog' ? `舰礼档案（所属月${clue.catalogMonth || '不详'}）` : clue.kind === 'subtitle' ? '录像字幕' : clue.kind === 'highlight' ? '精选摘要（粗略线索）' : clue.kind === 'clip-subtitle' ? '切片字幕（切片内时间）' : clue.messageType === 'superchat' ? '观众SC' : '观众弹幕';
+    const kind = clue.kind === 'recording-metrics' ? '录播统计' : clue.kind === 'live-overview' ? '直播概述（生成资料，非原话）' : clue.kind === 'gift-catalog' ? `舰礼档案（所属月${clue.catalogMonth || '不详'}）` : clue.kind === 'subtitle' ? '录像字幕' : clue.kind === 'highlight' ? '精选摘要（粗略线索）' : clue.kind === 'clip-subtitle' ? '切片字幕（切片内时间）' : clue.messageType === 'superchat' ? '观众SC' : '观众弹幕';
     const sender = publicQuestionText(clue.senderName || '', 80);
     const uid = clue.senderUid && /^[1-9]\d*$/u.test(clue.senderUid) ? clue.senderUid : '';
     const sentAt = clue.sentAt && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+08:00$/u.test(clue.sentAt) ? clue.sentAt.slice(0, 19).replace('T', ' ') : '';

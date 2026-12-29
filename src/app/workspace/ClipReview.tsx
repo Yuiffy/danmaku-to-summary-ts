@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
+import { QwenCheck } from './QwenCheck';
 import { AdminJob, ClipDetail } from '../../core/admin/contracts';
 import { api, statusText, useResource } from './client';
 import { ActivityRevision } from './StreamWorkflows';
@@ -275,6 +276,13 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
         onCheck={() => void act('peer-coverage')} onOpenDetails={() => setTab('evidence')} compact />}
       <div className="tabs">{[['subtitles', '字幕'], ['copy', '文案与封面'], ['evidence', '审核证据'], ['rebuild', '重制与精剪']].map(([key, label]) => <button key={key} className={tab === key ? 'selected' : ''} onClick={() => setTab(key)}>{label}</button>)}</div>
       {tab === 'subtitles' && <section className="inspector-section">
+        {detail.category === 'clip' && candidateRows.length > 0 && <QwenCheck key={id} id={id} revision={detail.revision} disabled={processing}
+          seek={isPreview || (isSource ? sourceOrigin === undefined : !detail.media || detail.pendingRebuild) ? undefined : seconds => {
+            const player = video.current;
+            if (!player) return;
+            player.currentTime = Math.max(0, seconds + (isSource ? detail.source.start - (sourceOrigin || 0) : 0));
+            void player.play().catch(() => setError('请在播放器中手动播放'));
+          }} />}
         <div className="section-heading"><h3>{isSource ? '此时间段的原片字幕' : isPreview ? '粗剪字幕' : '候选 / 成片字幕'}</h3>{detail.category === 'clip' && <button onClick={() => void act('subtitles')} disabled={processing}>准备可修改字幕</button>}</div>
         <div className="subtitle-list">{rows.length ? rows.map((row, index) => {
           const key = isSource ? keywordSubtitleKey(row.at, row.end, row.text) : undefined;

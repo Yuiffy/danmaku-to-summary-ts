@@ -1,20 +1,24 @@
+import type { QueryProgress } from './QueryTiming';
 import { investigation } from './RecordingStats';
 import { QuestionRuntime } from './EvidenceQuery';
 import { QuestionCorpus } from './QuestionCorpus';
-import { RECORDING_QUESTION_TOOLS } from './QuestionAgent';
-import { aggregateEvidence } from './QuestionTools';
+import { aggregateEvidence, readRecordingStats, QUESTION_TOOLS, RECORDING_QUESTION_TOOLS } from './QuestionTools';
 import { configuredQuestionRooms, questionScope } from './QuestionScope';
 import { streamerKnowledge } from './StreamerKnowledge';
 import { PublicSearchFactory } from './PublicSearchRuntime';
-import { isPublicToolName, PUBLIC_SEARCH_TOOLS, PUBLIC_QUERY_GUIDANCE } from './PublicSearchTools';
+import { isPublicToolName, PUBLIC_QUERY_GUIDANCE } from './PublicSearchTools';
 
 export interface QuestionReadTool {
   name: string; description: string;
   parameters: { type: 'object'; properties: Record<string, Record<string, unknown>>; required: string[]; additionalProperties: false };
   execute(args: unknown): Promise<unknown>;
 }
-export interface QuestionReadSession { scope: string; tools: QuestionReadTool[]; close(): Promise<void> }
-export type QuestionReadFactory = (request: { text: string; createdAt: number }, signal: AbortSignal) => QuestionReadSession;
+export interface QuestionReadSession {
+  scope: string;
+  tools: QuestionReadTool[];
+  close(): Promise<void>;
+}
+export type QuestionReadFactory = (request: { text: string; createdAt: number }, signal: AbortSignal, progress?: QueryProgress) => QuestionReadSession;
 export interface QuestionReadConfig { roomId: string; collaborationRooms: string[]; allConfiguredRooms?: boolean }
 const DEFAULT_QUESTION_ROOM_LIMIT = 3;
 
@@ -30,7 +34,7 @@ const descriptions: Record<string, string> = {
   aggregate_evidence: '对已返回证据的时间偏移计算数量、总和、均值、中位数、最值，可按房间/日期分组；仅代表所选样本。'
 };
 
-/** Each question owns its IDs and room scope. The agent chooses every retrieval operation. */
+/** Each question owns its IDs and room scope. Only model calls execute recording tools. */
 export function createQuestionReadFactory(runtime: QuestionRuntime, config: QuestionReadConfig, publicSearch?: PublicSearchFactory, maxRooms = DEFAULT_QUESTION_ROOM_LIMIT): QuestionReadFactory {
   const rooms = configuredQuestionRooms(runtime.questions);
   const allowed = new Set([config.roomId, ...config.collaborationRooms,
@@ -40,24 +44,30 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
   }
   const questions = { ...runtime.questions, semantic: undefined, recordingRoots: Object.fromEntries(
     [...allowed].map(id => [id, runtime.questions.recordingRoots[id]])) };
-  return (request, signal) => {
+  return (request, signal, progress) => {
     let corpus: QuestionCorpus | undefined;
     const getCorpus = () => {
       signal.throwIfAborted();
       return corpus ||= new QuestionCorpus(questions, { roomId: config.roomId, question: request.text, askedAt: request.createdAt },
-        signal, runtime.botUid, undefined, maxRooms);
+        signal, runtime.botUid, undefined, maxRooms, progress);
     };
     // Scope is a pure hint. Corpus admission belongs to an actual recording tool, never image/chat admission.
     let scope: string;
+    let restricted = false;
     try {
       const selected = questionScope(questions, config.roomId, request.text, maxRooms);
       scope = `本次查询资料范围：${JSON.stringify(selected.map(({ roomId, name }) => ({ roomId, name })))}。回答与引用必须分清来源。`
-        + streamerKnowledge(selected.map(room => room.roomId));
+        + streamerKnowledge(selected.map(room => room.roomId), request.text);
+      // Filtering the configured roots first would silently attribute a disallowed subject to the default room.
+      restricted = !config.allConfiguredRooms && questionScope(runtime.questions, config.roomId, request.text, maxRooms)
+        .some(room => !allowed.has(room.roomId));
+      if (restricted) scope += '问题指向未授权的主播，不能用默认房间代答或统计。';
     } catch {
+      restricted = true;
       scope = `本题提及的直播资料范围过多；单次直播检索最多${maxRooms}位主播，请缩小检索范围。此限制不阻止聊天、看图和绘图工具。`;
     }
     const publicEvidence = publicSearch?.(signal);
-    const tools: QuestionReadTool[] = [...RECORDING_QUESTION_TOOLS, ...(publicEvidence ? PUBLIC_SEARCH_TOOLS : [])].map(({ function: definition }) => ({
+    const tools: QuestionReadTool[] = (publicEvidence ? QUESTION_TOOLS : RECORDING_QUESTION_TOOLS).map(({ function: definition }) => ({
       name: definition.name, description: descriptions[definition.name] || definition.description,
       parameters: { type: 'object', additionalProperties: false, required: definition.parameters.required,
         properties: Object.fromEntries(Object.entries(definition.parameters.properties).filter(([, value]) => value !== undefined)
@@ -66,6 +76,9 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
         signal.throwIfAborted();
         if (isPublicToolName(definition.name)) return publicEvidence!.run(definition.name, args);
         if (definition.name === 'read_context' && publicEvidence?.citation((args as { evidenceId: string })?.evidenceId)) return publicEvidence.context(args);
+        if (restricted && (definition.name === 'recording_metrics' || definition.name === 'recording_stats')) {
+          throw new Error('Subject outside recording statistics scope');
+        }
         const corpus = getCorpus();
         switch (definition.name) {
           case 'read_live_overview': return corpus.overview(args);
@@ -73,7 +86,8 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
           case 'read_context': return corpus.context(args);
           case 'read_recent': return corpus.recent(args);
           case 'read_recording_openings': return corpus.openings(args);
-          case 'recording_stats': return corpus.stats(args);
+          case 'recording_metrics': return corpus.metrics(args);
+          case 'recording_stats': return readRecordingStats(corpus, args, request.createdAt);
           case 'read_recording_calendar': return corpus.calendar(args);
           case 'list_recordings': return corpus.list(args);
           case 'read_recordings': return corpus.read(args);

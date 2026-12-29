@@ -295,7 +295,16 @@ function quickReviewLines(results, metadata = {}) {
         lines.push(...brief.map(line => `  ${line.trim()}`));
         if (groups.length) lines.push(`  字幕还有${groups.length}组疑点，见该编号下的字幕复核建议。`);
     }
-    return lines.length ? ['## 快速确认', '', '回复“编号＋改法”即可，例如“ID123：这里是转述，标题加上回忆”。', '', ...lines, ''] : [];
+    const quick = lines.length ? ['## 快速确认', '', '回复“编号＋改法”即可，例如“ID123：这里是转述，标题加上回忆”。', '', ...lines, ''] : [];
+    const checks = metadata.aiStatus?.ranking?.callbackChecks;
+    if (!Array.isArray(checks)) return quick;
+    const { formatClock } = require('./topic_selection');
+    const leads = checks.filter(row => Number.isFinite(row?.sourceAt) && row.sourceAt >= 0 && Number.isFinite(row.at)
+        && row.at > row.sourceAt && typeof row.term === 'string' && /^[a-z0-9\u4e00-\u9fff]{4,6}$/u.test(row.term))
+        .sort((a, b) => a.sourceAt - b.sourceAt || a.at - b.at)
+        .map(row => `- 「${row.term}」 ${formatClock(row.sourceAt)} → ${formatClock(row.at)}`);
+    return leads.length ? [...quick, '## 原片里可能有后续', '', '同一句话或关键词再次出现。请对照两处前后文，确认是否接上了前面的故事。', '',
+        ...new Set(leads), ''] : quick;
 }
 
 function diagnosticLines(metadata = {}) {

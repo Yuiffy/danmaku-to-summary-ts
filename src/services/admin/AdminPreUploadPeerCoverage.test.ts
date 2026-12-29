@@ -36,6 +36,22 @@ function apiWithSearch(result: any[] = []) {
     act: jest.fn(async () => ({ ok: true })), defaultFolder: jest.fn(async () => '1') };
 }
 
+it('checks the entire composed transcript for a collab with no single source recording', async () => {
+  const api = apiWithSearch(), f = fixture(api);
+  const record = f.clips.record('3354'), m = f.clips.metadata(record);
+  const sha256 = require('node:crypto').createHash('sha256').update(fs.readFileSync(m.output.srtPath)).digest('hex');
+  atomicJson(record.metadataPath, { ...m, source: { multiSource: true }, mode: 'cross_room_collab', type: 'cross_room_collab',
+    duration: 3, window: undefined, collab: { sha256: { srt: sha256 }, burnedSubtitles: { path: m.output.srtPath, sha256, mode: 'burned' } } });
+  const registry = path.join(f.root, 'data/runtime/clip_upload_registry.json');
+  atomicJson(registry, { clips: { '3354': { ...record, sourceMediaPath: '', sourceSrtPath: '' } } });
+  const detail = f.clips.detail('3354');
+  expect(detail.mediaSubtitles).toBe(false);
+  expect((await f.gate.check('3354', detail, jest.fn(), jest.fn())).status).toBe('original');
+  expect(api.search).toHaveBeenCalledTimes(1);
+  fs.appendFileSync(m.output.srtPath, '改动');
+  await expect(f.gate.check('3354', detail, jest.fn(), jest.fn())).rejects.toThrow(/已变更/u);
+});
+
 it('uses the persistent original cache without searching again', async () => {
   const api = apiWithSearch();
   const f = fixture(api);

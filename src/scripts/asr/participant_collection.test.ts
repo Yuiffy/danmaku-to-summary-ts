@@ -4,6 +4,7 @@ const path = require('path');
 const collection = require('./participant_collection');
 const asr = require('./asr_backends');
 const live = require('../live_generation_context');
+import { QuestionCorpus } from '../../services/live-vote/questions/QuestionCorpus';
 
 describe('participant discovery reaches ASR and reply context', () => {
   const config = { ai: { streamerRegistry: {
@@ -15,6 +16,33 @@ describe('participant discovery reaches ASR and reply context', () => {
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'participant-collection-')); });
   afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
   const filename = '录制-1-20260912-200000-001-和嘉宾联动';
+  it('learns public memory after a stream and exposes scoped overview clues to bot readers', async () => {
+    const file = path.join(dir, 'streamer.sqlite');
+    const settings = { ai: { ...config.ai, streamerMemory: { enabled: true, streamerIds: ['host'], file } } };
+    const srt = path.join(dir, filename + '.srt');
+    fs.writeFileSync(srt, '1\n00:00:03,000 --> 00:00:05,000\n今天玩星海打到第三关啦\n');
+    const model = jest.fn(async () => ({ text: JSON.stringify({ events: [{
+      category: 'game', action: 'play', entity: '星海', progress: '第三关', targetDay: '', speaker: 'host', ids: ['T1']
+    }] }) }));
+    const result = await live.prepareLiveGenerationContext(path.join(dir, filename + '_AI_HIGHLIGHT.txt'), '1',
+      settings, { srtPath: srt, fetcher, generateItinerary: model });
+    expect(result.context.sources.streamerMemory).toMatchObject({ accepted: 1 });
+    const read = async (root: string) => {
+      const corpus = new QuestionCorpus({ enabled: true, providerConfigPath: '', recordingRoots: { '1': [root] },
+        streamerMemoryFile: file }, { roomId: '1', question: '星海玩到哪了', askedAt: Date.parse('2026-09-13') },
+      new AbortController().signal);
+      try {
+        const { overviews } = await corpus.overview({ date: null });
+        const memory = overviews[0].memory;
+        if (memory) expect(corpus.citation(memory[0].evidenceId)).toMatchObject({ roomId: '1', kind: 'live-overview' });
+        return memory;
+      } finally { await corpus.close(); }
+    };
+    const memory = await read(dir);
+    expect(memory).toMatchObject([{ entity: '星海', progress: '第三关', time: '00:00:03' }]);
+    expect(JSON.stringify(memory)).not.toMatch(/今天玩|\.srt|\.sqlite/u);
+    expect(await read(path.join(dir, 'elsewhere'))).toBeUndefined();
+  });
   const fetcher = async () => ({ success: true, data: { dynamics: [
     { id: 'current', publishTime: '2026-09-12T18:00:00+08:00', content: '今晚和嘉宾联动' },
     { id: 'tomorrow', publishTime: '2026-09-12T19:00:00+08:00', content: '明天和路过联动' }

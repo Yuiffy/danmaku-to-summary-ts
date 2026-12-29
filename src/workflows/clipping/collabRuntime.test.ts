@@ -57,7 +57,8 @@ test('filter filenames escape both libavfilter parsing layers, without shell quo
 });
 test('render exports a new pending revision, mapped SRT and three pairs of source/composite frames', async () => {
     const f = await ready(), result = await renderCollab(f.dossierPath, f.planPath, f.output, f.font, f.io);
-    expect(result).toMatchObject({ status: 'pending_review', uploadReady: false, checks: { fullDecode: 'passed', visualReview: 'pending' } });
+    expect(result).toMatchObject({ status: 'pending_review', uploadReady: false, dossier: path.resolve(f.dossierPath),
+        planPath: path.resolve(f.planPath), checks: { fullDecode: 'passed', visualReview: 'pending' } });
     expect(result.previews).toHaveLength(3);
     expect(fs.readFileSync(result.output.srtPath, 'utf8')).toContain('00:00:01,000 --> 00:00:02,000');
     await expect(renderCollab(f.dossierPath, f.planPath, f.output, f.font, f.io)).rejects.toThrow(/exists/);

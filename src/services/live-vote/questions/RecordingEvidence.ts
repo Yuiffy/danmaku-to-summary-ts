@@ -1,3 +1,4 @@
+import { RECORDING_READ_TIMEOUT_MS } from './QueryTiming';
 import { readOpeningLevels } from '../OpeningAudio';
 import { parseStats, recordingStats } from './RecordingStats';
 import { groupReactions, isSpeechReaction, nearbySpeech, ReactionSummary, ReactionWindow } from './SpeechReactions';
@@ -35,6 +36,8 @@ export interface QuestionEvidence {
   list?(args: unknown): Promise<BrowseResult>;
   read?(args: unknown): Promise<BrowseResult>;
   openings?(args: unknown): Promise<OpeningResult>;
+  rooms?: import('./QuestionScope').QuestionRoom[];
+  metrics?(args: unknown): Promise<import('./RecordingMetrics').MetricResult>;
   stats?(args: unknown): Promise<unknown>;
   speechReactions?(window: ReactionWindow): Promise<ReactionSummary<EvidenceHit> | undefined>;
   calendar?(args: unknown): Promise<RecordingCalendar | { calendars: RecordingCalendar[]; limited: boolean }>;
@@ -348,7 +351,7 @@ export class RecordingEvidence {
     const score = evidenceScorer(input.terms, input.query || this.options.question);
     const matches: Array<{ file: RecordingFile; index: number; score: number }> = [];
     let limited = this.enumerationLimited || this.directoryEntries >= MAX_DIRECTORY_ENTRIES || files.length > MAX_FILES;
-    const deadline = Date.now() + 30000;
+    const deadline = Date.now() + RECORDING_READ_TIMEOUT_MS;
     for (const file of files.slice(0, MAX_FILES)) {
       this.checkAbort();
       if (Date.now() >= deadline) { limited = true; break; }
@@ -481,7 +484,7 @@ export class RecordingEvidence {
       !earliest && files.length > MAX_FILES || earliest && files.some(file => !file.date) ||
       this.enumerationLimited || this.directoryEntries >= MAX_DIRECTORY_ENTRIES;
     if (titleScope) limited ||= this.enumerationLimited || this.directoryEntries >= MAX_DIRECTORY_ENTRIES || !earliest && files.length > MAX_FILES;
-    const deadline = Date.now() + 30000;
+    const deadline = Date.now() + RECORDING_READ_TIMEOUT_MS;
     const concepts = terms.filter(term => !terms.some(other => other !== term && term.includes(other)));
     let stopAfter: string | undefined;
     scan: for (const file of earliest ? files : files.slice(0, MAX_FILES)) {

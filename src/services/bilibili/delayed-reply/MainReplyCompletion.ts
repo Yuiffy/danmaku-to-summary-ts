@@ -78,7 +78,7 @@ export class MainReplyCompletion {
       const hasPendingLiveContent = !!task.liveContentSummaryPath &&
         !this.options.liveContentSummaryComposer.isDelivered(task) &&
         task.liveContentSummaryState !== 'failed';
-      task.status = BilibiliConfigHelper.getSummaryDynamicSettings()
+      task.status = !task.recordingEventId && BilibiliConfigHelper.getSummaryDynamicSettings()
         ? 'waiting_summary'
         : hasPendingLiveContent
           ? 'waiting_live_content'

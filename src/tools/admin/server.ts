@@ -1,3 +1,4 @@
+import { readTitlePairs } from '../../workflows/clipping/titleMemoryRuntime';
 import * as path from 'path';
 import * as fs from 'fs';
 import { randomBytes } from 'crypto';
@@ -5,6 +6,7 @@ import { getProjectRoot } from '../../core/config/ProjectPaths';
 import { AdminConfigStore } from '../../services/admin/AdminConfigStore';
 import { AdminClipStore } from '../../services/admin/AdminClipStore';
 import { AdminJobs, createCommandRunner } from '../../services/admin/AdminJobs';
+import { AdminQwenCheck, qwenRunner } from '../../services/admin/AdminQwenCheck';
 import { createAdminServer } from '../../services/admin/AdminServer';
 import { readJson } from '../../services/admin/AdminFiles';
 import { AdminQueries } from '../../services/live-vote/question-lab/AdminQueries';
@@ -64,7 +66,7 @@ export function startAdminService(): void {
   const titles = new AdminTitles(path.join(root, 'data/runtime/admin/title-choices'), clips, jobs, async prompt => {
     await ConfigProvider.initialize({ configPath: path.join(root, 'config/production.json') });
     return new AITextGenerator().generateText(prompt, { temperature: 0.6, maxTokens: 1800, timeout: 120000 });
-  });
+  }, () => readTitlePairs(path.join(root, 'data/runtime')));
   const bilibiliLogin = new AdminBilibiliLogin(configs, root);
   const commentReplies = new AdminCommentReplies(root);
   const commentFeedback = new AdminCommentFeedback(root);
@@ -84,7 +86,9 @@ export function startAdminService(): void {
   const suiButtons = new AdminSuiButton(root, buttonWorkspace, buttonOutput);
   const buttonRepo = path.resolve(process.env.SUI_BUTTON_REPO_ROOT || 'D:/workspace/external/suiji-sui-button');
   const suiButtonCatalog = new AdminSuiButtonCatalog(buttonRepo, path.join(root, 'data/runtime/admin/sui-button-waveforms'));
-  const app = createAdminServer({ configs, clips, jobs, queries, sourceMedia, feedback, covers, titles, bilibiliLogin, commentReplies, commentFeedback, qqRecords, qqChat, qqKnowledge, campaignCandidates, campaignFeedback, asr, clipProgress, aiVideoQueue, suiButtons, suiButtonCatalog }, fs.readFileSync(tokenFile, 'utf8').trim());
+  const qwen = new AdminQwenCheck(path.join(root, 'data/runtime/admin/qwen-checks'), clips, jobs,
+    qwenRunner(root, () => readJson(path.join(root, 'config/production.json'), {}).audio?.ffmpeg?.path || 'ffmpeg'));
+  const app = createAdminServer({ qwen, configs, clips, jobs, queries, sourceMedia, feedback, covers, titles, bilibiliLogin, commentReplies, commentFeedback, qqRecords, qqChat, qqKnowledge, campaignCandidates, campaignFeedback, asr, clipProgress, aiVideoQueue, suiButtons, suiButtonCatalog }, fs.readFileSync(tokenFile, 'utf8').trim());
   const port = Number(process.env.ADMIN_PORT || 15127);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('ADMIN_PORT 无效');
   const server = app.listen(port, '127.0.0.1', () => console.log(`管理 API: http://127.0.0.1:${port}`));

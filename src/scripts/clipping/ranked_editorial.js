@@ -225,6 +225,23 @@ async function rankThenEdit(candidates, parsed, danmaku, info, config, rootConfi
     const picked = candidates.filter(c => selectedById.has(String(c.index)))
         .map(candidate => ({ ...candidate, globalSelection: selectedById.get(String(candidate.index)) }))
         .sort((a, b) => a.start - b.start);
+    const suiPrecision = String(info?.roomId) === '25788785' && config.editorialStyles?.enabled === true
+        && config.editorialStyles.mode === 'precision' && !config.campaignContentGate;
+    const titleGuidance = new Map();
+    if (suiPrecision) {
+        diagnostics.ranking.callbackChecks = require('../workflow-runtime').loadWorkflow('clipping/editComparison')
+            .suiCallbackChecks(picked, parsed.segments);
+        const memory = require('../workflow-runtime').loadWorkflow('clipping/titleMemoryRuntime');
+        const pairs = info.selectionCacheDirectory && picked.length
+            ? await memory.readTitlePairs(path.resolve(__dirname, '../../../data/runtime')) : [];
+        const now = Date.now();
+        for (const candidate of picked) {
+            const speech = parsed.segments.filter(c => c.start >= candidate.start && c.end <= candidate.end)
+                .map(c => c.text).join('\n');
+            const taste = memory.titleTaste(pairs, { topic: candidate.globalSelection.topic || '', speech, now });
+            titleGuidance.set(candidate.index, { candidateIndex: candidate.index, ...memory.titleHints(taste) });
+        }
+    }
     const batchSize = Math.max(1, Math.min(6, Number(config.ai.rankThenEdit?.detailBatchSize) || 3));
     const groups = [];
     for (let i = 0; i < picked.length; i += batchSize) groups.push(picked.slice(i, i + batchSize));
@@ -237,7 +254,9 @@ async function rankThenEdit(candidates, parsed, danmaku, info, config, rootConfi
             const index = next++, group = groups[index];
             const startedAt = performance.now();
             const local = { errors: [], requests: [] };
-            const detailed = await refine(group, parsed, danmaku, info, { ...config, maxClips: group.length }, rootConfig,
+            const detailed = await refine(group, parsed, danmaku, info, { ...config, maxClips: group.length,
+                ...(suiPrecision ? { suiCallbackChecks: diagnostics.ranking.callbackChecks,
+                    suiTitleHints: group.map(c => titleGuidance.get(c.index)) } : {}) }, rootConfig,
                 local, streamerName, { phase: `detail-${index + 1}`, selectedOnly: true });
             results[index] = detailed.map(clip => ({ ...clip, score: selectedById.get(String(clip.candidateIndex)).score,
                 globalSelection: selectedById.get(String(clip.candidateIndex)) }));

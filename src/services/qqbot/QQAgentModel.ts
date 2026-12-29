@@ -1,3 +1,4 @@
+import { MODEL_CALL_TIMEOUT_MS } from '../live-vote/questions/QueryTiming';
 import fetch from 'node-fetch';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { Model, ModelRequest, ModelResponse, Usage, protocol } from '@openai/agents-core';
@@ -34,7 +35,7 @@ function chatMessages(request: ModelRequest): ChatMessage[] {
 export function createQQAgentModel(settings: ReturnType<typeof questionProviderSettings>, signal: AbortSignal,
   transport = fetch, observe?: (delta: Pick<Usage, 'requests' | 'inputTokens' | 'outputTokens'>) => void,
   recordCall?: (call: QQModelCall) => void | Promise<void>, allowEvidenceBytes?: (bytes: number) => void,
-  imagePreviews?: () => readonly Buffer[], sharedBudget?: QQModelBudget, terminalToolNames: readonly string[] = [], answerModel = QQ_MODEL): Model {
+  imagePreviews?: () => readonly Buffer[], sharedBudget?: QQModelBudget, terminalToolNames: readonly string[] = [], answerModel: string = QQ_MODEL): Model {
   const agent = settings.proxy ? new HttpsProxyAgent(settings.proxy) : undefined;
   const budget = sharedBudget || { reserved: 0, turns: 0 };
   let previewSources: readonly Buffer[] | undefined, planningPreviews: readonly Buffer[] = [];
@@ -103,7 +104,7 @@ export function createQQAgentModel(settings: ReturnType<typeof questionProviderS
         await recordCall?.(call);
         stage = 'model_http';
         signal.throwIfAborted();
-        const response = await transport(settings.url, { method: 'POST', redirect: 'error', timeout: QQ_LIMITS.timeoutMs,
+        const response = await transport(settings.url, { method: 'POST', redirect: 'error', timeout: MODEL_CALL_TIMEOUT_MS,
           size: 64 * 1024, signal: (request.signal || signal) as any, agent,
           headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         if (Number.isInteger(response.status)) call.httpStatus = response.status;

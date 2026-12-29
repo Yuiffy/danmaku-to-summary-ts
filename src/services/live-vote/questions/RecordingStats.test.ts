@@ -19,7 +19,7 @@ test('respects explicit alternate models and keeps unrelated requests on their o
   expect(investigationModel('岁己上次玩什么游戏', 'custom')).toBe('custom');
 });
 
-test('a failed generation can only recover cited literal counts, not inferred claims or model-supplied terms', () => {
+test('the legacy count formatter accepts only cited literal counts', () => {
   const room = { kind: 'subtitle', fromDate: '2026-12-01', toDate: '2026-12-01', scanned: 2,
     ranking: [{ term: '谢谢', occurrences: 3 }], hits: [{ evidenceId: 'ev1' }] };
   expect(verifiedCount({ rooms: [room] }, '字幕谢谢几次')?.answer).toContain('字面出现3次');

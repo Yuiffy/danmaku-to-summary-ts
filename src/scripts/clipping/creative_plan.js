@@ -412,6 +412,9 @@ function speedBadgeFont() {
 function speedBadgeFilter(plan, height, font = speedBadgeFont()) {
     if (!plan.timeline) return '';
     const badges = require('./creative_timeline').speedBadges(plan.timeline);
+    if (plan.timeline.showSourceGaps === true) {
+        badges.push(...require('../workflow-runtime').loadWorkflow('clipping/editComparison').sourceGapBadges(plan.timeline));
+    }
     if (!badges.length || !font) return '';
     const size = Math.max(16, Math.round(height * .038)), pad = Math.max(6, Math.round(size * .34));
     const margin = Math.round(height * .05);

@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { archiveQQLearning } from '../../services/qqbot/QQLearningArchive';
 import { setTimeout as sleep } from 'timers/promises';
 import { readJsonObject } from '../../core/config/ConfigLayers';
 import { getProjectRoot } from '../../core/config/ProjectPaths';
@@ -20,6 +21,7 @@ import { validateQQImageConfig } from '../../services/qqbot/QQImagePolicy';
 import { QQImageInputs } from '../../services/qqbot/QQImageInputs';
 import { QQRecentImages } from '../../services/qqbot/QQRecentImages';
 import { createQQImageTools } from '../../services/qqbot/QQImageTools';
+import { createQQMangaSearch } from '../../services/qqbot/QQMangaSearch';
 import { withQQImageTaskTools } from '../../services/qqbot/QQImageTaskTools';
 import { QQImageJobs } from '../../services/qqbot/QQImageJobs';
 import { findQQImageDuplicates, qqImageDuplicateMessage } from '../../services/qqbot/QQImageDuplicates';
@@ -35,7 +37,8 @@ import type { MediaFileType, MessageResponse } from '@tencent-connect/qqbot-node
 import type { QQImageResult } from '../../services/qqbot/QQImagePolicy';
 import type { QQRequest } from '../../services/qqbot/QQPolicy';
 import { QQVideoQueue, qqVideoProcess } from '../../services/qqbot/QQVideoQueue';
-import { qqMediaQuota } from '../../services/qqbot/QQMediaQuota';
+import { qqMediaQuota, qqQuotaTool } from '../../services/qqbot/QQMediaQuota';
+import { watchQQResets } from './resetFeed';
 import { QQVideoInputError, QQVideoInputs } from '../../services/qqbot/QQVideoInputs';
 import { QQBilibiliInputs } from '../../services/qqbot/QQBilibiliInputs';
 import { createQQVideoTools, mergeQQMediaTools } from '../../services/qqbot/QQVideoTools';
@@ -158,6 +161,7 @@ export async function runQQBot(args: string[]): Promise<void> {
   const state = await store.open();
   if (state.paused) { await store.close(); process.exitCode = 2; console.info('QQ replies paused; inspect --status before an explicit --resume.'); return; }
   let stopping = false;
+  let stopResets: (() => void) | undefined;
   let bot: InstanceType<typeof QQBot> | undefined;
   let worker: QQWorker | undefined;
   let imageJobs: QQImageJobs | undefined;
@@ -214,6 +218,10 @@ export async function runQQBot(args: string[]): Promise<void> {
       await imageJobs.open();
     }
     const workerConfig = config.images?.enabled ? { ...config, images: { ...config.images, characters } } : config;
+    if (workerConfig.images?.enabled && workerConfig.images.autoResetBonus) {
+      delete workerConfig.images.resetNotice;
+      stopResets = watchQQResets(workerConfig.images);
+    }
     const replyIO = { now: Date.now, sleep: (ms: number) => sleep(ms), stopping: () => stopping,
       save: (value: QQState) => store.save(value), record: (request: QQRequest, update: import('../../services/qqbot/QQRecords').QQRecordUpdate) => records.write(request, update) };
     worker = new QQWorker(workerConfig, state, { now: Date.now, save: value => store.save(value), record: (request, update) => records.write(request, update),
@@ -231,13 +239,17 @@ export async function runQQBot(args: string[]): Promise<void> {
       },
       resolveImageQuote: request => recentImages.resolveQuote(request),
       semanticMediaRouting: !!(config.images?.enabled || videoConfig?.enabled),
-      acknowledge: (request, text) => sendQQProgress(request, text, state, { ...replyIO,
+      acknowledge: (request, text, signal) => sendQQProgress(request, text, state, { ...replyIO,
+        stopping: () => stopping || !!signal?.aborted,
         send: answer => sendQQReply(bot!, request, answer, undefined, sendReceipt => report({
           event: 'qq_send_receipt', requestId: request.key, scope: request.scope, sendReceipt })),
         report: event => report({ event, requestId: request.key, scope: request.scope }) }),
-      answer: async (request, signal, executeImage, imageTasks, mediaReady) => {
-        const quota = await qqMediaQuota(request, config, state, videoQueue, Date.now(), signal);
-        if (quota) return { text: quota, tokens: 1 };
+      answer: async (request, signal, executeImage, imageTasks, mediaReady, queryProgress) => {
+        const archived = await archiveQQLearning(root, appId, request, () => imageInputs.load(request, signal));
+        if (archived) {
+          request.learningArchive = archived;
+          report({ event: 'qq_learning_' + archived, requestId: request.key });
+        }
         if (request.bilibiliInput && /^(?:请|帮我|给我|麻烦)*\s*(?:查看|读取|提取|下载|获取|看看)(?:这(?:条|个|段))?(?:B站|视频|B站视频)?(?:的)?字幕[。？?！!]?$/iu.test(request.text)) {
           let text: string;
           try { text = await biliInputs.subtitlePreview(request, signal); }
@@ -276,7 +288,7 @@ export async function runQQBot(args: string[]): Promise<void> {
             () => imageInputs.load(request, signal), executeImage || (async () => ({ status: 'blocked' as const, message: '图片功能未启用。' })),
             count => report({ event: 'qq_image_sources_loaded', requestId: request.key, scope: request.scope, imageSourceCount: count }), result => {
               imageToolMessage = result.status === 'blocked' || result.status === 'failed' ? result.message : undefined;
-            }, recentImages.forRequest(request, signal)) : undefined;
+            }, recentImages.forRequest(request, signal), createQQMangaSearch(signal)) : undefined;
           const videoTools = videoQueue && videoConfig ? createQQVideoTools(request, videoConfig, videoQueue, signal, delivery => {
             videoMessage = delivery.message; video = delivery.video; videoReview = delivery.status === 'draft';
           }) : undefined;
@@ -286,10 +298,11 @@ export async function runQQBot(args: string[]): Promise<void> {
         const answer = createQQAnswerer(settings, knowledge, undefined, async (question, agent) => {
           tokens = Math.min(QQ_LIMITS.reservation, Math.max(1, agent.inputTokens + agent.outputTokens));
           report({ event: 'qq_agent_trace', requestId: question.key, scope: question.scope, agent });
-          await records.write(question, { status: 'generating', agent });
-        }, mediaReady || request.videoFrame ? routeMedia : buildMediaTools(), chatArchive, localKnowledge, characters, stockMemory);
+          if (state.receipts[question.key]?.status === 'generating') await records.write(question, { status: 'generating', agent });
+        }, mediaReady || request.videoFrame ? routeMedia : buildMediaTools(), chatArchive, localKnowledge, characters, stockMemory,
+        qqQuotaTool(query => qqMediaQuota(request, workerConfig, state, videoQueue, Date.now(), signal, query)));
         let generatedAnswer: string;
-        try { generatedAnswer = await answer(request, signal); }
+        try { generatedAnswer = await answer(request, signal, queryProgress); }
         catch (error) {
           if ((!videoMessage && !reference) || qqDiagnostic(error, 'agent_run', 'unexpected', signal).code === 'record_failed') throw error;
           generatedAnswer = videoMessage || reference!.text;
@@ -356,7 +369,7 @@ export async function runQQBot(args: string[]): Promise<void> {
     if (state.paused) process.exitCode = 2;
     else if (!stopping) throw new Error('QQ gateway stopped unexpectedly');
   } finally {
-    stop(); await worker?.idle(); await imageJobs?.close(); localKnowledge?.close();
+    stopResets?.(); stop(); await worker?.idle(); await imageJobs?.close(); localKnowledge?.close();
     process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); process.removeListener('message', onMessage);
     await store.close();
   }

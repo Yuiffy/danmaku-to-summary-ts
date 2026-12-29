@@ -102,6 +102,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
     const settings = config.enhancements, creativeOptions = { ...(clip.topicEditPlan
         ? { ...settings.creative, style: 'compact' } : settings.creative),
         ...(options.creativeNoMusic === true || contentOnly ? { music: false } : {}),
+        ...(options.creativeOriginalPace === true ? { style: 'compact', soundEffects: false, variety: false, music: false, danmakuRequired: false } : {}),
         ...(contentOnly ? { style: 'compact', variety: false } : {}) };
     // Enlarging the chat column is opt-in: a quoted line reads better as a danmaku
     // flythrough or bubble, so it only turns on when the operator asks for it by name.
@@ -120,11 +121,17 @@ async function runCreativeAttempt(baseline, context, dependencies) {
     if (radioDanmakuSettings) creativeOptions.danmakuRequired = false;
     if (contentOnly) creativeOptions.danmakuRequired = false;
     const noSticker = options.creativeNoSticker === true;
-    const operatorEffectFilter = draft => {
+    const operatorEffectFilter = (draft, moments, chatByMoment) => {
         if (!draft || !Array.isArray(draft.effects)) return draft;
         const effects = draft.effects.map(row => {
             const next = { ...row };
             if (noSticker) delete next.sticker;
+            if (options.creativeOriginalPace === true) {
+                delete next.sound;
+                const moment = moments.find(m => m.id === row.momentId);
+                if (next.danmaku) next.danmaku = loadWorkflow('clipping/editComparison').suiQuotedComment(
+                    next.danmaku, Object.hasOwn(chatByMoment, row.momentId) ? chatByMoment[row.momentId] : [], moment?.end - moment?.start);
+            }
             if (radioDanmakuSettings) delete next.danmaku;
             return next;
         }).filter(row => row.zoom || row.faceInset || row.focusInset || row.sticker || row.danmaku || row.filter || row.sound);
@@ -209,7 +216,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
         const sourceIdentity = () => require('./creative_source_expansion').creativeSourceIdentity(source, options);
         const sourceId = await sourceIdentity();
         if (baseline.sourceExpansion && baseline.sourceExpansion.sourceId !== sourceId) throw new Error('Creative expanded source changed');
-        const loadedAssets = loadCreativeAssets(settings.creative);
+        const loadedAssets = options.creativeOriginalPace === true ? { assets: {}, unavailable: [] } : loadCreativeAssets(settings.creative);
         assets = loadedAssets.assets;
         history.push({ stage: 'assets', available: Object.keys(assets), unavailable: loadedAssets.unavailable });
         const sourceDuration = baseline.window.end - baseline.window.start;
@@ -333,10 +340,11 @@ async function runCreativeAttempt(baseline, context, dependencies) {
             + 'faceInset.x/y是自由摆放时的左上角坐标，直径0.28–0.46且y+diameter<=0.84；原位模式由程序按配置增大并允许圆框出屏，只需完整保留眼睛嘴部下巴，不要强行把整个圆圈塞回画内露出黑色补边。必须clearOfAction=true，避开角色、路线、HUD。'
             + 'focusInset只用于原画面上的物体、操作细节或人物：target=detail/person/avatar，shape=rectangle或circle，placement=source，sourceBox为真实目标框；rectangle填magnification=1.2–3，circle填diameter=0.28–0.46，clearOfAction=true。'
             + '不要放大聊天/弹幕列：一次框住三条弹幕看不出重点，战斗中还会挡住游戏画面，这会直接被校验拒绝。'
-            + '弹幕改用danmaku逐条引用：{"text":"原话","style":"scroll"或"bubble","y":0.16,"size":1}，text必须逐字来自输入audience里已有的聊天内容，不能改写或自己编。'
-            + 'scroll是弹幕横穿画面（适合吐槽、刷屏、观众反应，一条一次）；bubble是带深色圆角底的气泡停在画面上方（适合一句关键吐槽，位置更稳）。同一节点只讲一条弹幕，不要把三四条堆在一起。'
-            + '观众有相关弹幕时就要用一条：不要因为「不放大弹幕」而整段不引用弹幕——用户要的是逐条滚动/气泡，不是放大聊天列。'
-            + '输入里的 chatByMoment 是每个节点附近真实的观众聊天，从中挑一条逐字复制进 danmaku.text；每个节点都要给一条，没有相关弹幕才省略。'
+            + (options.creativeOriginalPace ? '弹幕只用固定气泡。只在确实接梗时，从本节点的chatByMoment逐字引用一条不超过16字的完整短句，style="bubble"，size=1，y=0.06–0.45，避开脸和操作。无合适短句则留空。'
+                : '弹幕改用danmaku逐条引用：{"text":"原话","style":"scroll"或"bubble","y":0.16,"size":1}，text必须逐字来自输入audience里已有的聊天内容，不能改写或自己编。'
+                + 'scroll是弹幕横穿画面（适合吐槽、刷屏、观众反应，一条一次）；bubble是带深色圆角底的气泡停在画面上方（适合一句关键吐槽，位置更稳）。同一节点只讲一条弹幕，不要把三四条堆在一起。'
+                + '观众有相关弹幕时就要用一条：不要因为「不放大弹幕」而整段不引用弹幕——用户要的是逐条滚动/气泡，不是放大聊天列。'
+                + '输入里的 chatByMoment 是每个节点附近真实的观众聊天，从中挑一条逐字复制进 danmaku.text；每个节点都要给一条，没有相关弹幕才省略。')
             + (limits.danmakuRequired ? '本次明确要求逐条弹幕：每个节点都要给出effect，且凡是 chatByMoment 里还有候选的节点，danmaku 不能为 null，否则校验直接拒绝。'
                 + '同时挑2–3个三帧都能看清脸的节点加faceInset圆窗，让这一版同时有弹幕和表情两类表达，避免被variety拒绝。' : '')
             + (noDanmaku.length ? `运营指定这些区间（本片秒）不放弹幕卡：${JSON.stringify(noDanmaku.map(([from, to]) => [Math.round(from * 10) / 10, Math.round(to * 10) / 10]))}。落在区间内的节点 chatByMoment 已清空，danmaku 必须为 null，也不要从全局audience里给它引弹幕。` : '')
@@ -348,26 +356,28 @@ async function runCreativeAttempt(baseline, context, dependencies) {
             + '无放大但有反应贴纸时，可用sticker.anchorBox引用当前关联主体，程序会把贴纸靠近它排放，不能遮挡主体本身。'
             + 'anchorBox要框真人/立绘的脸：有眼睛、嘴和下巴，宽高比接近竖长的脸；右下角时间戳只显示数字、弹幕栏只有文字、血条是横条，都不是人物，框到它们会把贴纸放到空景里。'
             + (profile ? `内容策略=${JSON.stringify(profile)}；不允许笑声/音乐时不要强加。` : '')
-            + (settings.creative?.laughAssets?.length ? `可用笑声轮换池=${settings.creative.laughAssets.join(',')}，按反应强弱选择intensity=light/medium/big；程序避免相邻重复并先用未使用的真实片段。` : settings.creative?.laughAsset ? `本批罐头笑声使用 ${settings.creative.laughAsset}。` : '')
-            + '罐头笑声须在完整笑话、最后一字和紧接的收尾说完后立刻开始；允许最多0.08秒的尾字重合，不能抢在铺垫、数字或后半句之前。不要把字幕拆分点当句尾。后续问答保留自然停顿，短暂留白比急着接下一句更合适。'
+            + (options.creativeOriginalPace ? '只选完整可读的现场弹幕，保留原声。不要贴纸、音效、配乐或额外笑声。' : settings.creative?.laughAssets?.length ? `可用笑声轮换池=${settings.creative.laughAssets.join(',')}，按反应强弱选择intensity=light/medium/big；程序避免相邻重复并先用未使用的真实片段。` : settings.creative?.laughAsset ? `本批罐头笑声使用 ${settings.creative.laughAsset}。` : '')
+            + (options.creativeOriginalPace ? '' : '罐头笑声须在完整笑话、最后一字和紧接的收尾说完后立刻开始；允许最多0.08秒的尾字重合，不能抢在铺垫、数字或后半句之前。不要把字幕拆分点当句尾。后续问答保留自然停顿，短暂留白比急着接下一句更合适。')
             + (limits.variety && !compact ? '本版需要明确的剪辑表达，不能全部只有1.15倍轻微放大。适合时用1.6–2.2倍大特写与回全景，挑合适的实体贴图/音效/滤镜建立变化。至少两种有依据的效果类型，允许单独音效；不要每处都叠全部效果。黑白用于自嘲/愣住，cold用于疑惑，warm用于轻松强调，vignette用于短暂强调。' : '')
             + `zoom.scale=1.15..${limits.maxZoom}；sticker.x=0.1..0.9，y=0.12..0.65（填了anchorBox后x可到0.98、y可到0.85），width=0.08..0.30（画面宽度占比），motion=static/pop/slide。`
             + `基础sticker=${JSON.stringify(STICKERS)}（仅字形符号）；形象/表情贴纸一律从可用实际素材里选ID，不要用字符拼形状；基础sound=${limits.soundEffects ? JSON.stringify(Object.keys(SOUNDS)) : '只能null'}；filter=${limits.filters ? JSON.stringify(Object.keys(FILTERS)) : '只能null'}。`
             + `可用实际素材=${JSON.stringify(assetChoices(assets))}。${assetSheet ? '最后一张图是贴纸素材索引，不是直播证据。' : ''}`
             + '返回 {"effects":[{"momentId":"M1","frameIds":["M1F0","M1F1","M1F2"],"visualConfirmed":true,"reason":"画面依据",'
             + '"zoom":{"scale":1.8,"x":0.5,"y":0.4,"target":"avatar","safeToCrop":true},'
-            + '"danmaku":{"text":"大姐你走反了","style":"scroll","y":0.18,"size":1},'
+            + `"danmaku":{"text":"大姐你走反了","style":"${options.creativeOriginalPace ? 'bubble' : 'scroll'}","y":0.18,"size":1},`
             + '"sticker":{"id":"question","x":0.2,"y":0.2,"width":0.2,"motion":"pop","clearOfSubject":true},'
             + '"sound":{"id":"pop","offsetSeconds":0.2,"levelDb":-10},"filter":null}]}。'
             + '若需要保留主画面，将zoom设null，改填"faceInset":{"sourceBox":{"x":0.75,"y":0.82,"width":0.10,"height":0.17},"x":0.74,"y":0.3,"diameter":0.4,"clearOfAction":true}，实际位置必须从画面核对，不照抄示例。'
+            + (options.creativeOriginalPace ? '此版 sound 和 sticker 必须为 null。' : '')
             + '不需要的效果设null；每处至少一个画面或声音效果；无合适时刻可返回空数组。\n'
             + JSON.stringify({ profile, resolution: { width: sourceResolution.width, height: sourceResolution.height }, moments, frames: frameMap, speech,
                 chatByMoment,
                 audience: audience.slice(0, 400).map(row => ({ time: Math.round(row.time * 100) / 100, text: String(row.text).slice(0, 40) })) });
         const visualPages = await contactPages(sourceStrips, moments.map(row => row.id), 'source-page');
         const visuals = [...visualPages, ...(assetSheet ? [assetSheet] : [])];
-        const preferredLaugh = draft => rotateLaughter(draft, assets, settings.creative, moments, profile);
-        let raw = contentOnly ? { effects: [] } : preferredLaugh(operatorEffectFilter(await request('visual-plan', 'effects', prompt, visuals))), plan;
+        const preferredLaugh = draft => options.creativeOriginalPace === true ? draft : rotateLaughter(draft, assets, settings.creative, moments, profile);
+        const visualDraft = draft => preferredLaugh(operatorEffectFilter(draft, moments, chatByMoment));
+        let raw = contentOnly ? { effects: [] } : visualDraft(await request('visual-plan', 'effects', prompt, visuals)), plan;
         const { prepareCreativeDraft, shouldConvertAvatarZoom } = require('./creative_preflight');
         const validateDraft = draft => prepareCreativeDraft(draft, { moments, sourceId, duration, settings: limits, assets,
             resolution: sourceResolution, subtitleAss, subtitleStyle,
@@ -377,9 +387,9 @@ async function runCreativeAttempt(baseline, context, dependencies) {
             catch (error) {
                 if (attempt === 2) throw error;
                 history.push({ stage: 'plan_repair', attempt: attempt + 1, reason: error.message });
-                raw = preferredLaugh(operatorEffectFilter(await request(attempt === 0 ? 'visual-plan-repair' : 'visual-plan-repair-2', 'effects', prompt
+                raw = visualDraft(await request(attempt === 0 ? 'visual-plan-repair' : 'visual-plan-repair-2', 'effects', prompt
                     + '\n一次修复列出的所有节点，保留有效节点和完整故事。圆窗尺寸达不到倍率或放不下字幕时，改用三帧已确认安全的全屏zoom，或删除该圆窗、保留该节点其他安全效果；不能裁切时设zoom=null。必要时省略该节点，不要整条放弃。禁止仅为通过校验缩小真实脸框或改安全标记。具体问题：'
-                    + error.message + '\n上次输出：' + JSON.stringify(raw), visuals)));
+                    + error.message + '\n上次输出：' + JSON.stringify(raw), visuals));
             }
         }
         const needsInset = row => shouldConvertAvatarZoom(row, limits, profile, sourceResolution);
@@ -553,7 +563,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
             // time instead of inserting silence.
             history.push({ stage: 'laughter_timing_skipped', reason: 'accelerated_timeline' });
         }
-        if (compact && typeof reaction.planLaughterTiming === 'function' && !timeline?.speedWindows?.length) {
+        if (compact && !options.creativeOriginalPace && typeof reaction.planLaughterTiming === 'function' && !timeline?.speedWindows?.length) {
             const timed = reaction.planLaughterTiming(plan, speech, assets, profile);
             if (timed.changes.length) {
                 plan = timed.plan;
@@ -587,7 +597,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
             const mediaPath = path.join(directory, `${name}.creative.mp4`);
             const mediaReview = await require('./creative_media_review').renderAndAuditCreative(plan, {
                 history,
-                forceAudioAudit: Boolean(baseline.candidateBundle) || contentOnly || (timeline?.keep?.length || 0) > 1,
+                forceAudioAudit: Boolean(baseline.candidateBundle) || contentOnly || options.creativeOriginalPace === true || (timeline?.keep?.length || 0) > 1,
                 render: checkedPlan => withMedia(mediaProfile => topic.cutClipMedia(source, baseline.window, renderSrt, mediaPath,
                     { ...mediaConfig(mediaProfile), creativePlan: checkedPlan, creativeSettings: limits, creativeAssets: assets,
                         burnSubtitles: true, twoStageSubtitleBurn: true, twoStageMode: 'copy', preserveCoverSource: false,

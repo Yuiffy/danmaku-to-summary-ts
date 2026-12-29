@@ -1,5 +1,31 @@
 # 精剪流程与实验模式
 
+## 已完成精切的 Web 登记
+
+`npm run clips:register -- --input "待审文件或成片目录" --apply` 只登记待审编号。
+省略 `--apply` 可只检查。[多视角顺切](cross-room-collab-clips.md#web-待审成片)直接给成片目录。
+单源本地精切给 `mode: "local_review"` 的待审 JSON。首次登记时，工具从已验证的
+`.edl.json`、`.verification.json` 和 `SHA256SUMS.txt` 读取镜头、时间线、原片、时长、
+封面和封面文字。路径可以相对于待审 JSON。视频和烧录字幕与剪辑单同名时，
+只需保留下面这些信息。视频和字幕使用其他文件名时在 `output` 补充 `mediaPath`、
+`srtPath`。明确保存的值必须和原始导出相符。
+
+```json
+{
+  "mode": "local_review",
+  "edlPath": "cut.edl.json",
+  "source": { "srtPath": "../原片.srt", "xmlPath": "../原片.xml" },
+  "output": { "burnedSubtitles": true },
+  "copy": { "title": "队友回头才发现只剩自己", "description": "队友转身去找人，两边刚好走岔了。" }
+}
+```
+
+示例对应同目录的 `cut.mp4`、`cut.srt`、`cut_cover.jpg`、`cut.verification.json`
+和上级目录的 `SHA256SUMS.txt`。只有字幕确已烧录才能声明 `burnedSubtitles`。
+省略标签时自动使用已有主播名（如有）和“直播切片”，可在 Web 核对时调整。
+原录播为 DDTV 标准文件名时自动读取房间号，其他命名请在顶层提供 `roomId`。
+缺少原始证据时不能凭现有视频补签，已在 Web 登记的候选仍使用原编号处理反馈。
+
 ## 视频图版辅助取证
 
 [dsh-video-storyboard](https://github.com/SAOS-3624/dsh-video-storyboard) 的场景检测、

@@ -764,6 +764,7 @@ export interface GenerationModeConfig {
 }
 
 export interface AIConfig {
+  streamerMemory?: { enabled: boolean; streamerIds: string[]; model?: string; file?: string };
   itineraryMemory?: {
     enabled: boolean;
     scope: 'selected' | 'all';
@@ -1070,6 +1071,7 @@ export interface MonitoringConfig {
 
 // 应用基础配置
 export interface AppConfig {
+  recordingEvents?: import('../media/RecordingEvent').RecordingEvent[];
   app: {
     name: string;
     version: string;

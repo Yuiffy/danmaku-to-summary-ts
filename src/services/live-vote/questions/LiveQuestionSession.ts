@@ -1,3 +1,4 @@
+import { QueryProgress, queryMessage } from './QueryTiming';
 import { VoteDanmaku } from '../VoteSession';
 import {
   busyQuestionMessage, formatQuestionAnswerParts, LiveQuestionConfig, parseLiveQuestion,
@@ -81,7 +82,15 @@ export class LiveQuestionSession {
       this.hourlyStarts.push(now);
     }
     const current = () => !this.stopped && task.valid && task.isRoomCurrent();
-    this.announce(task.request.roomId, receivedQuestionMessage(question, this.maxChars), current);
+    let notified = false;
+    const started = Date.now();
+    const progress: QueryProgress = async notice => {
+      if (notified || !current() || this.active !== task ||
+          Date.now() - started + notice.seconds * 1000 >= this.limits.timeoutMs) return;
+      notified = true;
+      await this.announce(task.request.roomId, queryMessage(notice, this.maxChars), () => current() && this.active === task);
+    };
+    this.announce(task.request.roomId, receivedQuestionMessage(question, this.maxChars), () => current() && !notified);
     const timeout = setTimeout(() => {
       if (current()) this.announce(task.request.roomId, '这次查询超时了，请稍后再问。', () => !this.stopped && task.isRoomCurrent());
       task.valid = false;
@@ -92,7 +101,7 @@ export class LiveQuestionSession {
       // Keep the hint out of the publication request and its idempotency key.
       return this.answer(followUp ? { ...task.request, previousRecording: {
         question: previous.question, date: previous.date
-      } } : task.request, task.controller.signal);
+      } } : task.request, task.controller.signal, progress);
     }).then(async result => {
       if (!result || !current()) return;
       clearTimeout(timeout);

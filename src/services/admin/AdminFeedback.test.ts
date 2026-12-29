@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { createHash } from 'node:crypto';
 import * as os from 'os';
 import * as path from 'path';
 import request from 'supertest';
@@ -613,6 +614,59 @@ it('applies an explicit title to an existing highlight-first video without rebui
   expect(f.run.mock.calls[0][0].args).toEqual(expect.arrayContaining(['--title', '用户手写的新标题', '--feedback-authorized']));
   expect(f.clips.detail('3354').title).toBe('用户手写的新标题');
   expect(readJson(f.metadataPath).window.duration).toBe(5.2);
+});
+
+function collabFixture() {
+  const f = fixture({}, undefined, true), metadata = readJson(f.metadataPath), registry = readJson(f.registryPath);
+  const sha256 = createHash('sha256').update(fs.readFileSync(f.srt)).digest('hex');
+  Object.assign(metadata, {
+    type: 'cross_room_collab', mode: 'cross_room_collab', duration: 2, source: { multiSource: true },
+    collab: { sha256: { srt: sha256 }, burnedSubtitles: { mode: 'burned', path: f.srt, sha256 } },
+    candidateSubtitles: { path: f.srt, sha256, revision: 1 }
+  });
+  delete metadata.output.srtPath;
+  Object.assign(registry.clips['3354'], { srtPath: '', candidateSrtPath: f.srt, candidateSrtSha256: sha256 });
+  atomicJson(f.metadataPath, metadata);
+  atomicJson(f.registryPath, registry);
+  return f;
+}
+
+it('retries a manually titled multi-camera cut with burned subtitles and no second player track', async () => {
+  const f = collabFixture();
+  const body = { title: '拿着地图出发，怎么还多了一个葫芦？', description: '六个视角' };
+  const original = f.run.getMockImplementation()!;
+  f.run.mockImplementationOnce(async () => 2);
+  f.feedback.submit('3354', { ...f.input('投'), ...body });
+  await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')?.status).toBe('failed');
+  f.run.mockImplementation(async (command, output) => {
+    if (command.action === 'approve-review') {
+      const metadata = readJson(f.metadataPath);
+      Object.assign(metadata.output, { srtPath: f.srt, burnedSubtitles: true });
+      atomicJson(f.metadataPath, metadata);
+    }
+    return original(command, output);
+  });
+  f.feedback.submit('3354', { ...f.input('投'), ...body });
+  await f.jobs.flush();
+  expect(f.run.mock.calls.map(([cmd]) => cmd.action)).toEqual(['approve-review', 'approve-review', 'enqueue']);
+  expect(f.run.mock.calls[1][0].args).toEqual(expect.arrayContaining(['--title', body.title, '--description', body.description, '--feedback-authorized']));
+  expect(f.clips.detail('3354')).toMatchObject({ title: body.title, mediaSubtitles: false });
+  expect(f.clips.asset('3354', 'subtitles')).toBe(f.srt);
+});
+
+it.each(['missing', 'edited', 'unbound', 'pending', 'ordinary'])('does not mistake a %s subtitle draft for a burned collab revision', async reason => {
+  const f = collabFixture(), m = readJson(f.metadataPath);
+  if (reason === 'missing') fs.unlinkSync(f.srt);
+  if (reason === 'edited') fs.appendFileSync(f.srt, '修改后的文字');
+  if (reason === 'unbound') delete m.collab.burnedSubtitles;
+  if (reason === 'pending') m.rebuildRequired = true;
+  if (reason === 'ordinary') m.type = m.mode = 'own_stream_fun_review';
+  atomicJson(f.metadataPath, m);
+  f.feedback.submit('3354', f.input('投'));
+  await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')?.status).toBe('failed');
+  expect(f.run).not.toHaveBeenCalled();
 });
 
 it('passes reviewed tags through the direct feedback approval path without rebuilding media', async () => {

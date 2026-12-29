@@ -39,6 +39,7 @@ export interface AdminAdapters {
   feedback?: AdminFeedback;
   covers?: AdminCoverPreview;
   titles?: AdminTitles;
+  qwen?: import('./AdminQwenCheck').AdminQwenCheck;
   bilibiliLogin?: AdminBilibiliLogin;
   commentReplies?: AdminCommentReplies;
   commentFeedback?: AdminCommentFeedback;
@@ -227,6 +228,9 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
     if (action === 'reject') { suiButtons().assertRevision(id, req.body?.revision); res.json({ task: suiButtons().reject(id, req.body.note) }); return; }
     throw new AdminError('按钮任务操作无效');
   });
+  const qwen = () => { if (!adapters.qwen) throw new AdminError('本地校对未配置', 503); return adapters.qwen; };
+  app.get('/clips/:id/qwen-check', (req, res) => res.json(qwen().view(req.params.id)));
+  app.post('/clips/:id/qwen-check', (req, res) => res.status(202).json(qwen().start(req.params.id, req.body?.revision)));
   const titles = () => { if (!adapters.titles) throw new AdminError('标题候选未配置', 503); return adapters.titles; };
   app.get('/title-stats', (_req, res) => res.json(titles().stats()));
   app.get('/clips/:id/titles', (req, res) => res.json(titles().view(req.params.id)));

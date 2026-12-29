@@ -1,3 +1,4 @@
+import { RECORDING_READ_TIMEOUT_MS } from './QueryTiming';
 import * as path from 'path';
 import { openingSignal } from './OpeningSignal';
 import { QuestionClue } from './QuestionPolicy';
@@ -145,7 +146,7 @@ export class RecordingBrowser {
     const result: BrowseResult = { recordings: [], total: files.length, nextOffset: input.offset + input.limit < files.length ? input.offset + input.limit : null, limited: this.io.limited() };
     // Keep evidence capacity for focused reads after a broad overview.
     const previewLimit = Math.min(input.cuesPerRecording, Math.max(1, Math.floor(128 / input.limit)));
-    const deadline = Date.now() + 30000;
+    const deadline = Date.now() + RECORDING_READ_TIMEOUT_MS;
     for (const file of files.slice(input.offset, input.offset + input.limit)) {
       this.io.checkAbort();
       if (Date.now() >= deadline) { result.limited = true; result.nextOffset = input.offset + result.recordings.length; break; }
@@ -174,7 +175,7 @@ export class RecordingBrowser {
     const files = input.recordingIds.map(id => this.sources.get(id));
     if (files.some(file => !file)) throw new Error('Unknown recording ID');
     const result: BrowseResult = { recordings: [], total: files.length, nextOffset: null, limited: this.io.limited() };
-    const deadline = Date.now() + 30000;
+    const deadline = Date.now() + RECORDING_READ_TIMEOUT_MS;
     for (const file of files) {
       this.io.checkAbort();
       if (Date.now() >= deadline) { result.limited = true; break; }

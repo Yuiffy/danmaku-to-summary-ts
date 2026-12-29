@@ -203,6 +203,10 @@ export class AdminFeedbackSession {
     this.update({ plan: { ...plan, ...(humanReview ? { reviewMode: 'human' } : {}) } });
     if (initial.category === 'clip') {
       const record = this.clips.record(this.id), metadata = this.clips.metadata(record);
+      const collab = this.clips.collabOutput(record, metadata);
+      if (collab && (plan.start !== undefined || plan.end !== undefined || plan.corrections?.length || plan.precision)) {
+        throw new AdminError('这条多视角成片需要按原剪辑时间线重制画面或字幕，意见已保存，未投稿');
+      }
       const tags: string[] = Array.isArray(this.edits.tags) ? [...this.edits.tags] : [...initial.tags];
       if (!this.edits.tags && tags.length > 10) {
         // Older feedback renders split compound game names. Restore only exact adjacent
@@ -222,13 +226,13 @@ export class AdminFeedbackSession {
       this.requestedTitle = copy.title as string;
       const sourceKind = plan.sourceKind || initial.evidence.sourceKind || (this.directFeedback ? 'live_speech' : undefined);
       if (!sourceKind && !record.pendingCut) throw new AdminError('需根据现有证据确认发言、转述或播放内容的归属');
-      if (humanReview || this.directFeedback && initial.media && !metadata.selectionRejection && !initial.pendingRebuild && !record.pendingCut
+      if (humanReview || collab && this.directFeedback || this.directFeedback && initial.media && !metadata.selectionRejection && !initial.pendingRebuild && !record.pendingCut
         && plan.start === undefined && !plan.corrections?.length
         // A title edit changes public copy and the reviewed cover, not video timing.
         // In particular, highlight-first subtitles use the composed timeline.
         && ['description', 'coverText'].every(key => !plan[key as keyof FeedbackPlan] || plan[key as keyof FeedbackPlan] === initial[key as keyof typeof initial])) {
         if (initial.pendingRebuild) throw new AdminError('存在待制作修订，不能批准旧成片；请先完成该修订');
-        if (!initial.media || !initial.mediaSubtitles || record.pendingCut) throw new AdminError('尚无完整成片可供人工确认；请先制作并核对');
+        if (!initial.media || (!initial.mediaSubtitles && !collab) || record.pendingCut) throw new AdminError('尚无完整成片可供人工确认；请先制作并核对');
         const approve = clipCommand(this.id, { action: 'approve-review', note: this.note, ...copy, sourceKind });
         if (this.directFeedback) approve.args.push('--feedback-authorized');
         await this.step(this.directFeedback ? '正在保存反馈直投授权' : '正在保存人工审核并校验成片', approve);

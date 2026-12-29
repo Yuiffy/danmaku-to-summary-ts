@@ -6,14 +6,16 @@ import sys
 import time
 from pathlib import Path
 try:
+    from . import clip_overlap_review
     from .clip_publication_duplicates import duplicate_errors
     from .clip_quality_policy import quality_errors
 except ImportError:
+    import clip_overlap_review
     from clip_publication_duplicates import duplicate_errors
     from clip_quality_policy import quality_errors
 
 
-def publication_errors(api, clips, registry=None, *, manual_enqueue=False):
+def publication_errors(api, clips, registry=None, *, manual_enqueue=False, job=None, accepted=None):
     registry = registry if registry is not None else api.load_json(api.REGISTRY_PATH, api.default_registry())
     def read_metadata(value):
         try:
@@ -24,9 +26,15 @@ def publication_errors(api, clips, registry=None, *, manual_enqueue=False):
     # The worker checks every finished artifact after rendering and before upload.
     quality_clips = [clip for clip in clips if not (manual_enqueue and
                      (clip.get('pendingCut') or clip.get('pendingRebuild')))]
-    return (title_errors(clips) + tag_errors(clips)
-            + duplicate_errors(clips, registry.get('clips', {}).values(), read_metadata)
-            + quality_policy_errors(api, quality_clips))
+    try:
+        pair = ((accepted['current']['id'], accepted['previous']['id']) if manual_enqueue and accepted
+                else clip_overlap_review.verify(api, registry, clips, job))
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        return [f'人工重合放行校验失败: {error}']
+    duplicates = duplicate_errors(clips, registry.get('clips', {}).values(), read_metadata, reviewed_pair=pair)
+    if duplicates and manual_enqueue and len(clips) == 1:
+        duplicates.append('确需另投不同剪法时，请核对已投原稿，在修改意见中填「允许与 #旧编号 重合：两版区别」，使用高级操作里的只入队投稿。')
+    return title_errors(clips) + tag_errors(clips) + duplicates + quality_policy_errors(api, quality_clips)
 
 
 def tag_errors(clips):
@@ -190,7 +198,12 @@ def enqueue(args: argparse.Namespace, api) -> int:
         print("[ERROR] --collection-section-id requires one JSON-backed clip and a positive ID", file=sys.stderr)
         return 2
     if args.dry_run:
-        errors = publication_errors(api, [registry['clips'][str(i)] for i in ids], registry, manual_enqueue=True)
+        try:
+            accepted = clip_overlap_review.requested(api, registry, ids, args)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"[ERROR] {error}", file=sys.stderr)
+            return 2
+        errors = publication_errors(api, [registry['clips'][str(i)] for i in ids], registry, manual_enqueue=True, accepted=accepted)
         if errors:
             print('[ERROR] ' + '; '.join(errors), file=sys.stderr)
             return 2
@@ -237,20 +250,22 @@ def enqueue(args: argparse.Namespace, api) -> int:
             )
             return 2
 
+        requested_ids = list(ids)
         active = api.clip_candidate_queue.active_ids(queue)
         ids = [clip_id for clip_id in ids if clip_id not in active]
         if not ids:
             print("[OK] requested IDs are already queued; no duplicate job created")
             return 0
         try:
-            errors = publication_errors(api, [registry['clips'][str(i)] for i in ids], registry, manual_enqueue=True)
+            accepted = clip_overlap_review.requested(api, registry, requested_ids, args)
+            errors = publication_errors(api, [registry['clips'][str(i)] for i in ids], registry, manual_enqueue=True, accepted=accepted)
             if errors:
                 raise ValueError('; '.join(errors))
             validate_saved_titles(api, registry, ids)
             snapshots = api.clip_candidate_queue.approve_for_queue(api, registry, ids, args.note,
                 getattr(args, "expected_candidate_drafts", None))
             validate_saved_titles(api, registry, ids)
-        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
             print(f"[ERROR] {error}", file=sys.stderr)
             return 2
 
@@ -276,6 +291,7 @@ def enqueue(args: argparse.Namespace, api) -> int:
             "batchSize": batch_size,
             "timeoutSeconds": timeout_seconds,
             "note": args.note or "",
+            **({"sourceOverlapReview": accepted} if accepted else {}),
             "collectionSectionId": collection_section_id,
             # ``--force`` explicitly authorizes re-submission, including when
             # Bilibili already has the same title.

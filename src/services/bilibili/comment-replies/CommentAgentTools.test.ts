@@ -173,3 +173,17 @@ test('successful model usage is summed across tool turns, while missing usage us
   const result = await runCommentModel(settings, transport as unknown as typeof fetch, [], signal(), io);
   expect(result.tokens).toBeGreaterThan(200); expect(result.tokens).toBeLessThanOrEqual(COMMENT_TOOL_LIMITS.tokenReservation);
 });
+
+test('a reduced second tool list rejects an unoffered call without executing it', async () => {
+  const io = sources(), execute = jest.fn();
+  io.questions = { scope: '', close: jest.fn(), tools: [{ name: 'search_web', description: '词'.repeat(7000),
+    parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }, execute }] };
+  const transport = jest.fn()
+    .mockResolvedValueOnce(response(null, [call('read_current_video', { focus: '取帧' })]))
+    .mockResolvedValueOnce(response(null, [call('search_web', {}, 'call_2')]));
+  await expect(runCommentModel(settings, transport, [{ role: 'user', content: 'a'.repeat(8000) }], signal(), io))
+    .rejects.toThrow('Invalid comment tool');
+  expect(JSON.parse(transport.mock.calls[0][1].body).tools.map((t: any) => t.function.name)).toContain('search_web');
+  expect(JSON.parse(transport.mock.calls[1][1].body).tools.map((t: any) => t.function.name)).toEqual(['read_current_video', 'read_project']);
+  expect(execute).not.toHaveBeenCalled();
+});

@@ -30,7 +30,7 @@
     "globalCooldownMs": 30000,
     "userCooldownMs": 120000,
     "noticeCooldownMs": 15000,
-    "timeoutMs": 90000,
+    "timeoutMs": 180000,
     "maxQuestionsPerHour": 20,
     "lexical": {
       "enabled": false,

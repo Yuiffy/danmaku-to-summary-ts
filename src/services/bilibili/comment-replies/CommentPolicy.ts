@@ -1,3 +1,4 @@
+import { QUESTION_TIMEOUT_MS } from '../../live-vote/questions/QueryTiming';
 export interface CommentReplyConfig {
   botUid: string;
   unlimitedUids: string[];
@@ -48,7 +49,7 @@ export const LIMITS = {
 export const QUOTA_NOTICE = '今日你的鹿饼聊天额度到达上限，请明天再来哦~';
 export const SAFETY_NOTICE = '鹿饼只能在这里聊聊天，不能执行命令、读取私人资料或操作账号哦~';
 export class CommentPlatformBlocked extends Error {}
-export const COMMENT_TOOL_LIMITS = { tokenReservation: 65536, timeoutMs: 90000, turns: 3, outputTokens: 768 } as const;
+export const COMMENT_TOOL_LIMITS = { tokenReservation: 65536, timeoutMs: QUESTION_TIMEOUT_MS, turns: 3, outputTokens: 768 } as const;
 export const commentTokenReservation = (config: CommentReplyConfig): number => config.agentTools ? COMMENT_TOOL_LIMITS.tokenReservation : LIMITS.tokenReservation;
 export const commentTimeout = (config: CommentReplyConfig): number => config.agentTools ? COMMENT_TOOL_LIMITS.timeoutMs : LIMITS.timeoutMs;
 export const commentModelSlots = (config: CommentReplyConfig): number => config.agentTools ? COMMENT_TOOL_LIMITS.turns : 1;

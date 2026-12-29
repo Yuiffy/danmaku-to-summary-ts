@@ -133,6 +133,12 @@ The command records user authorization without claiming human audio/visual revie
 
 ### Numeric candidate corrections
 
+For a finished, unregistered multi-room straight cut or verified local EDL export, use
+`npm run clips:register -- --input <export-directory-or-pending-local-JSON> --apply` for Web review.
+Omit `--apply` to check only. Do not hand-copy hashes, clocks or burned subtitle fields.
+See [single-source minimum fields](../../../docs/clip-precision-experiment.md#已完成精切的-web-登记)
+or [multi-room exports](../../../docs/cross-room-collab-clips.md#web-待审成片). This never authorizes publication.
+
 The admin “按意见修改并投稿” action applies feedback and publishes directly.
 Use the existing numeric `rebuild`, `cut`, or `approve-review` command with
 `--feedback-authorized`; AI findings remain advisory. Preserve explicit user

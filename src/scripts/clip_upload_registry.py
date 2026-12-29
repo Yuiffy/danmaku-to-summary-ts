@@ -704,11 +704,7 @@ def sync_clip_statuses(registry: Dict[str, Any], ids: Iterable[int]) -> None:
 
 
 def list_clips(args: argparse.Namespace) -> int:
-    registry = load_json(REGISTRY_PATH, default_registry())
-    normalize_registry_media_paths(registry)
-    ids = sorted(int(i) for i in registry.get("clips", {}).keys())
-    sync_clip_statuses(registry, ids)
-    save_json(REGISTRY_PATH, registry)
+    registry, ids = clip_upload_status.status_snapshot(sys.modules[__name__])
     for clip_id in ids:
         clip = registry["clips"][str(clip_id)]
         if args.status and clip.get("status") != args.status:
@@ -1532,7 +1528,7 @@ def clip_is_self_contained(clip: Dict[str, Any]) -> bool:
     ) and bool(clip.get("mediaPath"))
 
 
-def validate_groups(groups: List[List[Dict[str, Any]]]) -> List[str]:
+def validate_groups(groups: List[List[Dict[str, Any]]], job=None) -> List[str]:
     """Return registry/review mismatches before invoking the uploader.
 
     ``batch_upload.py --only`` exits successfully when none of the requested
@@ -1545,7 +1541,7 @@ def validate_groups(groups: List[List[Dict[str, Any]]]) -> List[str]:
     """
     errors: List[str] = validate_registry_qa(groups)
     for group in groups:
-        errors.extend(clip_upload_enqueue.saved_title_errors(sys.modules[__name__], group) + clip_upload_enqueue.publication_errors(sys.modules[__name__], group))
+        errors.extend(clip_upload_enqueue.saved_title_errors(sys.modules[__name__], group) + clip_upload_enqueue.publication_errors(sys.modules[__name__], group, job=job))
         errors.extend(f"clip {clip.get('id')} is editorially excluded: {clip['editorialExclusion'].get('reason')}"
                       for clip in group if clip.get("editorialExclusion"))
         errors.extend(f"clip {clip.get('id')} upload was cancelled; explicitly enqueue after editing"
@@ -1768,7 +1764,7 @@ def run_one_job() -> bool:
     ids = clip_candidate_queue.uploadable_job_ids(job)
     pending_ids = [i for i in pending_ids if i in ids]
     groups = grouped_clips(registry, pending_ids)
-    validation_errors = validate_groups(groups)
+    validation_errors = validate_groups(groups, job)
     validation_errors.extend(clip_auto_publication.validate_job_authorizations(groups, job, load_upload_runtime_config))
     if validation_errors:
         reason = "; ".join(validation_errors)
@@ -2007,6 +2003,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--label", default="")
     p.add_argument("--batch-id", default="")
     p.add_argument("--include-pending", action="store_true", help="Reserve IDs for persisted, unapproved metadata; never authorizes upload")
+    p.add_argument("--new-only", action="store_true", help="Reject existing media or metadata instead of refreshing a registered edit")
     p.set_defaults(func=import_json)
 
     p = sub.add_parser("list", help="List registered clips")
@@ -2087,7 +2084,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--note", default="")
     p.add_argument("--force", action="store_true")
-    p.add_argument("--automatic", action="store_true", help="Require the enabled ordinary own-stream publication policy and final review")
+    authority = p.add_mutually_exclusive_group()
+    authority.add_argument("--allow-overlap-with", type=int, help="人工放行一条已投稿的同源旧稿 ID，须用 --note 说明区别")
+    authority.add_argument("--automatic", action="store_true", help="Require the enabled ordinary own-stream publication policy and final review")
     p.add_argument("--collection-section-id", type=int, default=None,
                    help="Use this collection section for one JSON-backed clip")
     p.add_argument("--dry-run", action="store_true")

@@ -156,7 +156,7 @@ def validate_attribution(metadata):
 
 def validate_human_review(metadata):
     review = metadata.get("ownStreamHumanReview") or {}
-    if (metadata.get("mode") not in ("own_stream_fun_review", "local_review", "topic_candidate_manual_cut", "manual_clip_queue") or metadata.get("selectionRejection")
+    if (metadata.get("mode") not in ("own_stream_fun_review", "local_review", "topic_candidate_manual_cut", "manual_clip_queue", "cross_room_collab") or metadata.get("selectionRejection")
             or metadata.get("uploadReady") is not True or review.get("version") != 1
             or review.get("status") != "approved" or review.get("authority") != "human"
             or not str(review.get("note") or "").strip()):
@@ -173,6 +173,22 @@ def validate_human_review(metadata):
                   str(copy.get(key) or "") for key in ("title", "coverText", "description")).encode("utf-8")).hexdigest()}
     if not output.get("burnedSubtitles") or hashes != review.get("digests"):
         raise ValueError("clip artifacts changed after human review")
+    if (metadata.get("mode") == "cross_room_collab" or metadata.get("type") == "cross_room_collab"
+            or (review.get("source") or {}).get("kind") == "cross_room_collab"):
+        try:
+            from .clip_collab_review import validate_collab_review
+        except ImportError:
+            from clip_collab_review import validate_collab_review
+        validate_collab_review(metadata, review, _file_digest)
+        return
+    if "verifiedEditPlan" in review or (metadata.get("manualRevisionSource") or {}).get("kind") == "verified_editorial":
+        try:
+            from .clip_publication_duplicates import _bound_editorial
+        except ImportError:
+            from clip_publication_duplicates import _bound_editorial
+        plan = metadata.get("editPlan")
+        if not isinstance(plan, dict) or not _bound_editorial({"id": review.get("clipId")}, metadata, plan):
+            raise ValueError("verified editorial plan changed after human review")
     source = metadata.get("source") or {}
     recorded = review.get("source") or {}
     media = Path(source.get("mediaPath") or "").resolve()

@@ -19,6 +19,15 @@ export function parseBilibiliJson(text: string): any {
 }
 export interface FeedPage { items: any[]; cursor: { is_end: boolean; id?: string; time?: number } }
 
+function notificationReadError(kind: 'reply' | 'at' | 'private', error: unknown): CommentFeedError {
+  const failure = error as { type?: unknown; code?: unknown } | undefined;
+  const transportCode = typeof failure?.code === 'string' &&
+    ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'EPIPE', 'ENETUNREACH', 'EHOSTUNREACH'].includes(failure.code)
+    ? failure.code : undefined;
+  return new CommentFeedError(!!transportCode || ['request-timeout', 'body-timeout'].includes(String(failure?.type)),
+    { feed: kind, reason: 'network', ...(transportCode ? { transportCode } : {}) });
+}
+
 /** Only fixed Bilibili endpoints; URLs from notifications and model output are never followed. */
 export class CommentApi {
   private readonly readAudience: ReturnType<typeof createAudienceReader>;
@@ -58,6 +67,20 @@ export class CommentApi {
 
   async privateEvents(allowedUids: readonly string[], sessions: Record<string, { seqno: number; baseline?: boolean }>, signal: AbortSignal): Promise<CommentEvent[]> {
     if (!allowedUids.length) return [];
+    // Commit checkpoints only after every session has been read successfully.
+    const pending = structuredClone(sessions);
+    try {
+      const events = await this.readPrivateEvents(allowedUids, pending, signal);
+      Object.assign(sessions, pending);
+      return events;
+    } catch (error) {
+      const failure = notificationReadError('private', error);
+      if (failure.retryable && !signal.aborted) throw failure;
+      throw error;
+    }
+  }
+
+  private async readPrivateEvents(allowedUids: readonly string[], sessions: Record<string, { seqno: number; baseline?: boolean }>, signal: AbortSignal): Promise<CommentEvent[]> {
     const data = await this.socialGet('https://api.vc.bilibili.com/session_svr/v1/session_svr/get_sessions?session_type=1&group_fold=1&unfollow_fold=0&sort_rule=2&build=0&mobi_app=web', signal);
     const rows = Array.isArray(data.session_list) ? data.session_list : [];
     const events: CommentEvent[] = [];
@@ -193,12 +216,7 @@ export class CommentApi {
       text = await response.text();
     } catch (error) {
       if (error instanceof CommentFeedError) throw error;
-      const failure = error as { type?: unknown; code?: unknown } | undefined;
-      const transportCode = typeof failure?.code === 'string' &&
-        ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'EPIPE', 'ENETUNREACH', 'EHOSTUNREACH'].includes(failure.code)
-        ? failure.code : undefined;
-      throw new CommentFeedError(!!transportCode || ['request-timeout', 'body-timeout'].includes(String(failure?.type)),
-        { feed: kind, reason: 'network', ...(transportCode ? { transportCode } : {}) });
+      throw notificationReadError(kind, error);
     }
     let body;
     try { body = parseBilibiliJson(text); }

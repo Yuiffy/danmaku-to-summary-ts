@@ -65,4 +65,5 @@
 
 - Reusable agent workflows live under `.agents/skills/`.
 - For Sui livestream topic search, queued clipping, subtitle burning, old-recording clips, or post-stream automatic selection, read `.agents/skills/sui-clip-queue/SKILL.md` first.
+- When preparing a confirmed multi-person collab with Sui, default to disabling automatic Sui-name keyword clips for the participating rooms during that event. Participants address Sui throughout the stream. Keep other streams, speaker identification, event-based highlights and explicit clip requests working. Check event scoping before the stream and report any missing event-level control. Never use a permanent room exclusion for this preference.
 - For numeric candidate IDs, user-confirmed subtitle replacements, or "correct, burn and upload" requests, read the candidate command recipe in `docs/topic-event-editorial.md`. Use `clip_upload_registry.py correct --id ... --from ... --to ... --enqueue`; do not hand-edit queue JSON or run FFmpeg/ASR/upload scripts for that workflow.

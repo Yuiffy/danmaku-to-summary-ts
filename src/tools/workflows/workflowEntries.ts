@@ -1,6 +1,8 @@
 /** Public bridge names shared by release building and dependency inspection. */
 export const workflowEntries: Record<string, string> = {
+  'clipping/titleMemoryRuntime': 'workflows/clipping/titleMemoryRuntime.js',
   'itinerary/runtime': 'workflows/itinerary/runtime.js',
+  'memory/runtime': 'workflows/memory/runtime.js',
   'clipping/clipIntent': 'workflows/clipping/clipIntent.js',
   'clipping/editorialStyle': 'workflows/clipping/editorialStyle.js',
   'clipping/editorialSelection': 'workflows/clipping/editorialSelection.js',

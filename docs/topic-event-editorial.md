@@ -459,7 +459,9 @@ python src/scripts/clip_upload_registry.py show 123
 python src/scripts/clip_upload_registry.py subtitles --id 123
 ```
 
-上传进度可用 `clip_upload_registry.py show <ID>` 的 `uploadProgress`，或
+`show` 和 `list` 在同一把队列写锁内读取登记表并同步投稿回执，只有路径或状态变化才回写。
+这样查看进度不会用旧快照覆盖同时进行的审核或入队。上传进度可用
+`clip_upload_registry.py show <ID>` 的 `uploadProgress`，或
 `clip_upload_registry.py queue` 的 `progress ID` 行查询。批量和单视频上传均订阅 SDK
 事件，日志输出 `[UPLOAD_PROGRESS] P2/6 本P 25.0% 整包 20.8% ...`。
 本 P 百分比按成功分块数计算，失败/重复回调不重复累计；整包按各 P 完成比例等权平均，

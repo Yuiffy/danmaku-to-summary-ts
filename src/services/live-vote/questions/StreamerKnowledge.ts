@@ -9,7 +9,18 @@ const KNOWLEDGE = [{
     limits: '弹幕提醒不证明本人说过。明确问语言、方言或藏语时按原义理解。' }]
 }];
 
-export function streamerKnowledge(roomIds: readonly string[]): string {
+export function streamerKnowledge(roomIds: readonly string[], question = ''): string {
   const entries = KNOWLEDGE.filter(entry => roomIds.includes(entry.roomId));
-  return entries.length ? `维护的主播常识（仅适用于对应房间；不是本周日程公告，也不能冒充主播原话）：${JSON.stringify(entries)}` : '';
+  const hints: string[] = [];
+  if (/型号|品牌|牌子|哪款|哪一款|什么|哪种|配置|同款|用的啥|买的啥/u.test(question)) {
+    const sui = roomIds.includes('25788785');
+    if (sui && /笔记本|游戏本|拯救者|[yr]7000/iu.test(question)) {
+      hints.push('笔记本：字幕搜“我是y七零零零x”“联想y七零零零x”，核对2026-09-13和11-26，年份款式另查。');
+    }
+    if (sui && /椅子|电脑椅|电竞椅|工学椅|办公椅|座椅/u.test(question)) {
+      hints.push('电脑椅：查2026-12-02字幕“有人问我椅子”，展开上下文区分本人和观众所购版本。另查同日弹幕“OC1”，仅作猜测。');
+    }
+  }
+  const guidance = hints.length ? '岁己SUI检索线索（不是证据）：逐件调用search_recordings，优先本人自述，检查后续更换。仅弹幕提及须标明未确认。' + hints.join('') : '';
+  return entries.length ? `维护的主播常识（仅适用于对应房间；不是本周日程公告，也不能冒充主播原话）：${JSON.stringify(entries)}${guidance}` : '';
 }

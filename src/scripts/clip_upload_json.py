@@ -67,6 +67,14 @@ def import_json(args: argparse.Namespace, api: ModuleType) -> int:
     ids: List[int] = []
     for clip in clips:
         clip_id = find_existing_id(clip)
+        if getattr(args, "new_only", False):
+            # Recheck under the registry lock, including edits moved to another manifest.
+            if clip_id is None and clip.get("mediaPath"):
+                clip_id = next((int(k) for k, old in registry["clips"].items()
+                                if old.get("mediaPath") and api.paths_match(old["mediaPath"], clip["mediaPath"])), None)
+            if clip_id is not None:
+                print(f"[ERROR] already registered as ID{clip_id}; no edits imported", file=sys.stderr)
+                return 2
         record_data = {
             "batchId": batch_id, "manifestPath": manifest_str,
             "metadataPath": api.normalize_path(clip["metadataPath"]) if clip.get("metadataPath") else "",

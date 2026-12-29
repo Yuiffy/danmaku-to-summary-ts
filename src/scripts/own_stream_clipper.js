@@ -773,7 +773,7 @@ async function refineCandidatesWithAI(candidates, parsed, danmaku, info, config,
             const { boundaryReviewConfig, boundaryReviewPrompt, parseBoundaryReviews } = require('./clipping/topic_boundary_review');
             const parseReview = (text, options) => parseBoundaryReviews(text, normalized, subtitleEvidence, packed.cueIds, options);
             const reviewPhase = `${stage.phase || 'global-rerank'}-boundary-review`;
-            const review = await requestSelectionText(boundaryReviewPrompt(normalized, packed.subtitleLines, subtitleEvidence),
+            const review = await requestSelectionText(boundaryReviewPrompt(normalized, packed.subtitleLines, subtitleEvidence, Boolean(config.suiTitleHints)),
                 { ...requestOptions, responseFormat: undefined }, boundaryReviewConfig(config, info, reviewPhase), rootConfig, info,
                 reviewPhase, diagnostics, value => {
                     try { parseReview(value.text); return true; } catch { return false; }

@@ -12,6 +12,17 @@ const root = { ownStreamClips: { enabled: true, roomIds: ['regular'], maxClips: 
             publicationPolicy: { mode: 'curated', minScore: 88, maxStandalone: 5, standoutScore: 100 },
             selectionPolicy: { excludedCategories: ['unrelated game/chat/song'], priorityCategories: ['clear independent hook'] } } }] } };
 
+test('queue grace time never extends the source recording window', () => {
+    const cfg = { ownStreamClips: { ...root.ownStreamClips,
+        campaigns: [{ ...root.ownStreamClips.campaigns[0], processUntil: '2026-11-07T00:00:00+08:00' }] } };
+    const late = Date.parse('2026-11-06T12:00:00+08:00');
+    expect(getOwnStreamClipsConfig(cfg, 'event', undefined, late).enabled).toBe(true);
+    expect(getOwnStreamClipsConfig(cfg, 'event', '2026-11-05 23:59:59', late).enabled).toBe(true);
+    expect(getOwnStreamClipsConfig(cfg, 'event', '2026-11-06 00:00:00', late).enabled).toBe(false);
+    expect(getOwnStreamClipsConfig(cfg, 'event', null, late).enabled).toBe(false);
+    expect(getOwnStreamClipsConfig(cfg, 'event', '2026-11-05 23:59:59', late + 43200000).enabled).toBe(false);
+});
+
 test('detail concurrency overrides only the target room and preserves the batch size', () => {
     const config = { ownStreamClips: { ai: { rankThenEdit: { detailConcurrency: 3, detailBatchSize: 3 } },
         roomOverrides: { '25788785': { ai: { rankThenEdit: { detailConcurrency: 4 } } } } } };

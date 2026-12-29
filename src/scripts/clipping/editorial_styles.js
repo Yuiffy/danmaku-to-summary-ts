@@ -78,7 +78,8 @@ async function applyStyles(results, context) {
                 : loadWorkflow('clipping/creativeContext').contextQuestion(contextDanmakuAt, danmaku, baseline.window);
             let current = await require('./creative_runner').runCreativeEnhancement({ ...baseline, precisionExperiment }, {
                 config: precisionConfig, info, parsed, danmaku, source: baseline.source,
-                options: { ...options, config: rootConfig, creativeContextQuestion: contextQuestion }, topic, clip,
+                options: { ...options, config: rootConfig, creativeContextQuestion: contextQuestion,
+                    ...loadWorkflow('clipping/editComparison').ownPrecisionOptions(info.roomId, baseline, options) }, topic, clip,
                 subtitleEvidence: context.evidence || require('./subtitle_evidence').buildSubtitleEvidence(parsed.segments),
                 execution: { withMedia }
             }, { requestStage: require('./enhancement_runner').requestStage,

@@ -19,8 +19,11 @@ async function runCreativeStory(input, io) {
     const surroundingSpeech = (Array.isArray(subtitleEvidence.cues) ? sourceContext() : parsed.segments).filter(row => row.end > baseline.window.start - 30
         && row.start < baseline.window.end + require('./topic_edit_plan').contextSeconds(config))
         .map(row => ({ id: row.id, start: row.start - baseline.window.start, end: row.end - baseline.window.start, text: row.text }));
+    const comparison = require('../workflow-runtime').loadWorkflow('clipping/editComparison');
+    const originalPace = options.creativeOriginalPace === true;
     const editorialFeedback = String(options.creativeEditorialFeedback || '');
-    const contextSha256 = hash(JSON.stringify({ surroundingSpeech, audience, topicEditPlan: clip.topicEditPlan || null, editorialFeedback }));
+    const contextSha256 = hash(JSON.stringify({ surroundingSpeech, audience, topicEditPlan: clip.topicEditPlan || null, editorialFeedback,
+        ...(originalPace ? { guidance: comparison.suiStoryGuidance } : {}) }));
     const sourceCues = topic.parseTopicSrt(baseline.output.srtPath).segments.map((row, i) => ({ ...row, id: `C${i + 1}` }));
     const protectedSpans = timelineTools.protectedStorySpans(clip, subtitleEvidence, danmaku, baseline.window, baseline.sourceExpansion);
     const protectedCues = timelineTools.protectedStoryCues(protectedSpans, sourceCues);
@@ -66,11 +69,11 @@ async function runCreativeStory(input, io) {
         + '把每个删口两侧的原话连读，检查指代、问答、否定和自我纠正是否变意，别把不同次尝试的反应接错。在既有keep、drop和硬切约束内保留必要的过渡原话，不能靠标题或弹幕代补。'
         + '反应前有必要的无字幕动作时，keep组可选actionBeforeSeconds（0到12秒），表示首句前保留的总时长；程序仍在上一句结束处截住，不截断或恢复已删对白。按已核实的动作选择，不给所有切点固定加时；需保留更早对白时扩展fromCue。'
         + '同时给出profile：kind=gameplay/conversation/story/tutorial/performance/mixed；tone=comic/neutral/serious；density=dense/moderate/light；preserveContinuity为布尔；music=playful/none；laughter为布尔；reason说明依据。中性/严肃内容不要笑声或轻快BGM，连续表演必须preserveContinuity=true且music=none、laughter=false。'
-        + '纯走路、找路、重复刷怪、无信息量的操作这类"过程性"内容，如果删掉会破坏路线或因果，可以在该keep组加speed（1.2–3倍；需要明显快进感时可到4–6倍，上限10倍）和speedReason，让画面与原声同步加速通过，而不是整段删除。只能加速escalation/context/step/explanation这类过程组；setup/payoff/reaction/closing/performance必须原速，笑点、反转和收束前后的反应不能加速。2.5倍及以上该段原字幕不再上屏、改由画面角标显示倍率与时长，因此只有不需要读文字的过程画面才用高倍速；2.5倍以下加速后每条保留字幕仍须至少0.75秒可读，宁可降低倍速。'
-        + '返回 {"profile":{"kind":"gameplay","tone":"comic","density":"dense","preserveContinuity":false,"music":"playful","laughter":true,"reason":"具体内容依据"},"keep":[{"fromCue":"C1","toCue":"C6","role":"setup","reason":"建立起因"},...]}；role可用setup/escalation/reaction/payoff/context/step/explanation/performance/closing，每组须有内容理由。不需要加速时不要填speed。\n'
+        + (originalPace ? comparison.suiStoryGuidance : '纯走路、找路、重复刷怪、无信息量的操作这类"过程性"内容，如果删掉会破坏路线或因果，可以在该keep组加speed（1.2–3倍；需要明显快进感时可到4–6倍，上限10倍）和speedReason，让画面与原声同步加速通过，而不是整段删除。只能加速escalation/context/step/explanation这类过程组；setup/payoff/reaction/closing/performance必须原速，笑点、反转和收束前后的反应不能加速。2.5倍及以上该段原字幕不再上屏、改由画面角标显示倍率与时长，因此只有不需要读文字的过程画面才用高倍速；2.5倍以下加速后每条保留字幕仍须至少0.75秒可读，宁可降低倍速。')
+        + `返回 {"profile":{"kind":"gameplay","tone":"comic","density":"dense","preserveContinuity":false,"music":"${originalPace ? 'none' : 'playful'}","laughter":${!originalPace},"reason":"具体内容依据"},"keep":[{"fromCue":"C1","toCue":"C6","role":"setup","reason":"建立起因"},...]}；role可用setup/escalation/reaction/payoff/context/step/explanation/performance/closing，每组须有内容理由。不需要加速时不要填speed。\n`
         + protectionRules + '\n'
         + (speedHints.length ? '运营指定了需要用加速通过的过程性区间（speedHints，本片秒数）：这些区间必须保留为完整keep段（role用escalation/context），不得整段删除，也不要再给它们填speed，程序会按指定倍速播放。\n' : '')
-        + (options.creativeNoStorySpeed ? '本次运营明确要求：除上面的speedHints以外，任何keep段都不要自行填speed，后半段一律1x原速播放；节奏由运营指定，不要对加速提出异议。\n' : '')
+        + (options.creativeNoStorySpeed && !originalPace ? '本次运营明确要求：除上面的speedHints以外，任何keep段都不要自行填speed，后半段一律1x原速播放；节奏由运营指定，不要对加速提出异议。\n' : '')
         + (keepBeatSeconds.length ? `运营指定的无台词表演区间（keepBeats，本片秒）：${JSON.stringify(keepBeatSeconds.map(row => `${row.start.toFixed(2)}-${row.end.toFixed(2)}`))}。这些区间里是岁己的笑、叹气等反应，不是纯静音空白，必须完整保留：把区间前一句与后一句放进同一个keep段，不要在这里切断；程序也会强制兜底。它们之外真正无台词又无声音的纯静音空档才照常cut掉拼接。\n` : '')
         + (cutAfterSeconds !== null ? `运营指定硬切收尾：本片 ${cutAfterSeconds.toFixed(2)}s 之后的所有字幕整段删除（直接cut拼接，不加速）。只保留该时间点及之前的完整句组，keep段一律不要填speed（后半段1x原速播放），句与句之间的纯空白正常删掉即可。这是用户确认的最终结尾，不是漏剪，不要为"收尾完整"补入其后的任何台词。\n` : '')
         + (keepTailSeconds !== null ? `运营指定尾段强制保留：本片 ${keepTailSeconds.toFixed(2)}s 起到素材末尾的所有字幕句必须全部保留（keep段覆盖每一句，一句不删、一句不漏，这是用户确认过的成片结构）。句与句之间真正无台词又无声音的纯静音空档照常cut掉拼接；该尾段一律 1x 原速，keep段不要填speed。程序也会强制兜底。\n` : '')
@@ -162,9 +165,21 @@ async function runCreativeStory(input, io) {
         }
         enforceKeepBeats(draft);
         profile = editorialProfile(draft.profile, { legacy: Boolean(options.creativeResumeDirectory && logs.at(-1)?.status === 'reused_draft') });
+        if (originalPace) profile = { ...profile, music: 'none', laughter: false };
         updateProfile(profile);
-        const timeline = timelineTools.validateStoryPlan(draft, sourceCues, sourceDuration, protectedSpans, profile,
+        const safeToJoin = !clip.topicEditPlan?.ranges.some(row => row.action === 'drop')
+            && !speedHints.length && !keepBeatSeconds.length && cutAfterSeconds === null && keepTailSeconds === null
+            && Array.isArray(draft.keep);
+        let plan = draft;
+        if (originalPace && Array.isArray(draft.keep)) {
+            const protect = safeToJoin && ['story', 'conversation'].includes(profile.kind);
+            plan = { ...draft, keep: comparison.originalPaceKeep(draft.keep, sourceCues, protect) };
+        } else if (options.creativePreserveStoryPauses === true && profile.kind === 'story' && safeToJoin) {
+            plan = { ...draft, keep: comparison.preserveStoryPauses(draft.keep, sourceCues) };
+        }
+        const timeline = timelineTools.validateStoryPlan(plan, sourceCues, sourceDuration, protectedSpans, profile,
             cutAfterSeconds !== null ? 0 : 3);
+        if (originalPace && comparison.sourceGapBadges(timeline).length) timeline.showSourceGaps = true;
         if (clip.topicEditPlan) require('./topic_edit_plan').assertDroppedRanges(timeline, clip.topicEditPlan, baseline.window);
         return timeline;
     };
@@ -196,7 +211,6 @@ async function runCreativeStory(input, io) {
     const validateDraft = (value, stage) => require('./creative_story').validateStoryDraft(value,
         { accept: acceptStory, request, prompt: storyPrompt, stage, history });
     ({ draft, timeline } = await validateDraft(draft, 'story-repair'));
-    const comparison = require('../workflow-runtime').loadWorkflow('clipping/editComparison');
     if (process.env.CLIP_COMPACT !== '0' && sourceDuration >= 90 && timeline.duration > sourceDuration * .72
         && !profile.preserveContinuity && !options.creativeResumeDirectory && !editorialFeedback && !speedHints.length
         && !keepBeatSeconds.length && keepTailSeconds === null && cutAfterSeconds === null

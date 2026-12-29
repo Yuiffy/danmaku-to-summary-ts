@@ -701,19 +701,20 @@ async function processMedia(mediaPath, taskId = null, options = {}) {
             console.warn(`⚠️  获取媒体文件时长失败: ${error.message}，继续处理`);
         }
 
-        const config = configLoader.getConfig();
-        const enableSpeakerOnce = String(process.env.ASR_ENABLE_SPEAKER_ONCE || '').toLowerCase() === 'true';
+        const route = require('./asr/recording_event.ts').recordingSpeakerRoute(configLoader.getConfig(),
+            options.asrContext?.room_id, options.asrContext?.sourceMediaPath || mediaPath, parseSpeakerRequestFromEnv());
+        let config = route.config;
+        const enableSpeakerOnce = route.event || String(process.env.ASR_ENABLE_SPEAKER_ONCE || '').toLowerCase() === 'true';
         const speakerRequest = await require('./asr/participant_collection').prepareAsrSpeakerRequest(
-            mediaPath, config, { ...options.asrContext, generateItinerary: aiTextGenerator.generateTextWithDaiYu }, mediaDurationSeconds, parseSpeakerRequestFromEnv());
+            mediaPath, config, { ...options.asrContext, generateItinerary: aiTextGenerator.generateTextWithDaiYu }, mediaDurationSeconds, route.request);
         if (enableSpeakerOnce) {
-            config.asr = config.asr || {};
-            config.asr.paraformer = {
-                ...(config.asr.paraformer || {}),
+            config = { ...config, asr: { ...config.asr, paraformer: {
+                ...(config.asr?.paraformer || {}),
                 enable_speaker: true,
-                spk_model: config.asr.paraformer?.spk_model || 'cam++',
+                spk_model: config.asr?.paraformer?.spk_model || 'cam++',
                 speaker_detection_mode: 'always'
-            };
-            console.log('🎙️  本任务已启用一次性说话人识别（Paraformer + CAM++）');
+            } } };
+            console.log('🎙️  本任务使用预约说话人识别（Paraformer + CAM++）');
         }
         const subtitleConfig = asrBackends.getSubtitleConfig(config);
         const context = enrichAsrContextWithSpeakerRequest(options.asrContext || {}, speakerRequest, config);
@@ -1415,7 +1416,9 @@ const main = async () => {
 
         const srtPath = mediaResult?.srtPath || null;
         const speakerReviewSrtPath = mediaResult?.speakerReviewSrtPath || null;
-        const preferredSrtPath = shouldPreferSpeakerReviewSrtForRoom(mediaRoomId, mediaResult?.asrResult)
+        const event = require('../core/media/RecordingEvent.ts').recordingEventFor(configLoader.getConfig(), mediaRoomId, mediaFile);
+        const preferredSrtPath = (event?.speakerReferenceManifest && speakerReviewSrtPath && fs.existsSync(speakerReviewSrtPath))
+            || shouldPreferSpeakerReviewSrtForRoom(mediaRoomId, mediaResult?.asrResult)
             ? (speakerReviewSrtPath || srtPath)
             : srtPath;
         
@@ -1583,7 +1586,6 @@ const main = async () => {
             };
             
             console.log(`🏠 房间ID: ${finalRoomId}`);
-            console.log(`   AI文本生成: ${aiSettings.text ? '启用' : '禁用'}`);
             console.log(`   AI漫画生成: ${aiSettings.comic ? '启用' : '禁用'}`);
             const generationMode = configLoader.getConfig().ai?.roomSettings?.[String(finalRoomId)]?.generationMode;
             if (generationMode) console.log(`[GENERATION_MODE] ${JSON.stringify({roomId:finalRoomId,mode:generationMode})}`);
@@ -1640,6 +1642,12 @@ const main = async () => {
                 console.warn(`⚠️  准备本场事实上下文失败，将由生成器从文件名降级解析: ${error.message}`);
             }
             
+            if (!aiSettings.text && finalRoomId) {
+                aiSettings.text = await require('./recording_event_goodnight.ts').prepareEventGoodnight(
+                    configLoader.getConfig(), { mediaPath: fullInputMediaPath, roomId: finalRoomId,
+                        srtPath: srtFile, xmlPath: fullInputXmlPath, context: fullInputPayload?.context || {} });
+            }
+            console.log(`   AI文本生成: ${aiSettings.text ? '启用' : '禁用'}`);
             // AI文本生成
             let goodnightTextPath = null;
             if (aiSettings.text) {

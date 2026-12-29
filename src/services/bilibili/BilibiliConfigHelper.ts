@@ -4,6 +4,7 @@
  */
 
 import { ConfigProvider } from '../../core/config/ConfigProvider';
+import { approvedRecordingEvent } from './delayed-reply/RecordingEventReply';
 import { getLogger } from '../../core/logging/LogManager';
 import type {
   AppConfig,
@@ -27,6 +28,7 @@ export interface AnchorConfig {
  * 延迟回复配置信息
  */
 export interface DelayedReplySettings {
+  recordingEventId?: string;
   /** 全局是否启用 */
   enabled: boolean;
   /** 主播是否启用 */
@@ -174,7 +176,7 @@ export class BilibiliConfigHelper {
   /**
    * 获取完整的延迟回复设置
    */
-  static getDelayedReplySettings(roomId: string | number): DelayedReplySettings | null {
+  static getDelayedReplySettings(roomId: string | number, textPath?: string, liveEnd?: Date): DelayedReplySettings | null {
     const globalConfig = this.getDelayedReplyConfig();
 
     if (!globalConfig.enabled) {
@@ -188,14 +190,17 @@ export class BilibiliConfigHelper {
       return null;
     }
 
-    if (!anchorConfig.delayedReplyEnabled) {
+    const recordingEventId = anchorConfig.delayedReplyEnabled ? undefined
+      : approvedRecordingEvent(this.getConfig(), roomId, textPath, liveEnd);
+    if (!anchorConfig.delayedReplyEnabled && !recordingEventId) {
       this.logger.debug(`主播未启用延迟回复: ${roomId}`);
       return null;
     }
 
     return {
       enabled: globalConfig.enabled,
-      anchorEnabled: anchorConfig.delayedReplyEnabled,
+      anchorEnabled: true,
+      ...(recordingEventId ? { recordingEventId } : {}),
       delayMinutes: globalConfig.delayMinutes,
       maxRetries: globalConfig.maxRetries,
       retryDelayMinutes: globalConfig.retryDelayMinutes,

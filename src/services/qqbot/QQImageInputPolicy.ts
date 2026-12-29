@@ -66,7 +66,10 @@ export function qqImageInput(message: QQImageEnvelope, options: QQImageInputOpti
   // message. Keep all such elements in their received order instead of using only
   // the first one.
   const elementAttachments = elements.flatMap(item => Array.isArray(item?.attachments) ? item.attachments : []);
-  const mergedForwardAttachments = qqMergedForwardImageAttachments(message.content);
+  const mergedForwardAttachments = [
+    ...(reply ? elements.flatMap(item => qqMergedForwardImageAttachments(item?.content)) : []),
+    ...qqMergedForwardImageAttachments(message.content)
+  ];
   const attachments = qqImageReferenceId(message.refMsgIdx)
     ? [...elementAttachments, ...(Array.isArray(message.attachments) ? message.attachments : []), ...mergedForwardAttachments]
     : elementAttachments.some(isImage) ? [...elementAttachments, ...mergedForwardAttachments] :
@@ -75,7 +78,9 @@ export function qqImageInput(message: QQImageEnvelope, options: QQImageInputOpti
   if (!images.length && !reply) return;
   const urls = images.map(item => qqImageAttachmentUrl(item.url));
   const invalid = urls.some(url => !url);
-  return { urls: urls.filter((url): url is string => !!url), ...(reply ? { reply } : {}), ...(invalid ? { invalid } : {}) };
+  const valid = urls.filter((url): url is string => !!url);
+  return { urls: mergedForwardAttachments.length ? [...new Set(valid)] : valid,
+    ...(reply ? { reply } : {}), ...(invalid ? { invalid } : {}) };
 }
 
 /** Observe rejected URL structure without retaining paths, queries, credentials or raw values. No admission changes. */

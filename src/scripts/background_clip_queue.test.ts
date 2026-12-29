@@ -1,6 +1,11 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+jest.mock('./failed_job_notify', () => ({
+  ...jest.requireActual('./failed_job_notify'),
+  notifyFailedJob: jest.fn(async () => true)
+}));
+const { notifyFailedJob } = require('./failed_job_notify');
 const backgroundClipQueue = require('./background_clip_queue');
 
 describe('background_clip_queue', () => {
@@ -15,6 +20,7 @@ describe('background_clip_queue', () => {
   let savedEnv: Record<string, string | undefined>;
 
   beforeEach(() => {
+    notifyFailedJob.mockClear();
     queueDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'danmaku-background-clip-queue-test-'));
     savedEnv = {};
     for (const key of envKeys) {
@@ -163,6 +169,8 @@ describe('background_clip_queue', () => {
     const failed = JSON.parse(fs.readFileSync(job.pendingPath.replace('.pending.', '.failed.'), 'utf8'));
     expect(failed.attempts).toBe(3);
     await run(); expect(fail).toHaveBeenCalledTimes(3);
+    expect(notifyFailedJob).toHaveBeenCalledTimes(1);
+    expect(notifyFailedJob).toHaveBeenCalledWith(expect.objectContaining({ entry: failed }));
   });
 
   test('the same explicit activity identity cannot recreate an already completed job', async () => {

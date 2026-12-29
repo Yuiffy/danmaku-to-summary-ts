@@ -1,4 +1,17 @@
-import { alternateTitle, pausePadding, joins, preferCompact, seamAudio, titleOptions } from './editComparison';
+import { alternateTitle, pausePadding, joins, preferCompact, preserveStoryPauses, seamAudio, titleOptions } from './editComparison';
+
+test('pause trial keeps short consecutive 1x beats without overwriting editorial decisions', () => {
+    const cues = ['a', 'b', 'c'].map((id, i) => ({ id, start: i * 4, end: i * 4 + 1 }));
+    const a = { fromCue: 'a', toCue: 'a' }, b = { fromCue: 'b', toCue: 'b' };
+    expect(preserveStoryPauses([a, b], cues)).toEqual([{ ...a, holdAfterSeconds: 3 }, b]);
+    expect(a).not.toHaveProperty('holdAfterSeconds');
+    for (const pair of [[a, { fromCue: 'c', toCue: 'c' }], [{ ...a, holdAfterSeconds: 0 }, b],
+        [a, { ...b, actionBeforeSeconds: 0 }], [{ ...a, speed: 2 }, b], [a, { ...b, speed: 2 }]]) {
+        expect(preserveStoryPauses(pair, cues)).toEqual(pair);
+    }
+    cues[1].start += .001;
+    expect(preserveStoryPauses([a, b], cues)).toEqual([a, b]);
+});
 
 test('compares only materially tighter candidates without arbitrarily cutting most of the story', () => {
     const base = { duration: 175, keep: [] };

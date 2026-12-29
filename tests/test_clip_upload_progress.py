@@ -12,6 +12,40 @@ from src.scripts.clip_upload_status import show_clips, show_job_progress
 
 
 class UploadProgressTests(unittest.TestCase):
+    def test_show_does_not_write_back_an_unchanged_registry_while_feedback_is_running(self):
+        api = Mock()
+        api.parse_int_list.return_value = [7]
+        api.normalize_registry_media_paths.return_value = False
+        api.load_json.return_value = {'clips': {'7': {'id': 7}}}
+        with contextlib.redirect_stdout(io.StringIO()):
+            show_clips(Mock(ids='7'), api)
+        api.save_json.assert_not_called()
+
+    def test_show_refreshes_status_from_the_review_saved_before_lock_acquisition(self):
+        api = Mock()
+        api.parse_int_list.return_value = [7]
+        api.normalize_registry_media_paths.return_value = False
+        state = {'title': 'draft', 'locked': False}
+
+        def acquire():
+            state.update(locked=True, title='approved')
+            return 'guard'
+
+        def save(_path, registry):
+            self.assertTrue(state['locked'])
+            self.assertEqual(registry['clips']['7'], {'id': 7, 'title': 'approved', 'status': 'uploaded'})
+            raise OSError('write failed')
+
+        api.acquire_queue_mutation_lock.side_effect = acquire
+        api.load_json.side_effect = lambda *_: {'clips': {'7': {'id': 7, 'title': state['title']}}}
+        api.sync_clip_statuses.side_effect = lambda r, ids: r['clips']['7'].update(status='uploaded')
+        api.save_json.side_effect = save
+        api.release_queue_mutation_lock.side_effect = lambda _: state.update(locked=False)
+        with self.assertRaisesRegex(OSError, 'write failed'):
+            show_clips(Mock(ids='7'), api)
+        api.release_queue_mutation_lock.assert_called_once_with('guard')
+        self.assertFalse(state['locked'])
+
     def test_failure_stage_and_request_events_exclude_sdk_payload(self):
         page = object()
         samples, events = [], []

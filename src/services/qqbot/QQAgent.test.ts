@@ -1,5 +1,6 @@
 import { qqReplyParts } from './QQReplyDelivery';
 import { createQQAnswerer } from './QQAgent';
+import { qqQuotaTool } from './QQMediaQuota';
 import { QQRequest } from './QQPolicy';
 import { QQQuestionTools } from './QQKnowledge';
 
@@ -10,6 +11,19 @@ const signal = () => new AbortController().signal;
 const final = (answer: string, basis = 'general', evidenceIds: string[] = []) => ({ content: JSON.stringify({ answer, basis, evidenceIds }) });
 const response = (message: unknown, finish_reason = 'stop') => ({ ok: true,
   json: async () => ({ choices: [{ message, finish_reason }] }) });
+
+test.each([['今天额度如何', 'policy'], ['我还能画几张', 'self'], ['他还能做几次视频', 'member']])(
+  'returns the server quota receipt directly for %s', async (text, query) => {
+    const transport = jest.fn().mockResolvedValueOnce(response({ tool_calls: [{ id: 'quota', type: 'function',
+      function: { name: 'read_media_quota', arguments: JSON.stringify({ query }) } }] }, 'tool_calls'));
+    const read = jest.fn().mockResolvedValue('今日生图上限（北京时间）');
+    const answer = createQQAnswerer(settings, undefined, transport, undefined, undefined, undefined, undefined, [], undefined, qqQuotaTool(read));
+    expect(await answer({ ...request, text, quotaTarget: 'private-member' }, signal())).toBe('今日生图上限（北京时间）');
+    expect(read).toHaveBeenCalledWith(query);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(transport.mock.calls[0][1].body).not.toContain('private-member');
+    expect(transport.mock.calls[0][1].body).toContain('本条另有群成员艾特');
+  });
 
 test('uses the fixed small model, dedicated credential and no arbitrary tools or QQ identity in context', async () => {
   const transport = jest.fn(async () => response(final('你好呀！')));

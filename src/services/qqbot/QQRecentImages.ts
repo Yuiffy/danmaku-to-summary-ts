@@ -70,8 +70,14 @@ export class QQRecentImages {
     const reference = await this.inputs.resolveQuote(request);
     if (!reference) return;
     const key = this.referenceKey(request.targetId, reference);
-    const matches = (await this.entries(request)).filter(entry => entry.speaker === 'member' &&
-      entry.input.urls.length > 0 && !entry.input.invalid && (entry.id === key || entry.quoteIndex === key));
+    const entries = (await this.entries(request)).filter(entry => entry.speaker === 'member' &&
+      entry.input.urls.length > 0 && !entry.input.invalid);
+    let matches = entries.filter(entry => entry.id === key || entry.quoteIndex === key);
+    if (!matches.length && request.sceneQuoteIndex) {
+      const sceneKey = this.referenceKey(request.targetId, request.sceneQuoteIndex);
+      matches = entries.filter(entry => (entry.id === sceneKey || entry.quoteIndex === sceneKey) &&
+        entry.text.includes('[群聊的聊天记录]'));
+    }
     if (matches.length === 1) {
       request.imageInput = matches[0].input;
       delete request.missingImageQuote;

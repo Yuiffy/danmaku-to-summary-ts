@@ -3,7 +3,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { runQuestionAgent } from './QuestionAgent';
 import { QuestionCorpus } from './QuestionCorpus';
-import { formatQuestionAnswer } from './QuestionPolicy';
+import { formatQuestionAnswer, NO_EVIDENCE } from './QuestionPolicy';
+import { readRecordingStats } from './QuestionTools';
 import { isSpeechReaction, nearbySpeech, reactionWindow } from './SpeechReactions';
 
 const askedAt = Date.parse('2026-12-03T00:05:00+08:00');
@@ -38,16 +39,36 @@ it('requires an eligible nearby cue and does not match discussion or later speec
 
 const corpus = (id = roomId) => new QuestionCorpus({ enabled: true, providerConfigPath: path.join(root, 'provider.json'),
   recordingRoots: { [id]: [root] } }, { ...request, roomId: id }, signal, '99');
+const args = { fromDate: range.fromDate, toDate: range.toDate, kind: 'speech_reactions', terms: [], gapSeconds: 30 };
+const plan = { content: null, tool_calls: [{ type: 'function', id: 'reaction',
+  function: { name: 'recording_stats', arguments: JSON.stringify(args) } }] };
+const reactionData = (messages: Array<{ role: string; content: string }>) =>
+  JSON.parse(messages.find(m => m.role === 'tool')!.content).untrustedRecordingEvidence;
 const msg = (time: number, text: string, uid = 2) => `<d p="${time},1,25,1,1,0,${uid}">${text}</d>`;
 it('does not use Sui slang for another room', async () => {
   const data = corpus('123');
-  expect(await data.speechReactions(range)).toBeUndefined();
+  await expect(readRecordingStats(data, args, askedAt)).rejects.toThrow('unavailable in this room');
   await data.close();
 });
-it('reports partial coverage instead of claiming zero occurrences', async () => {
+it('validates dates, options and read limits before scanning reaction records', async () => {
+  const speechReactions = jest.fn();
+  for (const change of [{ fromDate: '2026-11-01' }, { toDate: '2026-12-04' }, { terms: ['脏话'] },
+    { gapSeconds: 60 }, { path: 'invalid' }, { toDate: '2026-11-31' }]) {
+    await expect(readRecordingStats({ speechReactions }, { ...args, ...change }, askedAt)).rejects.toThrow();
+  }
+  expect(speechReactions).not.toHaveBeenCalled();
+});
+it('lets the model report insufficient evidence instead of claiming zero occurrences', async () => {
   const data = corpus();
-  const result = await runQuestionAgent(request, signal, data, jest.fn());
-  expect(result.answer).toContain('不能据此判断没说过');
+  const complete = jest.fn().mockResolvedValueOnce(plan).mockResolvedValueOnce({
+    content: JSON.stringify({ action: 'insufficient', rankedEvidenceIds: [] })
+  });
+  const result = await runQuestionAgent(request, signal, data, complete);
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(reactionData(complete.mock.calls[1][0].messages)).toMatchObject({
+    kind: 'speech_reactions', alerts: 0, limited: true, notice: expect.stringContaining('不证明本人')
+  });
+  expect(result.answer).toBe(NO_EVIDENCE);
   expect(result.source).toBeUndefined();
   await data.close();
 });
@@ -63,10 +84,18 @@ it('counts all alerts across months, merges aliases in each recording and cites 
     msg(126, '说脏话了') + msg(160, '@鹿饼 说藏话了') + msg(200, '说藏话了', 99) + msg(250, '别说脏话') + msg(301, '说藏话了'));
   await fs.writeFile(current + '.srt', '1\n00:00:37,000 --> 00:00:39,000\n我去你大爷的\n');
   await fs.writeFile(current + '-other.srt', '1\n00:02:00,000 --> 00:02:01,000\n我靠\n');
-  const complete = jest.fn();
+  const complete = jest.fn().mockResolvedValueOnce(plan).mockImplementationOnce(async ({ messages }) => {
+    const summary = reactionData(messages);
+    expect(summary).toMatchObject({ alerts: 17, groups: 15, paired: 1, fromDate: range.fromDate, toDate: range.toDate });
+    const ids = summary.examples.flatMap((e: any) => e.subtitle ?
+      [e.chat.evidenceId, e.subtitle.evidenceId] : [e.chat.evidenceId]);
+    return { content: JSON.stringify({ action: 'answer', certainty: 'supported', rankedEvidenceIds: ids, evidenceIds: ids,
+      answer: '观众提醒17条，合并为15组，其中1组有疑似字幕，不能认定是本人或实际次数。',
+      shortAnswer: '观众提醒15组，字幕疑似1组，例00:02:06' }) };
+  });
   const data = corpus();
   const result = await runQuestionAgent(request, signal, data, complete);
-  expect(complete).not.toHaveBeenCalled();
+  expect(complete).toHaveBeenCalledTimes(2);
   expect(result.answer).toMatch(/提醒17条.*15组.*其中1组/u);
   expect(result.source).toMatchObject({ roomId, time: '00:02:06', kind: 'danmaku' });
   expect(result.clues?.map(c => c.time)).toEqual(['00:02:06', '00:00:50', '00:00:37', '00:08:50']);

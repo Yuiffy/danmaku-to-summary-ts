@@ -13,11 +13,12 @@ class Audio:
 
 
 class Model:
-    def __init__(self, native=None):
+    def __init__(self, native=None, aggregate=None):
         self.vad_model, self.model, self.punc_model = object(), object(), object()
         self.vad_calls = 0
         self.seen = []
         self.native = native if native is not None else [{'text': '你好', 'timestamp': [[0, 100]]}]
+        self.aggregate = aggregate
 
     def inference(self, value, *args, **kwargs):
         if kwargs.get('model') is self.vad_model:
@@ -33,6 +34,8 @@ class Model:
         self.seen.append(vad)
         self.inference(input, model=self.model)
         self.inference('你好', model=self.punc_model)
+        if self.aggregate is not None:
+            return self.aggregate
         if self.native == [{'text': '你好', 'timestamp': [[0, 100]]}]:
             return [{'text': '你好。', 'timestamp': [[0, 100]],
                      'sentence_info': [{'text': '你好。', 'start': 0, 'end': 100}]}]
@@ -62,6 +65,28 @@ class VadReuseTests(unittest.TestCase):
         result = generate_with_vad(model, Audio(), [{'value': [[0, 100]]}], metrics=metrics)
         self.assertEqual(result['text'], '')
         self.assertEqual(metrics, {'vad_reused': 1, 'empty_decoding': 1})
+
+    def test_funasr_15_placeholder_covers_only_explicitly_empty_decodes(self):
+        aggregate = [{'key': 'window', 'text': '', 'timestamp': []}]
+        for intervals in ([[380, 1000]], [[0, 100], [300, 500]]):
+            with self.subTest(intervals=intervals):
+                native = [{'key': str(i), 'text': '', 'timestamp': []} for i in range(len(intervals))]
+                metrics = {}
+                result = generate_with_vad(Model(native, aggregate), Audio(),
+                    [{'value': intervals}], metrics=metrics)
+                self.assertEqual(result, {'text': '', 'timestamp': [], 'sentence_info': []})
+                self.assertEqual(metrics, {'vad_reused': 1, 'empty_decoding': 1})
+
+    def test_empty_placeholder_cannot_mask_lost_speech_or_malformed_output(self):
+        empty = {'key': 'window', 'text': '', 'timestamp': []}
+        vad = [{'value': [[0, 100]]}]
+        for native in ([], [{}], [{'text': '原话', 'timestamp': [[0, 90]]}], [empty, empty]):
+            with self.subTest(native=native), self.assertRaises(ValueError):
+                generate_with_vad(Model(native, [empty]), Audio(), vad)
+        for row in ({'text': ''}, {**empty, 'timestamp': [[0, 90]]},
+                    {**empty, 'sentence_info': [{'text': '原话'}]}):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                generate_with_vad(Model([empty], [row]), Audio(), vad)
 
     def test_missing_malformed_partial_or_swallowed_native_output_still_fails(self):
         for native, intervals in (([], [[0, 100]]), ([{}], [[0, 100]]),

@@ -132,10 +132,11 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
 
   private async candidate(id: string, detail: any): Promise<{ candidate: CoverageCandidate; sourceSrtSha256: string; key: string }> {
     const record = this.clips.record(id), metadata = this.clips.metadata(record);
-    const window = this.clips.sourceWindow(record, metadata);
+    const collab = this.clips.collabOutput(record, metadata);
+    const window = collab ? { start: collab.start, end: collab.end } : this.clips.sourceWindow(record, metadata);
     if (!window) throw new AdminError('投稿前同题核查缺少有效源窗口，已暂停投稿');
-    const srtPath = this.clips.checkedInput(metadata.source?.srtPath || record.sourceSrtPath, ['.srt']);
-    const source = this.clips.checkedInput(metadata.source?.mediaPath || record.sourceMediaPath,
+    const srtPath = collab?.srtPath || this.clips.checkedInput(metadata.source?.srtPath || record.sourceSrtPath, ['.srt']);
+    const source = collab?.mediaPath || this.clips.checkedInput(metadata.source?.mediaPath || record.sourceMediaPath,
       ['.flv', '.mp4', '.mkv', '.ts', '.webm']);
     const text = readText(srtPath, 32 * 1024 * 1024);
     const rows = subtitleRows(text).filter(row => row.at >= window.start - .001 && row.end <= window.end + .001);

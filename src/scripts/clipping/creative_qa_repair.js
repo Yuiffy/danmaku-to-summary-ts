@@ -15,7 +15,7 @@ function applyVisualQaRepair(raw, response) {
         seen.add(repair.momentId);
         for (const key of repair.remove) effect[key] = null;
     }
-    return { ...raw, effects: effects.filter(row => row.zoom || row.faceInset || row.focusInset || row.sticker || row.sound || row.filter) };
+    return { ...raw, effects: effects.filter(row => row.zoom || row.faceInset || row.focusInset || row.sticker || row.danmaku || row.sound || row.filter) };
 }
 
 module.exports = { applyVisualQaRepair };

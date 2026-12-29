@@ -1,5 +1,9 @@
 import { QQ_AGENT_LIMITS, QQDiagnostic, QQModelCall, validQQDiagnostic, validQQModelCall } from './qqDiagnostics';
 import { QQImageFormat, validQQImageFormat } from '../qqImageFormat';
+import { RECORDING_QUESTION_MODELS } from '../recordingQuestionModels';
+
+// The first checkpoint has no selected model. All subsequent text routes must also be readable by admin.
+const textModels = new Set<string>(['', ...Object.values(RECORDING_QUESTION_MODELS)]);
 /** Full server-owned video drafts must survive both writer and operator-reader validation. */
 export const QQ_RECORD_ANSWER_CHARS = 4500;
 export const QQ_RECORD_SOURCE_HASHES = 90;
@@ -58,7 +62,7 @@ export function validQQRecord(value: QQRecord): boolean {
     typeof value.question === 'string' && Array.from(value.question).length <= 600 &&
     typeof value.answer === 'string' && Array.from(value.answer).length <= QQ_RECORD_ANSWER_CHARS &&
     [value.requestedAt, value.updatedAt].every(at => Number.isSafeInteger(at) && at >= 0) &&
-    value.updatedAt >= value.requestedAt && (['', 'gpt-6-luna'].includes(value.model) || /^gpt-image-[\w.-]{1,60}$/u.test(value.model)) &&
+    value.updatedAt >= value.requestedAt && typeof value.model === 'string' && (textModels.has(value.model) || /^gpt-image-[\w.-]{1,60}$/u.test(value.model)) &&
     (value.error === undefined || ['model_failed', 'image_failed'].includes(value.error)) &&
     (value.image === undefined || !!value.image && /^[a-f0-9]{64}$/u.test(value.image.sha256) &&
       typeof value.image.prompt === 'string' && value.image.prompt.length <= 16000 &&

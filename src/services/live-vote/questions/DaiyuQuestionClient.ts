@@ -1,3 +1,4 @@
+import { MODEL_CALL_TIMEOUT_MS } from './QueryTiming';
 import { investigationModel } from './RecordingStats';
 import fetch from 'node-fetch';
 import { HttpsProxyAgent } from 'https-proxy-agent';
@@ -51,7 +52,7 @@ export function createDaiyuQuestionCompletion(settings: DaiyuSettings, transport
     if (signal.aborted) throw new Error('Question cancelled');
     try {
       const response = await transport(settings.url, {
-        method: 'POST', redirect: 'error', signal: signal as any, timeout: 45000, size: 128 * 1024, agent,
+        method: 'POST', redirect: 'error', signal: signal as any, timeout: MODEL_CALL_TIMEOUT_MS, size: 128 * 1024, agent,
         headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: settings.model, messages: request.messages,
@@ -86,7 +87,7 @@ export function createLiveQuestionAnswerer(config?: LiveQuestionConfig, botUid?:
   }
   catch { throw new Error('Unable to load daiYu question provider configuration'); }
 
-  return async (request, signal) => {
+  return async (request, signal, progress) => {
     const model = investigationModel(request.question, settings.model);
     const complete = createDaiyuQuestionCompletion({ ...settings, model });
     const started = Date.now();
@@ -94,7 +95,7 @@ export function createLiveQuestionAnswerer(config?: LiveQuestionConfig, botUid?:
     let status = 'answered';
     const semantic = config.semantic?.enabled ? config.semantic : undefined;
     const evidence = new QuestionCorpus(config, request, signal, botUid, semantic ? () => semantic.backend === 'local' ?
-      createLocalEmbedder(semantic, getProjectRoot()) : createRemoteEmbedder(semantic, settings) : undefined);
+      createLocalEmbedder(semantic, getProjectRoot()) : createRemoteEmbedder(semantic, settings) : undefined, undefined, progress);
     try {
       const result = await runQuestionAgent(request, signal, evidence, complete, step => {
         if (step.phase === 'model') { modelMs += step.elapsedMs; modelTurns++; }

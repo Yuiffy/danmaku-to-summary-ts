@@ -1,3 +1,5 @@
+import { QUESTION_TIMEOUT_MS } from '../live-vote/questions/QueryTiming';
+import { RECORDING_QUESTION_MODELS } from '../../core/recordingQuestionModels';
 import { investigationModel } from '../live-vote/questions/RecordingStats';
 import { createHash } from 'crypto';
 import { QQ_AGENT_LIMITS } from '../../core/admin/qqDiagnostics';
@@ -13,7 +15,7 @@ import { QQVideoConfig, validateQQVideoConfig, qqVideoMentioned, qqVideoRequeste
 import { QQVideoFrame, qqVideoFrameSelection } from './QQVideoFramePolicy';
 import { qqImageIntentMode, type QQMediaIntent } from './QQMediaIntent';
 
-export const QQ_MODEL = 'gpt-6-luna';
+export const QQ_MODEL = RECORDING_QUESTION_MODELS.default;
 export const qqAnswerModel = (request: Pick<QQRequest, 'text' | 'imageInput' | 'videoInput'>) =>
   request.imageInput || request.videoInput ? QQ_MODEL : investigationModel(request.text, QQ_MODEL);
 export const QQ_PRIVATE_REPLY = '鹿饼现在只在群聊里回答问题，请把我邀请进群，再艾特我来聊天吧～';
@@ -22,7 +24,7 @@ export const QQ_FAILURE_REPLY = '鹿饼这次没能顺利回答，请稍后再�
 export const QQ_QUOTA_REPLY = '鹿饼今天有点困困了，歇一会儿再来叫我吧～';
 export const QQ_LIMITS = { outputChars: 1500, answerTokens: 3072, maxAgeMs: 240000, retentionMs: 86400000, maxReceipts: 10000,
   startsPerMinute: 5, userWindowMs: 18000000, userWindowReplies: 100, sendIntervalMs: 5000,
-  timeoutMs: 90000, privateIntervalMs: 600000, reservation: 262144, agentTurns: QQ_AGENT_LIMITS.modelCalls } as const;
+  timeoutMs: QUESTION_TIMEOUT_MS, privateIntervalMs: 600000, reservation: 262144, agentTurns: QQ_AGENT_LIMITS.modelCalls } as const;
 
 export interface QQConfig extends QQMediaAccess {
   secretConfigPath?: string;
@@ -42,10 +44,13 @@ export interface QQInbound extends QQImageEnvelope {
   kind: string; rawEventType: string; senderId: string; senderName?: string; senderIsBot?: boolean;
   content: string; messageId: string; timestamp: string; groupOpenid?: string;
   msgIdx?: string;
-  mentions?: Array<{ is_you?: boolean }>;
+  messageScene?: { ext?: unknown };
+  mentions?: Array<{ is_you?: boolean; member_openid?: string; id?: string; scope?: string; bot?: boolean }>;
   chatContext?: QQChatMessage[];
 }
 export interface QQRequest {
+  /** Authenticated non-self mention for quota lookup only. null means ambiguous or unavailable. */
+  quotaTarget?: string | null;
   key: string; user: string; scope: 'group' | 'c2c'; targetId: string; msgId: string;
   /** Server-owned native quote; msgId still owns the current passive reply window. */
   replyMsgId?: string;
@@ -55,6 +60,8 @@ export interface QQRequest {
   chatContext?: QQChatMessage[];
   quoteText?: string;
   missingImageQuote?: true;
+  learningArchive?: 'saved' | 'partial' | 'failed';
+  sceneQuoteIndex?: string;
   mediaIntent?: QQMediaIntent;
   imageInput?: QQImageInput;
   videoInput?: QQVideoInput;
@@ -63,6 +70,11 @@ export interface QQRequest {
 }
 const opaque = (value: unknown): value is string => typeof value === 'string' && /^[\w.-]{1,256}$/u.test(value);
 export const qqDigest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+export function qqLearningRequested(request: Pick<QQRequest, 'scope' | 'text'>): boolean {
+  const text = request.text.trim();
+  return request.scope === 'group' && !/(?:不要|不用|别|无需|不必|禁止|不想|不准|不需要).{0,10}(?:学|研究|借鉴|存|记)/u.test(text) &&
+    /(?:^|[，,。！!\s])(?:请|麻烦|帮我|给我|鹿饼|你|去|先|也|好好|认真|来|再|可以|\s){0,12}(?:把.{1,40}?)?(?:学习(?!资料|方法|能力|计划|效率)|学一?下|学学|研究(?!生|所|院)|借鉴|学会|学着)/u.test(text);
+}
 export const qqBilibiliImageRequest = (request: Pick<QQRequest, 'text' | 'bilibiliInput'>) =>
   !!request.bilibiliInput && qqBilibiliImageIntent(request.text);
 export const qqVideoConversation = (request: Pick<QQRequest, 'text' | 'bilibiliInput' | 'videoFrame' | 'mediaIntent'>) =>
@@ -169,11 +181,16 @@ export function qqRequest(message: QQInbound, now: number, botId?: string): QQRe
   const quoted = qqImageReferenceId(message.refMsgIdx) ? elements.find(item => item?.msg_idx === message.refMsgIdx) : undefined;
   const quote = (quoted ?? (message.msgType === 103 ? elements[0] : undefined))?.content;
   const bili = scope === 'group' ? qqBilibiliSource(text, quote) : { text };
-  const quoteText = !bili.source && typeof quote === 'string' ? quote.slice(0, 1500).replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() : '';
+  const quoteText = !bili.source && typeof quote === 'string' ? quote.split(mergedForwardMarker, 1)[0].slice(0, 1500).replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() : '';
   text = bili.text;
   const biliImage = qqBilibiliImageIntent(text);
   const attachedVideo = scope === 'group' ? qqVideoInput(message) : undefined;
   const image = scope === 'group' ? qqImageInput(message, { excludeAnimated: !!attachedVideo && qqVideoRequested(text) }) : undefined;
+  // SDK 1.0.5 replaces ref_msg_idx with the first element index on type 103 quotes.
+  const ext = message.messageScene?.ext;
+  const sceneRefs = image?.reply && message.msgType === 103 && Array.isArray(ext) ? ext
+    .map(value => typeof value === 'string' ? /^ref_msg_idx\s*=\s*(.+)$/u.exec(value.trim())?.[1] : undefined)
+    .filter(qqImageReferenceId) : [];
   const videoFrame = scope === 'group' && (attachedVideo || !bili.source && !image?.urls.length) ? qqVideoFrameSelection(text).frame : undefined;
   const videoInput = attachedVideo || (bili.source && !biliImage ? { urls: [], bilibili: bili.source, invalid: !bili.source.url } : undefined);
   // A video quote is not a missing own-image receipt. Keep actual image attachments alongside it.
@@ -181,9 +198,14 @@ export function qqRequest(message: QQInbound, now: number, botId?: string): QQRe
     ...(image?.urls.length || image?.invalid ? image : { urls: [] }), videoFrames: true
   } :
     videoInput && !image?.urls.length && !image?.invalid ? undefined : image;
+  const others = scope === 'group' && Array.isArray(message.mentions)
+    ? message.mentions.filter(item => item && !item.is_you && (!botId || item.id !== botId && item.member_openid !== botId)) : [];
+  const member = others.length === 1 && !others[0].bot && others[0].scope !== 'all' ? others[0].member_openid : undefined;
   return { key: qqDigest(JSON.stringify([scope, targetId, message.messageId])),
+    ...(others.length ? { quotaTarget: opaque(member) ? qqDigest(JSON.stringify([scope, member])) : null } : {}),
     user: qqDigest(JSON.stringify([scope, message.senderId])), scope, targetId, msgId: message.messageId, text, createdAt,
     ...(senderName ? { senderName } : {}), ...(quoteText ? { quoteText } : {}),
+    ...(sceneRefs.length === 1 && sceneRefs[0] !== image?.reply ? { sceneQuoteIndex: sceneRefs[0] } : {}),
     ...(imageInput ? { imageInput } : {}), ...(videoInput ? { videoInput } : {}), ...(videoFrame ? { videoFrame } : {}),
     ...(bili.source ? { bilibiliInput: bili.source } : {}),
     ...(Array.isArray(message.chatContext) ? { chatContext: message.chatContext.slice(-80) } : {}) };

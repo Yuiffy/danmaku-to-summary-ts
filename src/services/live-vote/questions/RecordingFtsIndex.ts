@@ -20,7 +20,7 @@ interface Statement { run(...values: Value[]): unknown; all(...values: Value[]):
 interface Database { exec(sql: string): void; prepare(sql: string): Statement; close(): void }
 // Node >=22.18 ships SQLite/FTS5. Keep compatibility with the project's Node 20 type package.
 const sqlite = (): { DatabaseSync: new (file: string, options?: { readOnly?: boolean }) => Database } => require('node:sqlite');
-const VERSION = 'recording-fts-v1-cjk-1400-90-200';
+export const VERSION = 'recording-fts-v1-cjk-1400-90-200';
 export const ftsRootsKey = (roots: string[], botUid?: string): string => digest(JSON.stringify([roots, botUid || '']));
 export const ftsFile = (config: RecordingFtsConfig): string => path.join(config.directory, 'recordings.sqlite');
 export function ftsText(text: string): string {

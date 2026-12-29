@@ -151,6 +151,8 @@ function formatAudioOnlyDebugContext(context = {}) {
 // 检查是否为音频专用房间
 function isAudioOnlyRoom(roomId, context = {}) {
     const config = configLoader.getConfig();
+    if (context.mediaPath && require('../core/media/RecordingEvent.ts').recordingEventFor(
+        config, roomId, context.mediaPath, Date.now(), 'retention')) return false;
     const roomIdInt = parseInt(roomId);
     const roomIdStr = String(roomId);
     const debugContext = formatAudioOnlyDebugContext(context);

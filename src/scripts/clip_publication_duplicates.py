@@ -3,6 +3,10 @@
 import math
 import ntpath
 import re
+try:
+    from .clip_collab_review import collab_source_ranges
+except ImportError:
+    from clip_collab_review import collab_source_ranges
 
 
 def _seconds(value):
@@ -54,6 +58,28 @@ def _purpose(clip, metadata):
     return ('ordinary',)
 
 
+def _bound_editorial(clip, metadata, plan):
+    """Only explicit, artifact-bound local edits may use the verified 1x cut list.
+
+    File and source digests are independently rechecked at enqueue and upload.
+    A mere edit plan or a generic feedback approval never narrows coverage.
+    """
+    binding = metadata.get('manualRevisionSource') or {}
+    review = metadata.get('ownStreamHumanReview') or {}
+    if not (metadata.get('mode') == 'local_review' and metadata.get('uploadReady') is True
+            and isinstance(binding, dict) and binding.get('kind') == 'verified_editorial' and binding.get('version') == 1
+            and isinstance(review, dict) and review.get('version') == 1 and review.get('authority') == 'human'
+            and review.get('status') == 'approved' and review.get('clipId') == clip.get('id') and clip.get('id')
+            and review.get('verifiedEditPlan') == plan == binding.get('editPlan')
+            and review.get('artifactWindow') == plan.get('sourceWindow')
+            and review.get('source') and review['source'] == binding.get('sourceSnapshot')):
+        return False
+    digests = review.get('digests') or {}
+    return isinstance(digests, dict) and all(
+        re.fullmatch('[0-9a-f]{64}', str(binding.get(key))) and binding[key] == digests.get(key)
+        for key in ('video', 'subtitles'))
+
+
 def _ranges(clip, metadata):
     if metadata.get('candidateBundle'):
         return [(row['originalWindow']['start'], row['originalWindow']['end'])
@@ -69,7 +95,8 @@ def _ranges(clip, metadata):
     # Reviewed precision media contains only these absolute recording intervals.
     # Its enclosing window may include a long deleted topic already published.
     if (_purpose(clip, metadata) == ('ordinary',) and metadata.get('creativeResult', {}).get('status') == 'edited'
-            and metadata.get('qaResult', {}).get('status') == 'passed' and plan.get('version') == 1
+            and isinstance(plan, dict) and plan.get('version') == 1
+            and (metadata.get('qaResult', {}).get('status') == 'passed' or _bound_editorial(clip, metadata, plan))
             and plan.get('mode') == 'editorial' and plan.get('sourceId')
             and plan.get('sourceWindow') == {key: window.get(key) for key in ('start', 'end')}):
         kept = plan.get('keep')
@@ -84,7 +111,9 @@ def _ranges(clip, metadata):
                 break
             result.append((start, end))
             cursor = end
-        if result:
+        duration = _seconds(window.get('duration'))
+        if result and (metadata.get('qaResult', {}).get('status') == 'passed' or
+                       duration is not None and abs(sum(b - a for a, b in result) - duration) < .002):
             return result
     items = (metadata.get('parts') or clip.get('parts')) if _purpose(clip, metadata) != ('ordinary',) else None
     items = items or [window if window else clip]
@@ -118,7 +147,7 @@ def _overlaps(left, right):
     return overlap > .001 and (overlap / shorter >= .98 or overlap >= 10 and overlap / shorter >= .5)
 
 
-def duplicate_errors(clips, records, read_metadata):
+def duplicate_errors(clips, records, read_metadata, *, reviewed_pair=None):
     """Titles, numeric IDs, feedback acceptance and render paths cannot bypass this gate.
 
     Compare all selected clips with each other and with published/queued peers.
@@ -134,7 +163,14 @@ def duplicate_errors(clips, records, read_metadata):
         if key not in cache:
             cache[key] = read_metadata(key) if key else {}
         metadata = cache[key]
-        return _source_keys(clip, metadata), _purpose(clip, metadata), _ranges(clip, metadata)
+        sources = collab_source_ranges(clip, metadata)
+        if sources:
+            groups = [(_source_keys({'sourceMediaPath': row['mediaPath'], 'roomId': row['roomId'],
+                                     'source': clip.get('source')}, {}), ranges)
+                      for row, ranges in sources]
+        else:
+            groups = [(_source_keys(clip, metadata), _ranges(clip, metadata))]
+        return set().union(*(g[0] for g in groups)), _purpose(clip, metadata), groups
 
     def reserved(peer):
         if (peer.get('status') in ('uploaded', 'uploading', 'queued') or peer.get('bvid') or peer.get('aid')
@@ -154,7 +190,7 @@ def duplicate_errors(clips, records, read_metadata):
     peers = [peer for peer in records if str(peer.get('id')) not in selected]
     errors = []
     for clip in clips:
-        keys, purpose, ranges = describe(clip)
+        keys, purpose, groups = describe(clip)
         for peer in peers:
             media = clip.get('mediaPath')
             same_media = bool(media and peer.get('mediaPath') and
@@ -166,9 +202,14 @@ def duplicate_errors(clips, records, read_metadata):
                 continue
             if str(peer.get('id')) not in selected and not reserved(peer):
                 continue
-            other_keys, other_purpose, other_ranges = describe(peer)
+            if (reviewed_pair and not same_media and peer.get('status') == 'uploaded'
+                    and (clip.get('id'), peer.get('id')) == reviewed_pair):
+                continue
+            other_keys, other_purpose, other_groups = describe(peer)
             if purpose == other_purpose and (same_media or
-                    keys.intersection(other_keys) and _overlaps(ranges, other_ranges)):
+                    keys.intersection(other_keys) and any(
+                        left.intersection(right) and _overlaps(ranges, other_ranges)
+                        for left, ranges in groups for right, other_ranges in other_groups)):
                 errors.append(f"duplicate source content: clip {clip.get('id')} overlaps clip {peer.get('id')} "
                               f"({(peer.get('uploadState') or {}).get('bvid') or peer.get('bvid') or peer.get('status')})")
                 break

@@ -343,7 +343,7 @@ export class SupplementaryReplyWorkflow {
     replyText?: string,
     imagePath?: string
   ): Promise<void> {
-    const summarySettings = BilibiliConfigHelper.getSummaryDynamicSettings();
+    const summarySettings = task.recordingEventId ? null : BilibiliConfigHelper.getSummaryDynamicSettings();
     if (!summarySettings) {
       await this.completeWithoutSummaryDynamic(task);
       return;

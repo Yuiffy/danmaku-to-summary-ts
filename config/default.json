@@ -956,6 +956,7 @@
     "strip_punctuation": true
   },
   "ai": {
+    "streamerMemory": { "enabled": true, "streamerIds": ["sui"] },
     "itineraryMemory": {
       "enabled": true,
       "scope": "selected",
@@ -1599,7 +1600,12 @@
           "礼墨Sumi",
           "礼墨"
         ],
-        "aiClipName": "生姜龙"
+        "aiClipName": "生姜龙",
+        "characterDescription": "礼墨Sumi（psplive 所属“元气阴咖东方龙”，常见称呼“礼墨/Sumi”，粉丝侧常见“礼吸湖”）。",
+        "referenceImages": [
+          "public/reference_images/sumi_standing_transparent.png",
+          "public/reference_images/sumi_standing.png"
+        ]
       },
       "harei": {
         "displayName": "花礼Harei",
@@ -1841,6 +1847,82 @@
         ],
         "referenceImages": [
           "public/reference_images/chu2u_standing.png"
+        ]
+      },
+      "makoto": {
+        "displayName": "白石真Makoto",
+        "agency": "VirtuaReal",
+        "roomIds": [
+          "1753880566"
+        ],
+        "searchTags": [
+          "白石真Makoto",
+          "白石真"
+        ],
+        "mentionLabels": [
+          "白石真",
+          "Makoto"
+        ],
+        "characterDescription": "浅金色长卷发、浅绿色眼睛，发侧有黄色花饰。黑色西装外套搭配条纹领带、灰色格裙和黑色长袜，背着黑色吉他包。",
+        "referenceImages": [
+          "public/reference_images/makoto_vr_official_standing.jpg"
+        ]
+      },
+      "nana": {
+        "displayName": "凛凛奈Nana",
+        "agency": "VirtuaReal",
+        "roomIds": [
+          "1873644180"
+        ],
+        "searchTags": [
+          "凛凛奈Nana",
+          "凛凛奈"
+        ],
+        "mentionLabels": [
+          "凛凛奈",
+          "Nana"
+        ],
+        "characterDescription": "粉色螺旋双马尾，长刘海遮住一只眼，戴黑色贝雷帽。黑红色人偶风层叠裙，胸前有红色蝴蝶结，腰间挂着金色发条钥匙。",
+        "referenceImages": [
+          "public/reference_images/nana_vr_official_standing.png"
+        ]
+      },
+      "tokyu": {
+        "displayName": "灯久Tokyu",
+        "agency": "VirtuaReal",
+        "roomIds": [
+          "1873642296"
+        ],
+        "searchTags": [
+          "灯久Tokyu",
+          "灯久"
+        ],
+        "mentionLabels": [
+          "灯久",
+          "Tokyu"
+        ],
+        "characterDescription": "浅金色短发、蓝眼睛，戴浅色邮差帽。米白色宽袖外套搭配藏蓝色水手领连衣裙，斜挎棕色邮差包，穿棕色系带靴。",
+        "referenceImages": [
+          "public/reference_images/tokyu_vr_official_standing.jpg"
+        ]
+      },
+      "hara": {
+        "displayName": "池野原Hara",
+        "agency": "VirtuaReal",
+        "roomIds": [
+          "1753882899"
+        ],
+        "searchTags": [
+          "池野原Hara",
+          "池野原"
+        ],
+        "mentionLabels": [
+          "池野原",
+          "Hara"
+        ],
+        "characterDescription": "深蓝色短发，刘海侧有彩色发夹。围浅灰色长围巾，透明长雨衣内穿深色长裙，斜挎白色小包，手持收起的透明雨伞。",
+        "referenceImages": [
+          "public/reference_images/hara_vr_official_standing.jpg"
         ]
       },
       "sumire": {
