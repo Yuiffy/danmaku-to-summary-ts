@@ -20,13 +20,19 @@ function planSchema(cueIds) {
             closingReason: string, continuation: { type: 'string', enum: ['next_topic', 'source_end', 'needs_more'] }, nextCueId: cueIds ? { type: 'string', enum: ['', ...cueIds] } : string } };
 }
 
-function promptLines() {
-    return [
-        require('../workflow-runtime').loadWorkflow('clipping/editComparison').titlePrompt,
+function promptLines(styles) {
+    const instructions = styles?.enabled === true && styles.mode === 'ordinary' ? [
+        '普通成片从startCueId到endCueId连续播放，保留中间所有原声和画面。直接选出能看懂并自然收尾的连续窗口。不能依赖后期剪掉等待、跑题或不完整的问答。',
+        'topicEditPlan.ranges按实际G组完整覆盖该窗口，连续内容可合为一段keep，填写startCueId、endCueId、action、role、reason。不要设计跳剪。G编号可能不连续，逐字复制原表的ID。',
+    ] : [
         '同时比较完整顺播与紧凑顺剪，前者作为外窗，后者用ranges表达。逐组审视到首次冲突的等待时间，若过长优先删无关操作、闲聊、重复解释；两次提示音、误判、反转、笑声和必要动作是不同事件，不能按字面重复删除。长静默先判断画面是否推进，别切掉无字幕的铺垫。keep区间将被锁定，避免把整段等待包进跨组keep。',
         '选材时同时制定topicEditPlan，不要先截一个笑点再让精切在狭窄窗口里补救。startCueId/endCueId界定完整话题素材窗口，允许明显长于最终成片。',
         'topicEditPlan.ranges按原顺序穷尽窗口内所有G组，每组startCueId/endCueId、action=keep/drop、role、reason。可把同一话题的铺垫、两次尝试、后续回应与结论拼成一个切片，中间无关等待或重复标drop并说明；不能拼无关事件或改变因果。',
         'G编号不连续（相邻多句会合成一组），必须逐字复制表中的实际ID，不能用编号加一推测下一组。段落首尾都用已提供的ID，下一段从上一段之后的实际下一组开始，不重叠不漏组。不要把全部话题无差别keep；逐段判断重复、无进展找图等可删部分，但必要澄清和收束要留。',
+    ];
+    return [
+        require('../workflow-runtime').loadWorkflow('clipping/editComparison').titlePrompt,
+        ...instructions,
         '第一段保留起因，最后一段必须keep且role=closing。角色可用setup/context/escalation/reaction/payoff/step/explanation/performance/closing；一个短交流也可只有一段closing。不能把首次笑点当话题结束，核对第二个例子、后续解释、自我纠正和观众追问是否仍属本题。',
         '开头须连读前面的字幕组：被回应的引语、列举或跨组长句是本次反应的起因时，从其完整起点保留，不能只从最后一项或反应前半句开场。无需补回无关感谢或上一个独立话题。',
         '用最晚的完整起句和最早的完整收束夹住主看点：片头跳过无关问候、准备和上一题尾声，保留理解人物、动机及触发反应所需的原话或动作。片尾保留有信息的回应、回扣、自纠和反应，再去掉单独的重复解释、等候或下一题开场。首尾按完整字幕组落点，宁可保留同组内少量连接词也不要切字。',

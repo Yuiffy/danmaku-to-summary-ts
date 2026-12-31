@@ -2026,8 +2026,8 @@
   "clipTopics": {
     "editorialStyles": {
       "enabled": true,
-      "mode": "precision",
-      "requirePrecision": true,
+      "mode": "ordinary",
+      "requirePrecision": false,
       "precisionConcurrency": 2,
       "opManifests": [
         "public/branding/shikamochi/OP-sad-v1.json",
@@ -2174,6 +2174,7 @@
       "enabled": true,
       "mode": "preflight",
       "strategy": "single",
+      "concurrency": 2,
       "qualityRules": true,
       "transientMaxAttempts": 2,
       "model": "gpt-6.2-sol",
@@ -2219,9 +2220,9 @@
       "enabled": false
     },
     "automaticPublication": {
-      "mode": "auto",
+      "mode": "off",
       "scope": "configured_keywords",
-      "requirePrecision": true,
+      "requirePrecision": false,
       "policyVersion": "topic-v1",
       "activatedAt": "2026-10-04T01:17:26Z",
       "authorizationNote": "用户授权关键词切片通过最终审核后自动入队投稿；沿用现有关键词与忽略房间配置，仅在现有企微列表汇总状态，不单发成功或BV通知。",
@@ -2386,8 +2387,8 @@
     "includeGameplayHighlights": true,
     "editorialStyles": {
       "enabled": true,
-      "mode": "precision",
-      "requirePrecision": true,
+      "mode": "ordinary",
+      "requirePrecision": false,
       "precisionConcurrency": 2,
       "opManifests": [
         "public/branding/shikamochi/OP-sad-v1.json",
@@ -2534,11 +2535,11 @@
     },
     "enabled": true,
     "automaticPublication": {
-      "mode": "auto",
+      "mode": "off",
       "roomIds": [
         "25788785"
       ],
-      "requirePrecision": true,
+      "requirePrecision": false,
       "policyVersion": "own-stream-v1",
       "activatedAt": "2026-10-02T19:05:41Z",
       "authorizationNote": "用户授权普通岁己切片审核明确通过后自动入队投稿；仅在现有企微列表汇总状态，不单发成功或BV通知。",

@@ -17,6 +17,17 @@ const raw = { ranges: [
     { startCueId: 'G4', endCueId: 'G5', action: 'keep', role: 'closing', reason: '第二例与最终解释' }
 ], closingReason: '两例与回应都已讲完，下一组明确开始电影投票', continuation: 'next_topic', nextCueId: 'G6' };
 
+test('ordinary selection asks for a complete continuous window without counting on later cuts', () => {
+    const { promptLines } = require('./topic_edit_plan');
+    const ordinary = promptLines({ enabled: true, mode: 'ordinary' }).join('\n');
+    expect(ordinary).toContain('连续播放');
+    expect(ordinary).not.toMatch(/紧凑顺剪|允许明显长于最终成片/);
+    for (const field of ['topicEditPlan.ranges', 'nextCueId', 'closingReason', 'evidenceCueIds']) {
+        expect(ordinary).toContain(field);
+    }
+    expect(promptLines({ enabled: true, mode: 'precision' }).join('\n')).toContain('紧凑顺剪');
+});
+
 test('selection preserves a later example and conclusion in the same chronological edit', () => {
     const clip = { candidateIndex: 7, ...bounds, topicEditPlan: raw, title: '假虫趣事', evidenceCueIds: ['G1', 'G4'], sourceKind: 'recount' };
     const result = normalizeAiClips([clip], [{ index: 7, start: 10, end: 25 }], 145,

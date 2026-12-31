@@ -1,6 +1,6 @@
 ---
 name: sui-clip-queue
-description: Manage Sui livestream selection, queued clipping, subtitle correction/burning, AI precision editing and reviewed Bilibili publication. Use for 小岁/老岁 clips, livestream topic search, 精剪/精切 feedback, 富素材精切 by Codex from a Web ordinary clip ID, or improvements to post-stream automatic selection.
+description: Manage Sui livestream selection, queued clipping, subtitle correction/burning, AI precision editing and reviewed Bilibili publication. Use for 小岁/老岁 clips, livestream topic search, 精剪/精切 feedback, Web 待精切清单 or 富素材精切 by Codex from an ordinary clip ID, or improvements to post-stream automatic selection.
 ---
 
 # 岁己选材切片队列
@@ -61,6 +61,11 @@ do not enqueue each song or viewing P as a standalone short clip.
 
 ### Precision editing and feedback
 
+When the user asks to edit the Web **待精切** list, follow the
+[batch handoff](references/rich-asset-editing.md#处理-web-待精切清单).
+Read all marks with `npm run --silent clips:marked`. Do not ask the user to
+transcribe IDs. Marking a clip alone never schedules work or approves publication.
+
 **富素材精切** is the user's name for a Codex-directed recut. When the user
 names it, refers to the 七个抖音 example, or picks an ordinary Web clip ID for
 Codex to re-edit, read [富素材精切](references/rich-asset-editing.md) first.
@@ -87,11 +92,13 @@ Both automatic own-stream and keyword production use their `editorialStyles`
 setting: auto chooses among all three based on the complete baseline subtitles;
 ordinary/highlight_first/precision fixes one mode. The workspace config editor
 offers these choices.
-Production fixes precision with requirePrecision for automatic publication. A failed
-precision attempt keeps its ordinary baseline visible in Web, and deferred selection
-candidates keep their numeric IDs, subtitles and source playback. Explicit human
-choice may publish either through the existing review/render/enqueue flow; keep
-that choice bound to the current artifacts rather than retrying precision automatically.
+Both production and development pin `editorialStyles.enabled: true`,
+`mode: ordinary` and `requirePrecision: false`. Keep this selector enabled so
+the legacy creative experiment cannot take over. New ordinary clips go to Web
+for review. Wait for the user to choose an ID before making a separate local
+Codex recut. Use [富素材精切](references/rich-asset-editing.md) for that handoff.
+Preserve deferred candidates, source playback, original files and numeric IDs.
+Publication needs its own authorization.
 `opManifests` is a nonempty unique pool sampled equally once per front-loaded
 revision. Production uses the separate “鹿饼伤心了／鹿饼根本就没心” and
 “鹿饼的切片你都要看” manifests. The selected concrete asset stays hash-bound
@@ -371,7 +378,7 @@ upload. An explicit configured authorization is the exception: when
 `ownStreamClips.automaticPublication.mode` is `auto`, the room is in its allowlist,
 and a new automatic artifact was generated after `activatedAt`, the pipeline may
 enqueue its existing ID only after the final current-artifact review passes.
-The default remains `off`; production currently authorizes room `25788785`.
+Both default and production currently use `off` for ordinary highlights.
 The final review binds source evidence, actual media, subtitles, cover and public
 copy, and the existing single upload worker revalidates that binding. Retain the
 source recording for this asynchronous validation. Review uses complete retained
@@ -389,7 +396,7 @@ duplicates point to the existing ID and need no additional approval. Do not send
 individual success messages or BV links. Combine ordinary and precision results
 in the final list, and do not override human changes made on Bilibili.
 
-Keyword/topic clips have a separate authorized policy:
+Keyword/topic clips have a separate policy, also currently off.
 `clipTopics.automaticPublication` with `mode: auto`, `scope: configured_keywords`
 and `policyVersion: topic-v1`. It covers the existing configured keyword source
 rooms except `ignoredRoomIds`, not arbitrary clips or the own-stream allowlist.

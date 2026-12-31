@@ -18,12 +18,19 @@ test('configured strict admission keeps only 90+ model candidates without granti
     }
 });
 
-test('production own and keyword automatic publication both require completed precision', () => {
-    const production = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../config/production.json'), 'utf8'));
-    for (const config of [production.ownStreamClips, production.clipTopics]) {
-        expect(config.automaticPublication.requirePrecision).toBe(true);
-        expect(config.editorialStyles).toMatchObject({ enabled: true, mode: 'precision', requirePrecision: true });
+test.each(['default', 'production'])('%s automatic clips use ordinary mode even with legacy creative settings', name => {
+    const root = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../config', name + '.json'), 'utf8'));
+    const { getOwnStreamClipsConfig } = require('./own_config');
+    const own = getOwnStreamClipsConfig(root, '25788785');
+    const topics = require('./topic_config').getClipTopicsConfig(root);
+    const campaigns = root.ownStreamClips.campaigns.filter(item => item.enabled).map(item =>
+        getOwnStreamClipsConfig(root, item.roomIds[0], undefined, Date.parse(item.startsAt)));
+    for (const config of [own, topics, ...campaigns]) {
+        expect(config.editorialStyles).toMatchObject({ enabled: true, mode: 'ordinary', requirePrecision: false });
+        expect(config.burnSubtitles).toBe(true);
+        expect(config.automaticPublication?.mode).toBe('off');
     }
+    expect(own.enhancements).toMatchObject({ enabled: true, workflow: 'creative' });
 });
 
 test('hard budget also caps standout scores and retains all deferred evidence', () => {

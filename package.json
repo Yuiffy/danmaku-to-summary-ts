@@ -86,6 +86,7 @@
     "game:collections": "python src/scripts/stream_game_collections.py",
     "clips:eval": "node -r ts-node/register/transpile-only src/tools/clipping/evaluate.ts",
     "clips:style": "node -r ts-node/register src/tools/clipping/style.ts",
+    "clips:marked": "node -r ts-node/register src/tools/clipping/marked.ts",
     "clips:collab": "node -r ts-node/register src/tools/clipping/collab.ts",
     "clips:register": "node -r ts-node/register src/tools/clipping/registerEdit.ts",
     "clips:post": "node -r ts-node/register src/tools/clipping/socialPost.ts",

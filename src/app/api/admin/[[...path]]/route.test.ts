@@ -15,6 +15,29 @@ afterEach(() => { global.fetch = fetchOriginal; delete process.env.ADMIN_TOKEN_F
 function request(endpoint: string, options: RequestInit = {}) {
   return new NextRequest(`http://127.0.0.1:3000/api/admin${endpoint}`, { ...options, headers: { Host: '127.0.0.1:3000', ...options.headers } });
 }
+it('forwards only local numeric mark updates and keeps CLI completion private', async () => {
+  const endpoint = '/clips/42/precision-mark', body = JSON.stringify({ marked: true, key: null, revision: 'current' });
+  fetchMock.mockResolvedValueOnce(Response.json({ mark: { key: 'mark' } }));
+  expect((await forwardAdmin(request(endpoint, { method: 'PUT', body }))).status).toBe(200);
+  expect(fetchMock.mock.calls[0][0].pathname).toBe(endpoint);
+  expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'PUT', body });
+  for (const method of ['GET', 'POST', 'DELETE']) expect((await forwardAdmin(request(endpoint, { method }))).status).toBe(405);
+  for (const route of ['/clips/all/precision-mark', '/clips/0/precision-mark', '/precision-marks', endpoint + '/complete']) {
+    expect((await forwardAdmin(request(route, { method: 'PUT', body }))).status).toBe(404);
+  }
+  expect((await forwardAdmin(request(endpoint, { method: 'PUT', body, headers: { Origin: 'https://example.org' } }))).status).toBe(403);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+it('only proxies versioned precision previews as read-only media', async () => {
+  const endpoint = '/clips/42/assets/precision-preview?v=version';
+  fetchMock.mockResolvedValueOnce(new Response('ftyp', { status: 206, headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 4-7/16' } }));
+  const result = await forwardAdmin(request(endpoint, { headers: { Range: 'bytes=4-7' } }));
+  expect(result.status).toBe(206);
+  expect(result.headers.get('content-range')).toBe('bytes 4-7/16');
+  expect(fetchMock.mock.calls[0][0].search).toBe('?v=version');
+  expect((await forwardAdmin(request(endpoint, { method: 'PUT' }))).status).toBe(405);
+  expect((await forwardAdmin(request('/clips/x/assets/precision-preview'))).status).toBe(404);
+});
 it('forwards on-demand Qwen checks for numeric clip IDs only', async () => {
   const endpoint = '/clips/42/qwen-check';
   fetchMock.mockResolvedValueOnce(Response.json({ revision: '' })).mockResolvedValueOnce(Response.json({}, { status: 202 }));

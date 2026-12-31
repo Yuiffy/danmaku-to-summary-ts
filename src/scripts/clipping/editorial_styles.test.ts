@@ -1,4 +1,5 @@
 import { editorialEvidenceDigest } from '../../workflows/clipping/editorialEvidence';
+import { ordinaryForCodex } from '../../workflows/clipping/richAssets';
 const fs = require('fs'), os = require('os'), path = require('path');
 const runtime = require('../workflow-runtime');
 const { applyStyles, finishTopicStylesAndReview, curateSource } = require('./editorial_styles');
@@ -30,6 +31,27 @@ function fixture(kind: string) {
         topic: { resolveFfprobePath: () => 'ffprobe' } };
     return { baseline, context, io };
 }
+
+test.each(['own', 'topic'])('%s production keeps the full ordinary clip without requesting or rendering a second edit', async kind => {
+    const f = fixture(kind);
+    const production = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../config/production.json'), 'utf8'));
+    f.context.config.editorialStyles = (kind === 'own' ? production.ownStreamClips : production.clipTopics).editorialStyles;
+    const creative = jest.spyOn(require('./creative_runner'), 'runCreativeEnhancement').mockRejectedValue(new Error('unexpected precision'));
+    const [clip] = await applyStyles([f.baseline], f.context);
+    expect(creative).not.toHaveBeenCalled();
+    expect(require('./enhancement_runner').requestStage).not.toHaveBeenCalled();
+    expect(f.io.probe).not.toHaveBeenCalled();
+    expect(f.io.render).not.toHaveBeenCalled();
+    expect(clip).toMatchObject({ style: 'ordinary', output: f.baseline.output, window: f.baseline.window,
+        editorialStyle: { requestedMode: 'ordinary', selected: 'ordinary', status: 'completed' } });
+    expect(clip.precisionRequired).toBeUndefined();
+    const saved = JSON.parse(fs.readFileSync(clip.output.metadataPath, 'utf8'));
+    expect(saved.style).toBe('ordinary');
+    const handoff = ordinaryForCodex(11, { id: 11, status: 'review', title: saved.copy.title,
+        metadataPath: saved.output.metadataPath, mediaPath: saved.output.mediaPath }, saved);
+    expect(handoff).toMatchObject({ sourceWindow: { start: 100, end: 130 }, baseline: {
+        mediaPath: f.baseline.output.mediaPath, srtPath: f.baseline.output.srtPath, retained: false } });
+});
 
 test.each(['own', 'topic'])('%s source curation uses typed domain decisions through the shared output guard', async kind => {
     const { assertGeneratedOutput, stageOutputContract } = require('../text/generated_output');

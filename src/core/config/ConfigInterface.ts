@@ -827,6 +827,7 @@ export interface ClipTopicsConfig {
     enabled?: boolean;
     mode?: 'shadow' | 'preflight';
     strategy?: 'single' | 'staged' | 'audited';
+    concurrency?: 1 | 2;
     qualityRules?: boolean;
     auditModel?: string;
     auditReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';

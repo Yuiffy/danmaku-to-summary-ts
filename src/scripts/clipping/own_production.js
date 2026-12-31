@@ -142,7 +142,7 @@ async function produceOwnClips(context, hooks) {
         if (stylesEnabled && row.uploadReady) {
             const lease = await styleSlots.acquire();
             try {
-                [current] = await trackStep('precision', () => require('./editorial_styles').applyStyles([row],
+                [current] = await trackStep(styles.mode === 'ordinary' ? 'baseline' : 'precision', () => require('./editorial_styles').applyStyles([row],
                     { ...context, scheduler, recheck, config: styleConfig, clips: reviewed }), { index: index + 1 });
             } finally { lease.release(); }
         }

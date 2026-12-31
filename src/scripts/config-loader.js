@@ -301,6 +301,7 @@ const ConfigSchema = Joi.object({
             enabled: Joi.boolean().default(false),
             mode: Joi.string().valid('shadow', 'preflight').default('shadow'),
             strategy: Joi.string().valid('single', 'staged', 'audited').default('single'),
+            concurrency: Joi.number().integer().min(1).max(2),
             qualityRules: Joi.boolean().default(false),
             auditModel: Joi.string().optional(),
             auditReasoningEffort: Joi.string().valid('low', 'medium', 'high', 'xhigh', 'max').optional(),

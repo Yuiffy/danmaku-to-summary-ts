@@ -1300,7 +1300,8 @@ async function generateTopicClips(options = {}) {
         return [];
     }
     const streamerName = resolveStreamerName(options.config || {}, info.roomId, options.context || {});
-    const publicationRuntime = config.automaticPublication?.mode === 'auto' && options.planningGroupIds === undefined && !options.planPath
+    const fullRun = options.planningGroupIds === undefined && !options.planPath;
+    const publicationRuntime = config.automaticPublication?.mode === 'auto' && fullRun
         ? require('./workflow-runtime').loadWorkflow('clipping/publicationRuntime') : null;
     const publicationConfig = publicationRuntime
         ? require('./workflow-runtime').loadWorkflow('clipping/publicationReview').resolveTopicPublicationConfig(options.config || {}) : null;
@@ -1330,9 +1331,10 @@ async function generateTopicClips(options = {}) {
     const aiModelsUsed = new Set();
     const failures = [];
     const diagnostics = { requests: [], failures };
+    const concurrency = config.review.concurrency ?? (publicationActive ? publicationConfig.concurrency : 1);
     const planGroup = usePreflight && prepareTopicGroups(planningGroups, editorialEvidence, config, aiConfig,
         { ...info, streamerName, mediaPath: source.mediaPath, srtPath: options.srtPath }, diagnostics,
-        { danmaku, bursts, competitionIO: options.competitionIO, concurrency: publicationActive ? publicationConfig.concurrency : 1 });
+        { danmaku, bursts, competitionIO: options.competitionIO, concurrency: fullRun ? concurrency : 1 });
     if (useEditorial) console.log(`📝 ${bursts.length} 个关键词候选合为 ${allPlanningGroups.length} 组完整上下文,本次处理 ${planningGroups.length} 组`);
     for (const burst of planningGroups) {
         try {

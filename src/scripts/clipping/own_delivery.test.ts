@@ -158,7 +158,13 @@ test('background rooms without publication permission register partial reviews a
     const send = context.publication.runtime.enqueueOwnPublications;
     delete context.publication;
     context.options.incrementalRegistration = true;
-    const production = await produceOwnClips(context, hooks);
+    const steps: string[] = [];
+    const production = await require('./clipTelemetry.ts').trackStage('own', activity => {
+        if (activity.current) steps.push(activity.current.phase);
+    }, () => produceOwnClips(context, hooks));
+    expect(steps).toContain('baseline');
+    expect(steps).not.toContain('precision');
+    expect(production.results.map(row => row.style)).toEqual(['ordinary', 'ordinary']);
     expect(registerReviewForUpload.mock.calls[0][1]).toHaveLength(1);
     await finishReview(production, context);
     expect(send).not.toHaveBeenCalled();

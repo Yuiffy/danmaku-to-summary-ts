@@ -68,6 +68,10 @@ export class AdminJobs {
   feedbackStatus(target: string): AdminJob['status'] | undefined {
     return this.latest('feedback-publish', target)?.status;
   }
+  hasActiveClipJob(id: string): boolean {
+    return [...this.jobs.values()].some(job => (job.status === 'running' || job.status === 'queued')
+      && (job.target === id || job.action === 'campaign-feedback-publish' && String(job.plan?.clipId) === id));
+  }
   titleDecisions(): Pick<AdminJob, 'id' | 'status' | 'titleChoice'>[] {
     return [...this.jobs.values()].filter(job => job.titleChoice)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.updatedAt.localeCompare(b.updatedAt))

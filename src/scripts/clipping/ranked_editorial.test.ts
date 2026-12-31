@@ -48,6 +48,19 @@ test('native detail schema keeps global IDs and requires explicit source evidenc
     expect(schema.properties.clips.items.required).toContain('tags');
     expect(schema.properties.clips.items.properties.tags).toEqual({ type: 'array', items: { type: 'string', minLength: 1, maxLength: 30 }, maxItems: 6 });
 });
+test('ordinary Sui selection keeps the local callback and title evidence without a precision run', async () => {
+    const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: JSON.stringify({ decisions: [
+        { candidateIndex: 1, selected: true, score: 94, reason: 'ranked' }] }), meta: {} });
+    const refine = jest.fn().mockResolvedValue([]);
+    try {
+        await rankThenEdit([candidates[0]], parsed, [], { roomId: '25788785' },
+            { maxClips: 1, editorialStyles: { enabled: true, mode: 'ordinary' }, ai: { model: 'fixture', rankThenEdit: {} } },
+            { ai: { text: { provider: 'daiYu' } } }, { requests: [], errors: [] }, 'Host', refine);
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(refine.mock.calls[0][4]).toMatchObject({ suiCallbackChecks: expect.any(Array),
+            suiTitleHints: [expect.objectContaining({ candidateIndex: 1 })] });
+    } finally { generate.mockRestore(); }
+});
 test('details run concurrently, receive full original evidence and return globally scored chronological clips', async () => {
     const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: JSON.stringify({ decisions:
         candidates.map(c => ({ candidateIndex: c.index, selected: true, score: 90 - c.index, reason: 'ranked' })) }), meta: {} });

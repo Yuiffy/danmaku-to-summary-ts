@@ -2187,9 +2187,9 @@
       "rules": []
     },
     "editorialStyles": {
-      "enabled": false,
-      "mode": "precision",
-      "requirePrecision": true,
+      "enabled": true,
+      "mode": "ordinary",
+      "requirePrecision": false,
       "opManifests": [
         "public/branding/shikamochi/OP-sad-v1.json",
         "public/branding/shikamochi/OP-watch-v1.json"
@@ -2425,9 +2425,9 @@
   },
   "ownStreamClips": {
     "editorialStyles": {
-      "enabled": false,
-      "mode": "precision",
-      "requirePrecision": true,
+      "enabled": true,
+      "mode": "ordinary",
+      "requirePrecision": false,
       "opManifests": [
         "public/branding/shikamochi/OP-sad-v1.json",
         "public/branding/shikamochi/OP-watch-v1.json"

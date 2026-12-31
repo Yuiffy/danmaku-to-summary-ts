@@ -220,8 +220,8 @@ AI 可建议原词的局部人名 patch，但仅限该已确认出现位置，�
 
 `clipTopics.automaticPublication` 将关键词切片的最终审核与现有上传队列连接起来：
 `mode: "auto"`、`scope: "configured_keywords"`、`policyVersion: "topic-v1"` 表示
-用户授权现有关键词流程的新成片在明确通过最终审核后自动入队。默认配置保持
-`off`，生产启用；`activatedAt` 是生效时间，`authorizationNote` 记录授权范围。
+用户授权现有关键词流程的新成片在明确通过最终审核后自动入队。当前默认和生产配置均为
+`off`，普通片完成后登记到 Web 供用户挑选。`activatedAt` 和 `authorizationNote` 保留历史授权记录。
 
 范围沿用 `clipTopics.enabled`、配置的 `keywords` 和 `ignoredRoomIds`：允许现有
 来源房间中的关键词切片，忽略房间仍被排除，不把关键词授权扩大成任意素材投稿。
@@ -411,7 +411,7 @@ python src/scripts/clip_upload_registry.py correct --id 123 --from "zzz" --to "�
 重复疑点合并，例如“片内0:12：这里是小岁自己说的，还是在转述朋友？”；人工可以
 直接回复“编号＋改法”。企微展示这些简短说明，本地明细保留完整机器校验和历史。
 字幕疑词仍按词/外语音轨分组；缺少原音证据的字词保持待听，不把文案修订当成听写结果。
-自动复核和人工反馈本身不等于投稿授权。已明确启用的岁己自动成片另走
+自动复核和人工反馈本身不等于投稿授权。若另行开启岁己自动投稿，则走
 [最终审核后自动投稿](clip-publication-policy.md#审核通过后自动投稿)：只有启用之后
 的新成片通过全部门禁才自动入队，剩余疑点才交给人工；历史 ID 刷新仍不投稿。
 
@@ -876,9 +876,11 @@ per group. `strategy: "staged"` is an explicit alternative, not an automatic ret
 Read model, reasoning effort, evidence limits and timeouts from the current
 configuration instead of copying the settings of an old experiment.
 
-Automatic single-pass planning can start the next non-overlapping keyword group
-while the first is waiting for the provider. This requires an active publication
-policy with `concurrency` of at least 2 and permits at most two groups in flight.
+Single-pass planning can start the next non-overlapping keyword group while
+the first is waiting for the provider. `clipTopics.review.concurrency` accepts
+1 or 2 and controls preflight independently of publication. Production uses 2
+even for review-only clips. If omitted, the active publication policy's
+concurrency applies up to 2, or planning runs serially when the policy is off.
 The planner consumes results and diagnostics in recording order. Original-audio
 checks wait their turn and share the existing recording budget. Overlap filtering,
 ranking and publication still wait for the complete plan. Competition footage,

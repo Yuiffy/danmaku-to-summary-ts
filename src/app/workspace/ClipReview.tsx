@@ -12,6 +12,7 @@ import { KeywordSubtitleText, KeywordTriggerReview } from './KeywordTriggerRevie
 import { keywordSubtitleKey, type KeywordTrigger } from '../../core/admin/keywordTriggers';
 import { CoverEditor } from './CoverEditor';
 import { CancelUpload } from './CancelUpload';
+import { PrecisionFilter, PrecisionBadge, PrecisionPanel, PrecisionToggle, usePrecisionMark } from './PrecisionMarks';
 import { SongReviewControl } from './SongReviewControl';
 import { TitleChoiceRef, TitlePicker, TitleStatistics } from './TitlePicker';
 import { coverReviewSummary } from '../../core/admin/coverReview';
@@ -20,7 +21,8 @@ const feedbackActive = (job?: AdminJob) => !!job && ['queued', 'running'].includ
 const feedbackFinished = (job?: AdminJob) => !!job && ['succeeded', 'failed', 'interrupted', 'cancelled'].includes(job.status);
 export function ClipReview({ onJobs }: { onJobs: () => void }) {
   const [search, setSearch] = useState(''), [query, setQuery] = useState(''), [status, setStatus] = useState(''), [feedbackStatus, setFeedbackStatus] = useState(''), [room, setRoom] = useState(''), [page, setPage] = useState(1), [selected, setSelected] = useState<number>();
-  const list = useResource<ClipList>(`/clips?${new URLSearchParams({ search: query, status, feedbackStatus, room, page: String(page) })}`, 5000, true);
+  const [precision, setPrecision] = useState('');
+  const list = useResource<ClipList>(`/clips?${new URLSearchParams({ search: query, status, feedbackStatus, room, precision, page: String(page) })}`, 5000, true);
   const operations = useResource<{ jobs: AdminJob[] }>('/jobs', 3000, true);
   const [feedbackJobs, setFeedbackJobs] = useState<Record<string, AdminJob>>({});
   const knownJobs = useRef<Record<string, AdminJob>>({});
@@ -38,37 +40,43 @@ export function ClipReview({ onJobs }: { onJobs: () => void }) {
   }, [operations.data, updateFeedback]);
   useEffect(() => { const value = new URLSearchParams(window.location.search).get('clip'); if (value && /^[1-9]\d{0,8}$/u.test(value)) setSelected(Number(value)); }, []);
   useEffect(() => { const timer = setTimeout(() => { setQuery(search); setPage(1); }, 250); return () => clearTimeout(timer); }, [search]);
+  const total = list.data?.total;
+  useEffect(() => {
+    if (total !== undefined && page > 1 && (page - 1) * 40 >= total) setPage(Math.max(1, Math.ceil(total / 40)));
+  }, [page, total]);
   const held = Object.entries(list.data?.counts || {}).filter(([key]) => !['uploaded', 'excluded', 'cancelled'].includes(key)).reduce((sum, [, count]) => sum + count, 0);
   return <>
     <div className="toolbar"><div className="summary-line"><strong>{list.data?.total ?? '—'}</strong> 个视频 <span>·</span> {held} 个待处理</div><button onClick={list.refresh}>刷新列表</button></div>
     <TitleStatistics />
     <div className="review-layout"><section className="clip-browser">
-      <div className="clip-filters"><input aria-label="搜索视频" placeholder="搜索编号、标题或主播" value={search} onChange={event => setSearch(event.target.value)} />
+      <div className="clip-filters">
+        <PrecisionFilter value={precision} previews={list.data?.precisionPreviewCount || 0} change={value => { setPrecision(value); setPage(1); }} ids={list.data?.precisionIds || []} />
+        <input aria-label="搜索视频" placeholder="搜索编号、标题或主播" value={search} onChange={event => setSearch(event.target.value)} />
         <div className="filter-row"><select aria-label="审核状态" value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}><option value="">全部状态</option>{Object.keys(list.data?.counts || {}).map(key => <option key={key} value={key}>{statusText(key)} ({list.data?.counts[key]})</option>)}</select>
           <select aria-label="反馈处理状态" value={feedbackStatus} onChange={event => { setFeedbackStatus(event.target.value); setPage(1); }}><option value="">全部反馈</option>{[['failed', '反馈失败'], ['interrupted', '反馈中断'], ['cancelled', '反馈已撤回'], ['queued', '反馈排队'], ['running', '反馈处理中'], ['succeeded', '反馈完成'], ['none', '未提交反馈']].map(([key, label]) => <option key={key} value={key}>{label} ({list.data?.feedbackCounts?.[key] || 0})</option>)}</select>
           <select aria-label="房间" value={room} onChange={event => { setRoom(event.target.value); setPage(1); }}><option value="">全部房间</option>{list.data?.rooms.map(id => <option key={id}>{id}</option>)}</select></div>
       </div>
       {list.error && <div className="notice error" role="alert">{list.error}</div>}
-      {list.loading && !list.data ? <div className="empty">读取视频…</div> : !list.data?.clips.length ? <div className="empty">没有匹配的视频</div> : <div className="clip-list">{list.data.clips.map(clip => {
+      {list.loading && !list.data ? <div className="empty">读取视频…</div> : !list.data?.clips.length ? <div className="empty">{precision === 'marked' && !list.data?.precisionIds?.length ? '还没有待精切的片子。在普通成片下方点“标记精切”即可加入。' : '没有匹配的视频'}</div> : <div className="clip-list">{list.data.clips.map(clip => {
         const job = feedbackJobs[clip.id], currentFeedbackStatus = job?.status || clip.feedbackStatus;
         const active = feedbackActive(job) || ['queued', 'running'].includes(currentFeedbackStatus || '');
         const label = ['uploaded', 'queued', 'uploading'].includes(clip.status) ? statusText(clip.status)
           : currentFeedbackStatus === 'cancelled' ? '反馈已撤回' : currentFeedbackStatus === 'queued' ? '反馈排队中' : active ? '已提交反馈，正在处理' : currentFeedbackStatus === 'failed' ? '反馈处理失败' : currentFeedbackStatus === 'interrupted' ? '处理已中断'
           : statusText(clip.status);
         return <button key={clip.id} className={selected === clip.id ? 'selected' : ''} onClick={() => setSelected(clip.id)}>
-        <div className="clip-row-meta"><span className="mono">#{clip.id}</span><span className={`status status-${active ? 'queued' : currentFeedbackStatus === 'failed' || currentFeedbackStatus === 'interrupted' ? currentFeedbackStatus : clip.status}`}>{label}</span></div>
+        <div className="clip-row-meta"><span className="mono">#{clip.id}</span>{(clip.precisionMarked || clip.precisionPreview) && <PrecisionBadge marked={clip.precisionMarked} />}<span className={`status status-${active ? 'queued' : currentFeedbackStatus === 'failed' || currentFeedbackStatus === 'interrupted' ? currentFeedbackStatus : clip.status}`}>{label}</span></div>
         <strong>{clip.reviewTitle || clip.title || '未命名视频'}</strong><small>{clip.streamerName || clip.roomId || '房间未标记'} <span>·</span> {clip.start && `源 ${clip.start} · `}{clip.duration || '时长待确认'}</small>
         {clip.subtitleExcerpt && <span className="subtitle-excerpt">字幕：{clip.subtitleExcerpt}</span>}
         {clip.keywordTriggerSummary && <span className="issue-preview keyword-summary">关键词触发 · {clip.keywordTriggerSummary}</span>}
         {active ? <span className="issue-preview">{job?.phase || '等待后台处理，可以继续审核其他切片'}</span> : clip.issues.length > 0 && <span className="issue-preview">{clip.issues[0]}</span>}
       </button>; })}</div>}
       <div className="pagination"><button disabled={page <= 1} onClick={() => setPage(value => value - 1)}>上一页</button><span>{page} / {Math.max(1, Math.ceil((list.data?.total || 0) / 40))}</span><button disabled={page * 40 >= (list.data?.total || 0)} onClick={() => setPage(value => value + 1)}>下一页</button></div>
-    </section><section className="review-inspector">{selected ? <ClipInspector key={selected} id={selected} onJobs={onJobs} currentFeedback={feedbackJobs[selected]} onFeedback={updateFeedback} /> : <div className="review-empty"><span>▷</span><h2>选择一个视频开始审核</h2><p>预览画面、核对字幕与文案，再决定制作或投稿。</p></div>}</section></div>
+    </section><section className="review-inspector">{selected ? <ClipInspector key={selected} id={selected} refreshList={refreshList} onJobs={onJobs} currentFeedback={feedbackJobs[selected]} onFeedback={updateFeedback} /> : <div className="review-empty"><span>▷</span><h2>选择一个视频开始审核</h2><p>预览画面、核对字幕与文案，再决定制作或投稿。</p></div>}</section></div>
   </>;
 }
 
 
-function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number; onJobs: () => void; currentFeedback?: AdminJob; onFeedback: (job: AdminJob) => void }) {
+function ClipInspector({ id, onJobs, currentFeedback, onFeedback, refreshList }: { id: number; refreshList: () => void; onJobs: () => void; currentFeedback?: AdminJob; onFeedback: (job: AdminJob) => void }) {
   const [part, setPart] = useState(1);
   const resource = useResource<ClipDetail>(`/clips/${id}?part=${part}`, 5000, true), detail = resource.data;
   const [tab, setTab] = useState('subtitles'), [mode, setMode] = useState('media'), [note, setNote] = useState('');
@@ -90,7 +98,10 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
   const polled = feedback.data?.job;
   const job = polled && (!currentFeedback || polled.createdAt > currentFeedback.createdAt || polled.id === currentFeedback.id && polled.updatedAt > currentFeedback.updatedAt) ? polled : currentFeedback;
   const subtitleJob = subtitleJobs.data?.jobs.find(next => next.id === subtitleJobId);
-  const processing = busy || titleBusy || !!subtitleJobId || feedbackActive(job) || !!detail?.uploadJob || detail?.clip.status === 'cancelling';
+  const edit = usePrecisionMark(detail, resource.refresh, refreshList);
+  const marked = !!edit.mark;
+  useEffect(() => { if (marked) setEnqueue(false); }, [marked]);
+  const processing = edit.saving || busy || titleBusy || !!subtitleJobId || feedbackActive(job) || !!detail?.uploadJob || detail?.clip.status === 'cancelling';
   const publicationComplete = !!detail && ['uploaded', 'queued', 'uploading'].includes(detail.clip.status);
   const feedbackFailed = !!job && ['failed', 'interrupted'].includes(job.status) && !publicationComplete;
   const preUploadPeer = detail?.evidence?.preUploadPeerCoverage;
@@ -154,7 +165,7 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
     }
   }, [loaded, hasMedia, sourceAvailable, hasCandidateSubtitles, mode]);
   async function act(action: string, extra: Record<string, unknown> = {}, actionNote = note) {
-    if (!detail || submitting.current) return;
+    if (!detail || submitting.current || edit.saving) return;
     const effectiveNote = action === 'correct' && !actionNote.trim()
       ? `确认字幕改词：“${from}”改为“${to}”${cue.trim() ? `（候选字幕第 ${cue} 行）` : ''}` : actionNote;
     if (!['preview', 'subtitles', 'peer-coverage'].includes(action) && !effectiveNote.trim()) { setError('请填写审核或修改说明'); return; }
@@ -272,6 +283,7 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
       {isSource ? <SourcePlayer id={id} revision={detail.sourceRevision || detail.revision} subtitles={detail.source.subtitles} video={video} onOrigin={setSourceOrigin} seek={keywordSeek} /> : hasVideo ? <video ref={video} key={`${mode}-${part}`} className="review-video" src={asset(mode)} controls preload="metadata">
         {(isPreview ? detail.previewSubtitles : detail.parts.length ? detail.parts[part - 1]?.subtitles : detail.mediaSubtitles) && <track kind="subtitles" src={asset(isPreview ? 'preview-subtitles' : 'media-subtitles')} srcLang="zh" label="中文字幕" default />}
       </video> : <div className="media-empty">{mode === 'media' ? '尚无成片，先查看粗剪或执行制作。' : '尚无粗剪，可点击生成粗剪。'}</div>}
+      <PrecisionPanel key={edit.mark?.key || 'unmarked'} edit={edit} disabled={processing} onPreview={() => video.current?.pause()} />
       {detail.songReview && <SongReviewControl key={`${id}-${part}-${detail.songReview.revision}`} id={id} part={part}
         review={detail.songReview} disabled={processing} onSaved={resource.refresh} />}
       {detail.pendingRebuild && <div className="notice">修订尚未制作。播放器显示已有视频，字幕编辑区显示待制作修订。</div>}
@@ -309,7 +321,7 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
         </>}
         {isPreview && <p className="muted">粗剪字幕包含上下文。改词使用候选字幕行号，可切换成片核对或留空替换全部匹配。</p>}
         {detail.category === 'clip' && <><p className="muted">确认改词可直接写在下方修改意见中，例如：“建功”改成“建构”。高级改词未填写说明时会自动记录原词、新词和行号。{isSource && '保存后候选字幕会立即更新；旧成片需完成重制才会变化。'}</p><details><summary>高级逐字修改</summary><div className="form-grid"><label>原文字<input value={from} onChange={event => setFrom(event.target.value)} /></label><label>替换为<input value={to} onChange={event => setTo(event.target.value)} /></label><label>候选字幕行号（可选）<input value={cue} onChange={event => setCue(event.target.value)} inputMode="numeric" /></label></div>
-          <label className="check-label"><input type="checkbox" checked={enqueue} onChange={event => setEnqueue(event.target.checked)} />改词后重制并入队投稿</label><button disabled={processing || !from || !to} onClick={() => void act('correct')}>保存确认改词</button></details></>}
+          <label className="check-label"><input type="checkbox" disabled={marked} checked={enqueue} onChange={event => setEnqueue(event.target.checked)} />改词后重制并入队投稿</label><button disabled={processing || !from || !to} onClick={() => void act('correct')}>保存确认改词</button></details></>}
         {detail.category !== 'clip' && <p className="muted">请逐 P 核对原音与边界。没有问题可直接投稿，需要修改时在下方填写意见。</p>}
       </section>}
       {tab === 'copy' && <section className="inspector-section copy-layout"><div className="form-stack"><label>标题<input readOnly value={title} /></label>{detail.category === 'clip' && <p className="muted">在上方“标题方案”中选择或保存手写标题。</p>}<label>简介<textarea readOnly={detail.category !== 'clip'} value={description} onChange={event => setDescription(event.target.value)} rows={5} /></label><label>封面文字<textarea readOnly={detail.category !== 'clip'} value={coverText} onChange={event => setCoverText(event.target.value)} rows={2} /></label>{detail.category === 'clip' && <><label>投稿标签（逗号分隔）<input value={tags} onChange={event => setTags(event.target.value)} maxLength={1000} placeholder="例如：小岁, 影之刃零, 搞笑" /></label><p className="muted">标签会随“只保存审核”或“按意见修改并投稿”保存；至少保留一个标签。</p><label>内容归属<select value={sourceKind} onChange={event => setSourceKind(event.target.value)}><option value="">沿用现有归属</option><option value="live_speech">主播本人发言</option><option value="recount">转述 / 引用</option><option value="playback">播放音频</option><option value="audience">观众弹幕</option></select></label><p className="muted">改好的文案会随“按意见修改并投稿”一起保存和制作。</p></>}{detail.commentSuggestions?.length > 0 && <div className="comment-suggestions"><h3>坐标评论候选</h3><p className="muted">仅生成候选，需人工确认后再发布。</p>{detail.commentSuggestions.map((suggestion, index) => <div key={`${suggestion.timestamp}-${index}`} className="comment-suggestion"><span className="mono">{suggestion.timestamp}</span><span>{suggestion.content}</span></div>)}</div>}{detail.category === 'activity' && <button disabled={processing} onClick={() => void act('restyle')}>更新歌切 / 视听包装</button>}</div>
@@ -322,16 +334,19 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
           onCheck={() => void act('peer-coverage')} />
         <pre className="evidence-view">{JSON.stringify(detail.evidence, null, 2)}</pre>
       </>}
-      {tab === 'rebuild' && (detail.category === 'clip' ? <section className="inspector-section"><p className="muted">起止时间按整场录播计算，单位为秒。精剪前先查 B 站同题，确认已有完整成片时会按配置互动并暂停精剪。</p><div className="form-grid"><label>开始秒数<input value={start} onChange={event => setStart(event.target.value)} /></label><label>结束秒数<input value={end} onChange={event => setEnd(event.target.value)} /></label></div><label className="check-label"><input type="checkbox" checked={allowLong} onChange={event => setAllowLong(event.target.checked)} />保留完整的长话题</label>{allowLong && <label>完整话题说明<input value={durationNote} onChange={event => setDurationNote(event.target.value)} /></label>}<div className="button-row"><button disabled={processing} onClick={() => void act('rebuild')}>准备重制修订</button><button disabled={processing} onClick={() => void act('precision')}>AI 精剪</button></div></section> : detail.category === 'activity' ? <ActivityRevision busy={processing} kind={detail.evidence.kind} act={act} /> : <p className="muted inspector-section">完整游戏包保留连续内容，可逐 P 预览、审核和整包投稿。</p>)}
+      {tab === 'rebuild' && (detail.category === 'clip' ? <section className="inspector-section"><p className="muted">起止时间按整场录播计算，单位为秒。精剪前先查 B 站同题，确认已有完整成片时会按配置互动并暂停精剪。</p><div className="form-grid"><label>开始秒数<input value={start} onChange={event => setStart(event.target.value)} /></label><label>结束秒数<input value={end} onChange={event => setEnd(event.target.value)} /></label></div><label className="check-label"><input type="checkbox" checked={allowLong} onChange={event => setAllowLong(event.target.checked)} />保留完整的长话题</label>{allowLong && <label>完整话题说明<input value={durationNote} onChange={event => setDurationNote(event.target.value)} /></label>}<div className="button-row"><button disabled={processing} onClick={() => void act('rebuild')}>准备重制修订</button><button disabled={processing || marked} onClick={() => void act('precision')}>AI 精剪</button></div></section> : detail.category === 'activity' ? <ActivityRevision busy={processing} kind={detail.evidence.kind} act={act} /> : <p className="muted inspector-section">完整游戏包保留连续内容，可逐 P 预览、审核和整包投稿。</p>)}
       {detail.uploadJob && (detail.uploadJob.cancelling ? <p role="status">正在取消，后台停止后可修改并重新投稿。</p>
         : detail.uploadJob.submissionStarted ? <p role="status">已进入最终提交，请核对投稿回执。</p>
         : <CancelUpload clipId={id} onCancelled={resource.refresh} />)}
-      <footer className="review-actions"><label>修改意见（可选）<textarea ref={noteInput} value={note} disabled={processing || publicationComplete} onChange={event => changeNote(event.target.value)} placeholder="没有问题直接点下方投稿。有修改再填写，例如：把字幕“建功”改成“建构”，标题保留。" rows={3} maxLength={1000} /></label>
-        <p className="muted">无需填写确认语。点击即授权投稿；有修改意见则先按意见修改，尚无成片或有待制作修订则先制作。命中同题或同题证据待核时会先暂停，核对上方命中视频后可勾选二次放行并继续投稿。进度与失败原因会显示在这里。</p>
+      <footer className="review-actions"><label>修改意见（可选）<textarea ref={noteInput} value={note} disabled={processing || publicationComplete || marked} onChange={event => changeNote(event.target.value)} placeholder={marked ? '普通版暂不投稿，精切要求请写在播放器下方' : '需要修改时填写，例如把字幕“建功”改成“建构”，标题保留。'} rows={3} maxLength={1000} /></label>
+        <p className="muted">{marked ? '精切备注在播放器下方填写。要投稿普通版，请先取消精切标记。' : '点击投稿即授权。填写修改意见后会先修改再投稿。同题命中时会暂停，核对后再决定是否放行。'}</p>
         {detail.evidence.peerCoverageOverride && <p className="muted">上次人工放行：{detail.evidence.peerCoverageOverride.at} · {detail.evidence.peerCoverageOverride.note}</p>}
         {peerCoverageOverrideNeeded && <label className="check-label"><input type="checkbox" checked={peerCoverageOverride} onChange={event => setPeerCoverageOverride(event.target.checked)} />我已核对命中视频，确认不能替代本片，允许继续本次精剪或投稿</label>}
-        <button className="primary" disabled={processing || publicationComplete} onClick={() => void act('feedback-publish', {}, note.trim() || '投')}>{detail.clip.status === 'uploaded' ? '已投稿' : publicationComplete ? '已加入投稿队列' : busy ? '正在提交…' : job?.status === 'queued' ? '反馈排队中' : feedbackActive(job) ? '已提交，正在处理' : note.trim() ? feedbackFailed ? '按补充意见重试并投稿' : '按意见修改并投稿' : !detail.media || detail.pendingRebuild ? '按当前内容制作并投稿' : '没问题，直接投稿'}</button>
-        <details><summary>高级操作</summary><div className="button-row">{detail.category === 'clip' && <button disabled={processing} onClick={() => void act('cut')}>只制作成片</button>}<button disabled={processing || !detail.media} onClick={() => void act('approve-review')}>只保存审核</button><button disabled={processing || detail.clip.status === 'uploaded'} onClick={() => void act('enqueue')}>只入队投稿</button>{detail.category === 'clip' && <button className="danger-link" disabled={processing || detail.clip.status === 'uploaded'} onClick={() => void act('exclude')}>排除</button>}</div></details>
+        <div className="button-row">
+          <PrecisionToggle edit={edit} disabled={processing} />
+          <button className="primary" disabled={processing || publicationComplete || marked} onClick={() => void act('feedback-publish', {}, note.trim() || '投')}>{detail.clip.status === 'uploaded' ? '已投稿' : marked ? '待精切，暂不投稿' : publicationComplete ? '已加入投稿队列' : busy ? '正在提交…' : job?.status === 'queued' ? '反馈排队中' : feedbackActive(job) ? '已提交，正在处理' : note.trim() ? feedbackFailed ? '按补充意见重试并投稿' : '按意见修改并投稿' : !detail.media || detail.pendingRebuild ? '按当前内容制作并投稿' : edit.state?.preview ? '投稿原普通版' : '没问题，直接投稿'}</button>
+        </div>
+        <details><summary>高级操作</summary><div className="button-row">{detail.category === 'clip' && <button disabled={processing} onClick={() => void act('cut')}>只制作成片</button>}<button disabled={processing || !detail.media} onClick={() => void act('approve-review')}>只保存审核</button><button disabled={processing || marked || detail.clip.status === 'uploaded'} onClick={() => void act('enqueue')}>只入队投稿</button>{detail.category === 'clip' && <button className="danger-link" disabled={processing || marked || detail.clip.status === 'uploaded'} onClick={() => void act('exclude')}>排除</button>}</div></details>
       </footer>
     </>}
   </>;
