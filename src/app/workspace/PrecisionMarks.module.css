@@ -1,0 +1,74 @@
+.filter {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.filter :global(.segmented) button {
+  flex: 1 1 auto;
+  padding: 7px 3px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.count {
+  margin-left: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.filter .copy, .badge, button.toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--accent);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.filter .copy {
+  border-color: transparent;
+  font-size: 12px;
+  background: #f0f6f3;
+}
+.badge {
+  font-size: 11px;
+  margin-left: 10px;
+  margin-right: auto;
+}
+.badge svg {
+  height: 12px;
+  width: 12px;
+}
+.panel {
+  color: #54655f;
+  font-size: 12px;
+  margin: 10px 0 14px;
+}
+.heading, .note, .preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.preview { margin-bottom: 10px; }
+.preview a { color: var(--accent); font-size: 13px; font-weight: 550; text-underline-offset: 3px; }
+.heading span { line-height: 1.65; }
+.heading .toggle, :global(.review-actions) button.toggle {
+  color: var(--accent);
+  border-color: #b9ccc3;
+}
+.heading .toggle[aria-pressed="true"], :global(.review-actions) button.toggle[aria-pressed="true"] {
+  background: #edf5f0;
+  border-color: #c8dcd1;
+}
+.note { margin-top: 9px; gap: 8px; }
+.note input { min-width: 130px; flex: 1; }
+.note button { white-space: nowrap; }
+.error { color: #9e3d35; margin-top: 8px; }
+.fallback { font-size: 12px; color: var(--muted); }
+.fallback textarea { display: block; margin-top: 5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .note { animation: reveal .15s ease-out; }
+  .badge { animation: reveal .18s ease-out; }
+  @keyframes reveal {
+    from { opacity: .3; transform: translateY(-2px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}

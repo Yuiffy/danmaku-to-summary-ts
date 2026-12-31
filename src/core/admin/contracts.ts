@@ -14,6 +14,8 @@ export interface ConfigDocument {
 }
 export interface ClipSummary {
   id: number;
+  precisionMarked?: boolean;
+  precisionPreview?: boolean;
   title: string;
   status: string;
   feedbackStatus?: string;
@@ -30,6 +32,8 @@ export interface ClipSummary {
 }
 export interface ClipList {
   clips: ClipSummary[];
+  precisionIds?: number[];
+  precisionPreviewCount?: number;
   total: number;
   page: number;
   counts: Record<string, number>;
@@ -58,8 +62,20 @@ export interface CampaignCandidateDetail {
   subtitles: string;
   revision: string;
 }
+export interface PrecisionState {
+  eligible: boolean;
+  reason?: string;
+  mark: { key: string; note: string; markedAt: string; stale: boolean } | null;
+  preview?: { key: string; completedAt: string; available: boolean; stale: boolean };
+}
+export interface PrecisionHandoff extends PrecisionState {
+  id: number;
+  title: string;
+  uploadAuthorized: false;
+}
 export interface ClipDetail {
   clip: ClipSummary;
+  precision?: PrecisionState;
   keywordTriggers?: import('./keywordTriggers').KeywordTrigger[];
   sourceBroadcast?: { title?: string; recordedAt?: string };
   uploadJob?: { id: string; cancelling: boolean; submissionStarted: boolean };

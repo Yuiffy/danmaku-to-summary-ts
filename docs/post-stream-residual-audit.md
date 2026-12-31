@@ -73,7 +73,7 @@ node src/scripts/own_stream_clipper.js --media "录播.flv" --srt "录播.srt" -
 这复用现有模型请求；提示和证据展示不等于确定性的语义完整性保证。
 
 岁己在召回和边界去重后增加独立的发布取舍：默认 90 分底线、每场最多 5 条优先独立稿，高分不超额。
-生产自动稿再核同题覆盖并完成精切；候补和精切失败的普通底版仍可在 Web 浏览、人工选择投稿。
+生产自动稿通过同题核查后制作连续的普通片并登记到 Web。用户看过后，可按编号另请 Codex 精切。
 完整合同见 [发布策略](clip-publication-policy.md#同题核查与人工候补)。
 其余候选保存在 `PLAN.json.publication.deferred`，不默认压制；`publicationPolicy.mode=all` 可回退。
 其他房间不受此策略影响。模式、离线比较、待选片恢复与可选关联合辑见[发布取舍说明](clip-publication-policy.md)。
@@ -244,11 +244,10 @@ worker 内等待该适配器完成，替换此来源的通常关键词/整场/�
 
 ### 复核与制作交叠
 
-`streamReviewRendering=true` 且使用日常 pacing 或未启用增强时，每批人物复核确定后即可进入制作，
-其他批次继续请求模型。各批共享同一个媒体/增强并发限制；pacing 音频扫描仍共享整场预算。
-`pacing` 精切名额按复核批次计算并合计，不超过全场原比例上限；旧包装实验保留全场抽选路径。
-岁己 `creative` 同样边审核边压普通底版，全批完成后最多选一条：普通片先通知，再复用选中底版做画面效果与独立质检，
-完成或回退后单独通知。其他房间保持原渐进渲染。详见[视觉精切与两段交付](clip-precision-experiment.md#视觉精切与两段交付)。
+`streamReviewRendering=true` 时，每批人物和原文复核通过后即可进入制作，其他批次继续请求模型。
+固定普通模式的自播后台场次逐条登记成片，各批共享媒体资源限制。无需等待全场精切抽选。
+旧实验的 `pacing` 按批次共享扫描与精切预算，`creative` 在普通片完成后按全场抽选。
+当前自动任务不进入这些实验。详见[精切配置](clip-precision-experiment.md#三种切片模式与重点前置)。
 
 制作之前先保存 `temp/reviewed_batches/` 中的不可变批次快照。`PLAN_PROGRESS.json`
 （使用输入计划时为 `<计划名>_PROGRESS.json`）记录等待复核、制作中、待核或完成状态。

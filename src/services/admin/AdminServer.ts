@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import { timingSafeEqual } from 'crypto';
 import { AdminConfigStore } from './AdminConfigStore';
 import { AdminClipStore, AssetKind } from './AdminClipStore';
+import type { PrecisionHandoff } from '../../core/admin/contracts';
 import { AdminJobs } from './AdminJobs';
 import { AdminError, readJson } from './AdminFiles';
 import { clipCommand, queueCommand, manualCommand, bundleCommand, suiButtonCommand } from './AdminCommandPolicy';
@@ -187,9 +188,31 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   app.get('/configs', (_req, res) => res.json({ names: adapters.configs.list() }));
   app.get('/configs/:name', (req, res) => res.json(adapters.configs.get(req.params.name)));
   app.put('/configs/:name', (req, res) => res.json(adapters.configs.save(req.params.name, req.body.revision, req.body.value)));
-  app.get('/clips', (req, res) => res.json(adapters.clips.list({ search: String(req.query.search || ''), status: String(req.query.status || ''), room: String(req.query.room || ''), page: String(req.query.page || '1'), feedbackStatus: String(req.query.feedbackStatus || '') },
-    id => adapters.jobs.feedbackStatus(id))));
-  app.get('/clips/:id', (req, res) => res.json(adapters.clips.detail(req.params.id, Number(req.query.part || 1))));
+  app.get('/clips', (req, res) => {
+    const precision = String(req.query.precision || '');
+    if (!['', 'marked', 'unmarked', 'preview'].includes(precision)) throw new AdminError('精切筛选无效');
+    res.json(adapters.clips.list({ search: String(req.query.search || ''), status: String(req.query.status || ''),
+      room: String(req.query.room || ''), page: String(req.query.page || '1'), feedbackStatus: String(req.query.feedbackStatus || ''), precision },
+    id => adapters.jobs.feedbackStatus(id)));
+  });
+  const review = (id: string, part = 1) => adapters.clips.detail(id, part, { busy: adapters.jobs.hasActiveClipJob(id) });
+  app.get('/clips/:id', (req, res) => res.json(review(req.params.id, Number(req.query.part || 1))));
+  app.put('/clips/:id/precision-mark', (req, res) => {
+    const { id } = req.params;
+    res.json(adapters.clips.precision.save(id, req.body, () => review(id)));
+  });
+  // CLI reads the complete list, then rechecks each ID. Only the marking PUT is exposed via Next.
+  app.get('/precision-marks', (_req, res) => res.json({ items: adapters.clips.precision.index().snapshot }));
+  app.get('/clips/:id/precision-mark', (req, res) => {
+    const detail = review(req.params.id);
+    const item: PrecisionHandoff = { id: detail.clip.id, title: detail.clip.title, ...detail.precision!, uploadAuthorized: false };
+    res.json(item);
+  });
+  app.post('/clips/:id/precision-mark/complete', (req, res) => {
+    const { id } = req.params;
+    adapters.clips.precision.complete(id, req.body, () => review(id), file => adapters.clips.checkPrecisionPreview(id, file));
+    res.json({ id: Number(id), completed: true, uploadAuthorized: false });
+  });
   app.put('/clips/:id/song-review', (req, res) => {
     adapters.clips.updateSongReview(req.params.id, req.body);
     res.json({ saved: true });
@@ -274,6 +297,7 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
       adapters.clips.record(id);
       res.status(202).json(adapters.jobs.submit(clipCommand(id, req.body))); return;
     }
+    adapters.clips.precision.assertAllowed(id, req.body);
     const prepared = adapters.titles?.prepare(id, req.body);
     req.body = prepared?.body || { ...req.body, titleChoice: undefined };
     if (req.body.action === 'feedback-publish') {
@@ -314,6 +338,11 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   });
   app.get('/clips/:id/assets/:kind', async (req, res) => {
     const kind = req.params.kind as AssetKind;
+    if (req.params.kind === 'precision-preview') {
+      adapters.clips.record(req.params.id);
+      res.sendFile(adapters.clips.precision.previewFile(req.params.id, req.query.v, adapters.clips.checkedInput.bind(adapters.clips)));
+      return;
+    }
     if (req.params.kind === 'source-preview') {
       res.setHeader('Cache-Control', 'private, max-age=3600');
       res.sendFile((await sourcePlayback(req.params.id, req.query.remux === '1')).file); return;

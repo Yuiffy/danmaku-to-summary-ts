@@ -104,7 +104,7 @@ async function runBackgroundClipsFromPayload(payloadPath, heldStages, execution 
         && require('./workflow-runtime').loadWorkflow('clipping/publicationReview').publicationEnabled(
             require('./workflow-runtime').loadWorkflow('clipping/publicationReview').resolveTopicPublicationConfig(runtimeConfig), payload.roomId);
     if (continuation?.retainSource || topicAutomatic || automatic?.mode === 'auto' && automatic.roomIds?.map(String).includes(String(payload.roomId))) {
-        // Asynchronous upload and pending human review both revalidate the original source.
+        // Asynchronous upload revalidates the original source.
         payload.videoPathToDelete = null;
     }
     const statePath = `${payloadPath}.progress.json`;
@@ -182,6 +182,9 @@ async function runBackgroundClipsFromPayload(payloadPath, heldStages, execution 
             payload.videoPathToDelete = null;
             console.warn(`岁己直播有趣切片失败，保留原始视频并继续后续流程: ${error.message}`);
         }
+        // Web review and later edits need the original even without automatic publication.
+        // Recheck saved results on archive retries, including older deletion requests.
+        if (state.completed.topics?.length || state.completed.own?.length) payload.videoPathToDelete = null;
         // Complete ordinary highlights before the longer archive workflows.
         if (execution.deferArchives && !continuation) {
             state.status = 'archive_pending';

@@ -10,6 +10,7 @@ import { collectClipIntentSignals, clipIntentForWindow, clipIntentReasons, ClipI
 import { uploadQueueStatus } from './AdminUploadStatus';
 import { readUploadTelemetry } from './AdminUploadTelemetry';
 import { saveSongReview, songReviewTarget } from './AdminSongReview';
+import { AdminPrecisionMarks, checkIndependentPreview } from './AdminPrecisionMarks';
 
 export type AssetKind = 'media' | 'preview' | 'cover' | 'subtitles' | 'preview-subtitles' | 'media-subtitles' | 'source';
 
@@ -20,7 +21,10 @@ function sourceBroadcast(metadata: { streamTitle?: unknown; recordedAt?: unknown
 }
 
 export class AdminClipStore {
-  constructor(private readonly root: string, private readonly allowedRoots: () => string[]) {}
+  readonly precision: AdminPrecisionMarks;
+  constructor(private readonly root: string, private readonly allowedRoots: () => string[]) {
+    this.precision = new AdminPrecisionMarks(root);
+  }
   records(): Record<string, any> { return readJson(path.join(this.root, 'data/runtime/clip_upload_registry.json'), { clips: {} }).clips; }
   record(id: string): any {
     if (!/^[1-9]\d{0,8}$/u.test(id)) throw new AdminError('视频 ID 无效');
@@ -41,24 +45,29 @@ export class AdminClipStore {
       }), ...(clip.failureReason ? [String(clip.failureReason).split('\n').filter(Boolean).slice(-1).join('').slice(0, 500)] : [])], updatedAt: clip.updatedAt || clip.createdAt || ''
     };
   }
-  list(query: { search?: string; status?: string; room?: string; page?: string; feedbackStatus?: string }, feedbackStatusFor?: (id: string) => string | undefined): any {
+  list(query: { search?: string; status?: string; room?: string; page?: string; feedbackStatus?: string; precision?: string }, feedbackStatusFor?: (id: string) => string | undefined): any {
     const records = this.records();
+    const { ids: precisionIds, previews } = this.precision.index(), marked = new Set(precisionIds);
     const all = Object.values(records).map(clip => this.summary(clip));
     const counts: Record<string, number> = {};
     for (const clip of all) counts[clip.status] = (counts[clip.status] || 0) + 1;
     const feedbackStatuses = new Map(all.map(clip => [String(clip.id), feedbackStatusFor?.(String(clip.id))]));
     const feedbackCounts: Record<string, number> = { none: 0 };
     for (const status of feedbackStatuses.values()) feedbackCounts[status || 'none'] = (feedbackCounts[status || 'none'] || 0) + 1;
-    const filtered = all.filter(clip => (!query.status || clip.status === query.status) && (!query.room || clip.roomId === query.room) &&
+    const matchesPrecision = (id: number) => query.precision === 'preview' ? previews.has(id)
+      : query.precision === 'marked' ? marked.has(id) : query.precision === 'unmarked' ? !marked.has(id) : true;
+    const filtered = all.filter(clip => matchesPrecision(clip.id) &&
+      (!query.status || clip.status === query.status) && (!query.room || clip.roomId === query.room) &&
       (!query.feedbackStatus || (query.feedbackStatus === 'none' ? !feedbackStatuses.get(String(clip.id)) : feedbackStatuses.get(String(clip.id)) === query.feedbackStatus)) &&
       (!query.search || `${clip.id} ${clip.title} ${clip.streamerName}`.toLowerCase().includes(query.search.toLowerCase()))).sort((a, b) => b.id - a.id);
     const page = Math.max(1, Math.min(10000, Number(query.page) || 1));
     return { clips: filtered.slice((page - 1) * 40, page * 40).map(summary => {
+      const badge = { ...(marked.has(summary.id) && { precisionMarked: true }), ...(previews.has(summary.id) && { precisionPreview: true }) };
       // Only load evidence for the visible page, never every recording in the registry.
-      try { const clip = records[String(summary.id)]; return { ...this.presentation(clip, this.metadata(clip)),
+      try { const clip = records[String(summary.id)]; return { ...this.presentation(clip, this.metadata(clip)), ...badge,
         ...(feedbackStatuses.get(String(summary.id)) ? { feedbackStatus: feedbackStatuses.get(String(summary.id)) } : {}) }; }
-      catch { return summary; }
-    }), total: filtered.length, page, counts, feedbackCounts,
+      catch { return { ...summary, ...badge }; }
+    }), total: filtered.length, page, counts, feedbackCounts, precisionIds, precisionPreviewCount: previews.size,
       rooms: [...new Set(all.map(clip => clip.roomId).filter(Boolean))] };
   }
   private checkedPath(file: unknown): string | undefined {
@@ -175,8 +184,9 @@ export class AdminClipStore {
     if (file && !allowed[kind].includes(path.extname(file).toLowerCase())) throw new AdminError('素材类型无效');
     return file;
   }
-  detail(id: string, part = 1): ClipDetail {
+  detail(id: string, part = 1, review?: { busy: boolean }): ClipDetail {
     const clip = this.record(id), metadata = this.metadata(clip);
+    if (review && String(clip.id) !== id) throw new AdminError('Web 编号与登记记录不一致', 409);
     const subtitlesPath = this.resolveAsset(clip, metadata, 'subtitles'), previewPath = this.resolveAsset(clip, metadata, 'preview-subtitles');
     const subtitles = subtitlesPath ? readText(subtitlesPath, 2 * 1024 * 1024) : '';
     const previewSubtitles = previewPath ? readText(previewPath, 2 * 1024 * 1024) : '';
@@ -198,7 +208,7 @@ export class AdminClipStore {
     // Batch registration refreshes every sibling's timestamp, even when its evidence is unchanged.
     const revisionClip = { ...clip };
     delete revisionClip.updatedAt;
-    return {
+    const detail: ClipDetail = {
       clip: this.presentation(clip, metadata, triggers), keywordTriggers: triggers,
       revision: digest(JSON.stringify({ clip: revisionClip, metadata, subtitles, source, fingerprints, subtitleFingerprints })),
       sourceBroadcast: sourceBroadcast(metadata),
@@ -232,6 +242,12 @@ export class AdminClipStore {
         preUploadPeerCoverage: this.preUploadPeerCoverage(String(clip.id)),
         peerCoverageOverride: this.latestPeerCoverageOverride(String(clip.id)) })
     };
+    if (review) detail.precision = this.precision.view(clip, metadata, detail, this.checkedInput.bind(this), review.busy);
+    return detail;
+  }
+  checkPrecisionPreview(id: string, file: string): string {
+    const clip = this.record(id);
+    return checkIndependentPreview(file, clip, this.metadata(clip), this.checkedInput.bind(this));
   }
   feedbackDetail(id: string): ClipDetail {
     const detail = this.detail(id), clip = this.record(id), metadata = this.metadata(clip);

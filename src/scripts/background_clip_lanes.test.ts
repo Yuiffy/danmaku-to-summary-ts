@@ -68,6 +68,7 @@ test('a real isolated archive thread resumes disabled stages, retains source and
     const result = await runner.runBackgroundClipsFromPayload(job.payloadPath, undefined, { deferArchives: true });
     const state = () => JSON.parse(fs.readFileSync(job.payloadPath + '.progress.json', 'utf8'));
     expect(state()).toMatchObject({ status: 'archive_pending', completed: { topics: [], own: [] } });
+    expect(result.archiveContinuation.retainSource).toBe(false);
     await runArchiveWorker(require.resolve('./background_clip_runner'), {
         ...job, archiveContinuation: { ...result.archiveContinuation, retainSource: true }
     }, config);
@@ -76,6 +77,22 @@ test('a real isolated archive thread resumes disabled stages, retains source and
     } });
     expect(fs.readFileSync(source, 'utf8')).toBe('evidence');
 }, 30000);
+
+test.each(['topics', 'own'])('Web review retains the original for a later Codex edit even on a legacy %s retry', async stage => {
+    const job = enqueue(stage);
+    const source = path.join(directory, 'original.flv');
+    fs.writeFileSync(source, 'evidence');
+    fs.writeFileSync(job.payloadPath, JSON.stringify({ originalMediaPath: source, roomId: '0', videoPathToDelete: source }));
+    const review = { enabled: true, editorialStyles: { enabled: true, mode: 'ordinary' }, automaticPublication: { mode: 'off' } };
+    const config = { clipTopics: review, ownStreamClips: review };
+    const completed = { topics: [], own: [], [stage]: [{ style: 'ordinary', uploadReady: true }] };
+    fs.writeFileSync(job.payloadPath + '.progress.json', JSON.stringify({ version: 1, status: 'running', completed }));
+    const result = await runner.runBackgroundClipsFromPayload(job.payloadPath, undefined, { deferArchives: true, config });
+    expect(result.archiveContinuation.retainSource).toBe(true);
+    // An older archive continuation can still carry the previous deletion decision.
+    await runner.runBackgroundClipsFromPayload(job.payloadPath, undefined, { archiveContinuation: { retainSource: false }, config });
+    expect(fs.readFileSync(source, 'utf8')).toBe('evidence');
+});
 
 test('a lost archive prerequisite fails closed and never deletes media', async () => {
     const job = enqueue('missing');

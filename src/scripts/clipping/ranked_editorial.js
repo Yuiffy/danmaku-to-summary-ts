@@ -227,10 +227,10 @@ async function rankThenEdit(candidates, parsed, danmaku, info, config, rootConfi
     const picked = candidates.filter(c => selectedById.has(String(c.index)))
         .map(candidate => ({ ...candidate, globalSelection: selectedById.get(String(candidate.index)) }))
         .sort((a, b) => a.start - b.start);
-    const suiPrecision = String(info?.roomId) === '25788785' && config.editorialStyles?.enabled === true
-        && config.editorialStyles.mode === 'precision' && !config.campaignContentGate;
+    const suiDaily = String(info?.roomId) === '25788785' && config.editorialStyles?.enabled === true
+        && ['ordinary', 'precision'].includes(config.editorialStyles.mode) && !config.campaignContentGate;
     const titleGuidance = new Map();
-    if (suiPrecision) {
+    if (suiDaily) {
         diagnostics.ranking.callbackChecks = require('../workflow-runtime').loadWorkflow('clipping/editComparison')
             .suiCallbackChecks(picked, parsed.segments);
         const memory = require('../workflow-runtime').loadWorkflow('clipping/titleMemoryRuntime');
@@ -259,7 +259,7 @@ async function rankThenEdit(candidates, parsed, danmaku, info, config, rootConfi
             const startedAt = performance.now();
             const local = { errors: [], requests: [] };
             const detailed = await refine(group, parsed, danmaku, info, { ...config, maxClips: group.length,
-                ...(suiPrecision ? { suiCallbackChecks: diagnostics.ranking.callbackChecks,
+                ...(suiDaily ? { suiCallbackChecks: diagnostics.ranking.callbackChecks,
                     suiTitleHints: group.map(c => titleGuidance.get(c.index)) } : {}) }, rootConfig,
                 local, streamerName, { phase: `detail-${index + 1}`, selectedOnly: true });
             results[index] = detailed.map(clip => ({ ...clip, score: selectedById.get(String(clip.candidateIndex)).score,

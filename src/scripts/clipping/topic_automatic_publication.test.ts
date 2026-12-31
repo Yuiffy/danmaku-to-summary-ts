@@ -127,6 +127,33 @@ describe('topic automatic publication integration', () => {
         expect(fs.readFileSync(subtitles, 'utf8')).toBe(sourceBefore);
     });
 
+    test.each([
+        [{}, 2],
+        [{ planPath: 'saved-topic-plan.json' }, 1],
+        [{ planningGroupIds: ['E1', 'E2', 'E3'] }, 1]
+    ])('ordinary review-only planning respects the concurrency of fresh and manual runs (%j)', async (options, expectedPeak) => {
+        const settings = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../config/production.json'), 'utf8')).clipTopics;
+        config.clipTopics.automaticPublication = { ...settings.automaticPublication, mode: 'off' };
+        config.clipTopics.editorialStyles = settings.editorialStyles;
+        config.clipTopics.review.concurrency = settings.review.concurrency;
+        const plan = planner.getMockImplementation();
+        let active = 0, peak = 0;
+        planner.mockImplementation(async (...args) => {
+            peak = Math.max(peak, ++active);
+            try { await new Promise(resolve => setImmediate(resolve)); return await plan(...args); }
+            finally { active--; }
+        });
+        const job = run(options), results = await job.promise;
+        expect(peak).toBe(expectedPeak);
+        expect(planner).toHaveBeenCalledTimes(3);
+        expect(job.mediaGenerator).toHaveBeenCalledTimes(3);
+        expect(results.map(row => row.uploadId)).toEqual(job.ids);
+        expect(results.map(row => row.style)).toEqual(['ordinary', 'ordinary', 'ordinary']);
+        expect(job.register).toHaveBeenCalledTimes(1);
+        expect(job.request).not.toHaveBeenCalled();
+        expect(job.automaticEnqueue).not.toHaveBeenCalled();
+    });
+
     test('final-only candidate recheck returns a fresh review without copy repair, metadata writes or notifications', async () => {
         const job = run(), results = await job.promise;
         const artifact = results[0], before = fs.readFileSync(artifact.output.metadataPath, 'utf8');

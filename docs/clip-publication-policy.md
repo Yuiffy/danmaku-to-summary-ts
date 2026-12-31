@@ -20,14 +20,20 @@
 
 ## 审核通过后自动投稿
 
-`ownStreamClips.automaticPublication` 的 `mode` 支持 `off` / `auto`，默认配置为
-`off`；生产为岁己启用 `auto`，`roomIds` 仅包含 `25788785`。`policyVersion`
+自播和关键词切片在生产与开发环境都只制作普通片并登记到 Web 待审。
+两路 `automaticPublication.mode` 均为 `off`。普通片可按编号交给 Codex 单独精切。
+只要自播或关键词阶段有切片产出，后台任务就保留源录播供复核和手工精切。
+归档续跑也要检查已保存的阶段结果，忽略旧任务中的切后立即删除标记。后续定期归档仍沿用原有留存规则。
+歌切、同步视听和游戏归档各自沿用独立配置。
+
+`ownStreamClips.automaticPublication` 的 `mode` 支持 `off` / `auto`。
+生产配置保留历史授权范围，`roomIds` 仅包含 `25788785`。`policyVersion`
 为 `own-stream-v1`，`activatedAt` 记录首次授权生效时间，`authorizationNote`
 保留用户授权范围；并发由 `concurrency` 控制（当前为 2）。最终复核沿用
 `enhancements.stageDefaults` 和 `enhancements.stages.qa` 的模型配置。
 
-岁己房间 `25788785` 的新自动切片启用自动投稿：最终审核明确通过的成片进入现有
-单实例上传队列；未通过、审核不可用或证据不完整的条目保留候选编号，等待人工处理。
+只有明确授权并启用自动投稿后，最终审核明确通过的新成片才可进入现有
+单实例上传队列。未通过、审核不可用或证据不完整的条目保留候选编号，等待人工处理。
 这是独立于下文选材分数/数量取舍的成片发布门禁。选材高分、人物审核通过或单独的
 `uploadReady` 都不足以自动放行。
 
@@ -182,9 +188,9 @@ ASR 错字容忍均不能解除该阻断。普通正常 ASR metadata 也随源�
 ### 关键词切片的独立授权范围
 
 关键词/话题切片使用 `clipTopics.automaticPublication`，政策版本为 `topic-v1`，
-范围为 `scope: "configured_keywords"`。生产 `mode: "auto"` 沿用现有关键词来源
-房间，继续排除 `ignoredRoomIds`；默认配置为 `off`。它不共用岁己房间 allowlist，
-也不凭旧 `clipTopics.autoUpload` 直接投稿。
+范围为 `scope: "configured_keywords"`。默认与生产配置均为 `off`。
+若经授权启用 `mode: "auto"`，范围沿用现有关键词来源房间并排除 `ignoredRoomIds`。
+它不共用岁己房间 allowlist，也不凭旧 `clipTopics.autoUpload` 直接投稿。
 
 新制作且晚于该策略 `activatedAt` 的预审 `ready` 成片，必须通过当前文件绑定的
 独立最终复核，再以原数字 ID 进入同一个上传 worker。最终审核还核对关键词、身份
@@ -346,10 +352,9 @@ ASR 错字容忍均不能解除该阻断。普通正常 ASR metadata 也随源�
 只读接口探测：`npm run clips:peers -- --probe "岁己 具体事件"`；独立 manifest 核查缺省不互动，
 须显式 `--support` 才互动，且不写投稿队列。
 
-自动主场及关键词均配置 `editorialStyles.mode: precision`、`requirePrecision: true`，
-最终自动审核再要求精切、画面与音轨复审完成。精切失败保留普通底版，停止自动投稿。
-岁己日常从已经产出可用普通底版的候选中，按全场编辑分优先尝试至多 5 条，与原有独立稿上限一致。
-普通底版保留在 Web 供人工选择。没有足够合格题材时可以少于 5 条。
+自播和关键词均启用 `editorialStyles` 并固定 `mode: ordinary`、`requirePrecision: false`。
+自动流程跳过制作方式抽选、重点前置、精切和相应的二次渲染。岁己日常仍按选材分和同题证据
+优先制作至多 5 条普通片。合格题材较少时可以少于 5 条。精切名额不会让普通片等待同场其他成片。
 Python 入队/上传复核同时约束旧库存，缺少当前严格选材和同题证据的普通自动稿不能自行流出。
 
 严格选材分数和精切完成门槛仅约束自动投稿；投稿前同题门禁同样约束人工直投，命中后需人工复核并按二次授权决定是否继续。候补不删除：主场将发布取舍中的 deferred 保留成原编号候选，
