@@ -26,9 +26,9 @@ async function inspectFinals(results, { runtime, automatic, config, rootConfig, 
         withIntent(artifact, prompt), images);
     const adapters = {
             parse: file => topic.parseTopicSrt(file).segments, evidence, audience,
-            request: (artifact, prompt, images, facts) => require('./astraReview.ts').reviewFinalMedia({
+            request: (artifact, prompt, images, facts, media) => require('./astraReview.ts').reviewFinalMedia({
                 root: rootConfig, mode: automatic.mode, budgetMode: settings.budget?.mode, artifact, facts,
-                images, prompt: withIntent(artifact, prompt), mediaConfig, withMedia: adapters.withMedia
+                images, prompt: withIntent(artifact, prompt), mediaConfig, media, withMedia: adapters.withMedia
             }, () => request(artifact, 'publication', prompt, images)),
             withMedia: async work => { const lease = await scheduler.acquire(); try { return await work(lease.profile); } finally { lease.release(); } },
             runFfmpeg: (args, profile, frameBatch) => topic.runFfmpeg(args, { ...mediaConfig, frameBatch, ffmpegThreads: profile?.ffmpegThreads || config.clipFfmpegThreads })

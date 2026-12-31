@@ -153,3 +153,114 @@ test('job usage accumulates actual attempts on restart and preserves an array re
     expect(Object.keys(summary.runs)).toHaveLength(3);
     expect(Object.values(summary.runs).every((row: any) => row.requests === 1)).toBe(true);
 });
+
+const clean = { status: 'passed', issues: [], checks: { content: true, attribution: true, subtitles: true, visuals: true, policy: true } };
+const regular = async () => ({ text: JSON.stringify(clean), meta: { model: 'gpt-6-luna', ledgerId: 'standard1' } });
+const observation = (o = { status: 'clear', category: 'none', issue: '', at: null } as any) =>
+    answer([{ ...message, content: [{ type: 'output_text', text: JSON.stringify(o) }] }]);
+const selective = (key = 'a') => ({ ...options(), root: { ...root, clipMediaReview: {
+    ...root.clipMediaReview, finalMode: 'selective', maxFinalReviewsPerStage: 2 } },
+    artifact: { ...options().artifact, audioQa: { seams: [{ at: 1 }] } },
+    media: { video: key.repeat(64), retained: [{ start: 0, end: 1.5, text: '片中字幕' }] },
+    facts: { ...facts, sampledFrameTimes: [.9] } });
+
+test('ordinary rejected, unresolved, continuous and oversized reviews never invoke premium capture or inference', async () => {
+    const io = { fetch: jest.fn(), capture: jest.fn(), secretFile };
+    const opts = selective();
+    for (const [patch, res, reason] of [
+        [{}, { ...clean, status: 'rejected' }, 'standard_blocked'],
+        [{}, { ...clean, issues: ['wrong attribution'] }, 'standard_blocked'],
+        [{}, { ...clean, checks: { ...clean.checks, visuals: false } }, 'standard_blocked'],
+        [{ artifact: { ...opts.artifact, grounding: { issues: ['uncertain_source'] } } }, clean, 'standard_blocked'],
+        [{ artifact: options().artifact }, clean, 'continuous'],
+        [{ media: { ...opts.media, retained: [{ start: 0, end: 1, text: '字幕'.repeat(4000) }] } }, clean, 'oversize_packet']
+    ] as const) {
+        const response = await run(() => reviewFinalMedia({ ...opts, ...patch }, async () => ({ text: JSON.stringify(res) }), io));
+        expect(response.text).toBe(JSON.stringify(res));
+        expect(response.meta.mediaRoute).toEqual({ mode: 'standard', reason });
+        expect(response.aiUsage.requests).toBe(0);
+    }
+    await expect(run(() => reviewFinalMedia(opts, async () => ({ text: '{}' }), io))).rejects.toThrow('invalid_publication');
+    expect(io.capture).not.toHaveBeenCalled();
+    expect(io.fetch).not.toHaveBeenCalled();
+});
+
+test('verified edit receives only edge and seam audio, a 4s tool interval, matching cues and independent standard QA', async () => {
+    const opts = selective();
+    const fetch = jest.fn().mockResolvedValueOnce(answer([{ ...requested, start_seconds: 18, end_seconds: 22 }]))
+        .mockResolvedValueOnce(observation());
+    const mockedCapture = async (args: string[], n: number) => Buffer.alloc(args.includes('-vn') ? 60 * 32000 : n, 7);
+    const baseline = jest.fn(regular);
+    const result = await run(() => reviewFinalMedia({ ...opts, prompt: 'full unique speaker metadata'.repeat(3000),
+        facts: { ...opts.facts, duration: 60, sampledFrameTimes: [20] },
+        media: { ...opts.media, retained: [...opts.media.retained, { start: 33, end: 35, text: '未送出的空档' }] },
+        artifact: { ...opts.artifact, creativePlan: { workflow: 'creative', effects: [], duration: 60,
+            timeline: { keep: [{ start: 0, end: 20 }, { start: 40, end: 80 }] } },
+            audioQa: { version: 1, status: 'passed', issues: [], effects: [], spedSpans: [], sampleRate: 16000, channels: 2,
+                dialogueBlocksChecked: 1, originalPcmSha256: '0'.repeat(64), renderedPcmSha256: '1'.repeat(64), seconds: 60,
+                correlation: 1, gain: 1, originalGain: 1, peak: .3, outsideErrorRms: 0, listeningReview: 'not_required',
+                listeningPolicy: 'verified_original_v1', seams: [{ at: 20, left: 20, right: 40, suspect: false, jump: .002 }] } }
+    }, baseline, { fetch, secretFile, capture: mockedCapture }));
+    expect(baseline).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ text: JSON.stringify(clean), meta: { model: 'gpt-6-luna', ledgerId: 'standard1',
+        mediaRoute: { mode: 'selective', reason: 'cut', model, nativeMedia: { method: 'video_read',
+            inputAudioSeconds: 20, inputImages: 9, inputAudioFiles: 4, read: { start: 18, end: 22, count: 8 } } } },
+        aiUsage: { requests: 2, inputAudioSeconds: 20, estimatedUsd: .0168 } });
+    const body = JSON.parse(fetch.mock.calls[1][1].body);
+    expect(body.max_output_tokens).toBe(1200);
+    const prompt = body.input.at(-1).content[0].text;
+    expect(prompt).toContain('片中字幕');
+    expect(prompt).not.toMatch(/speaker metadata|未送出的空档/);
+    expect(Buffer.byteLength(prompt)).toBeLessThan(2500);
+    const again = await run(() => reviewFinalMedia(opts, baseline, { fetch, secretFile, capture }));
+    expect(again.meta.mediaRoute.reason).toBe('already_checked');
+    expect(baseline).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test('parallel and resumed reviews share a stage allowance without clearing a prior blocker', async () => {
+    const fetch = jest.fn().mockResolvedValue(observation({ status: 'issue', category: 'caption', at: .5, issue: '缺少否定词' }));
+    const io = { fetch, secretFile: secretFile + '.disabled', capture };
+    const baseline = jest.fn(regular);
+    const review = (id: string) => reviewFinalMedia(selective(id), baseline, io);
+    const result = await run(async () => ({ reviews: await Promise.all(['a', 'b', 'c', 'd'].map(review)) }));
+    expect(baseline).toHaveBeenCalledTimes(4);
+    expect(result.aiUsage).toMatchObject({ requests: 2, estimatedUsd: .0168 });
+    const flagged = result.reviews.filter((r: any) => r.meta.mediaRoute.mode === 'selective');
+    expect(flagged).toHaveLength(2);
+    for (const r of flagged) {
+        expect(JSON.parse(r.text)).toMatchObject({ status: 'needs_review', issues: ['成片 0.5 秒，缺少否定词'],
+            checks: { subtitles: false, policy: true } });
+        expect(r.meta.mediaRoute.standardResponse).toBe(JSON.stringify(clean));
+    }
+    const ledger = JSON.parse(fs.readFileSync(result.aiUsagePath, 'utf8'));
+    expect(ledger.runs[0].nativeFinals).toHaveLength(2);
+    const digest = ledger.runs[0].nativeFinals[0].video;
+    await expect(run(() => review(digest[0]))).rejects.toThrow('unresolved');
+    const extra = await run(() => review('e'));
+    expect(extra.meta.mediaRoute.reason).toBe('stage_limit');
+    expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test('unknown and malformed paid results cannot be retried or approved through the allowance', async () => {
+    const fetch = jest.fn().mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce(observation({ status: 'passed' }));
+    const io = { fetch, secretFile: secretFile + '.disabled', capture };
+    const review = (id: string) => run(() => reviewFinalMedia(selective(id), regular, io));
+    await expect(review('a')).rejects.toThrow('outcome unknown');
+    await expect(review('a')).rejects.toThrow('unresolved');
+    await expect(review('b')).rejects.toThrow('Invalid');
+    await expect(review('b')).rejects.toThrow('unresolved');
+    const result = await review('c');
+    expect(result.meta.mediaRoute.reason).toBe('stage_limit');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fs.readFileSync(result.aiUsagePath, 'utf8')).summary)
+        .toMatchObject({ requests: 2, unknownCostRequests: 1, knownEstimatedUsd: .0084, estimatedUsd: null });
+});
+
+test('the production Node source loader can decode a focused interval without a Jest transform', () => {
+    const { execFileSync } = require('node:child_process');
+    const source = `const { finalEvidence } = require('./src/scripts/clipping/astraEvidence.ts');
+        finalEvidence({output: {mediaPath: 'fixture'}}, {duration: 2}, async () => Buffer.alloc(64000), 1.25)
+          .then(v => process.stdout.write(String(v.focus))).catch(e => {console.error(e);process.exitCode=1});`;
+    expect(execFileSync(process.execPath, ['-e', source], { encoding: 'utf8', timeout: 10000, windowsHide: true })).toBe('1.25');
+});

@@ -13,15 +13,44 @@ export type UsageEvent = Data & { phase: string; event: 'request' | 'cache' | 'l
 export interface UsageRun {
     id: string; kind: string; startedAt: string; finishedAt?: string; elapsedMs?: number; status: string;
     events: UsageEvent[]; error?: string; outcome?: Data; persistenceError?: string;
+    nativeFinals?: Array<{ video: string; state: 'started' | 'clear' | 'flagged' }>;
     notification?: { status: string; error?: string };
 }
 export interface UsageLedger {
     version: 1; mediaPath: string; kind: string; recording: Data; runs: UsageRun[];
     summary?: ReturnType<typeof summarizeUsage>;
 }
-interface Context { run: UsageRun; phase: string; changed: () => void }
+interface Context { run: UsageRun; ledger: UsageLedger; phase: string; changed: () => void }
 const scope = new AsyncLocalStorage<Context>();
 export function hasUsageRun() { const current = scope.getStore(); return !!current && !current.run.persistenceError; }
+
+/** A prior clear result only avoids duplicate spend. It is never publication authority. */
+export function nativeFinalEligibility(video: string, maximum: number) {
+    const context = scope.getStore();
+    if (!context || context.run.persistenceError || !/^[a-f0-9]{64}$/u.test(video)
+        || !Number.isSafeInteger(maximum) || maximum < 0 || maximum > 20) {
+        throw new Error('Invalid native review reservation');
+    }
+    const previous = context.ledger.runs.flatMap(run => run.nativeFinals || []);
+    const last = previous.filter(row => row.video === video).at(-1);
+    if (last && last.state !== 'clear') throw new Error('Previous native review unresolved for this render');
+    return last ? 'already_checked' : previous.length >= maximum ? 'stage_limit' : 'eligible';
+}
+/** One logical cross-check may involve several billed HTTP requests. Recheck
+ * and reserve synchronously so concurrent clips and resumed runs share one limit. */
+export function reserveNativeFinal(video: string, maximum: number) {
+    if (nativeFinalEligibility(video, maximum) !== 'eligible') return;
+    const context = scope.getStore()!;
+    const reservation: NonNullable<UsageRun['nativeFinals']>[number] = { video, state: 'started' };
+    (context.run.nativeFinals ??= []).push(reservation);
+    context.changed();
+    if (context.run.persistenceError) throw new Error('Cannot save native review reservation');
+    return (state: 'clear' | 'flagged') => {
+        reservation.state = state;
+        context.changed();
+        if (context.run.persistenceError) throw new Error('Cannot save native review outcome');
+    };
+}
 function metric(value: unknown): number | null {
     if (!['number', 'string'].includes(typeof value) || String(value).trim() === '') return null;
     const number = Number(value);
@@ -196,7 +225,7 @@ export async function runClipUsage<T extends Data>(options: RunOptions, work: ()
     };
     let result: T | undefined, failure: unknown;
     try {
-        result = await scope.run({ run, phase: 'setup', changed: persist }, work);
+        result = await scope.run({ run, ledger, phase: 'setup', changed: persist }, work);
         run.status = 'completed';
         run.outcome = Object.fromEntries(['status', 'submissions', 'parts', 'events', 'pendingReview', 'reviewPath', 'planPath', 'publicationResults']
             .filter(key => result?.[key] !== undefined).map(key => [key, result?.[key]]));

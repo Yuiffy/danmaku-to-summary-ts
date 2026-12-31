@@ -2319,6 +2319,8 @@
     "songAudio": true,
     "automaticAudio": true,
     "videoRead": "auto",
+    "finalMode": "selective",
+    "maxFinalReviewsPerStage": 2,
     "maxAudioSeconds": 600
   },
   "streamActivityClips": {
@@ -2548,6 +2550,7 @@
       "creative": {
         "style": "compact",
         "avatarMode": "auto",
+        "storyRepairModel": "gpt-6.2-sol",
         "focusPlacement": "source",
         "faceInsetDiameter": 0.6,
         "allowCoverFaceOverlap": true,
@@ -2666,7 +2669,7 @@
             "detailConcurrency": 4,
             "maxSkipped": 20,
             "model": "gpt-6.2-sol",
-            "repairModel": "gpt-6.3-astra",
+            "repairModel": "gpt-6.2-sol",
             "reasoningEffort": "high"
           }
         }

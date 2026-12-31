@@ -1087,7 +1087,8 @@ export interface AppConfig {
   ai: AIConfig;
   fusion: FusionConfig;
   clipTopics: ClipTopicsConfig;
-  clipMediaReview?: { songAudio?: boolean; automaticAudio?: boolean; videoRead?: 'auto' | 'off'; maxAudioSeconds?: number };
+  clipMediaReview?: { songAudio?: boolean; automaticAudio?: boolean; videoRead?: 'auto' | 'off'; maxAudioSeconds?: number;
+    finalMode?: 'selective' | 'full'; maxFinalReviewsPerStage?: number };
   streamActivityClips?: StreamActivityClipsConfig;
   streamGameClips?: StreamGameClipsConfig;
   storage: StorageConfig;

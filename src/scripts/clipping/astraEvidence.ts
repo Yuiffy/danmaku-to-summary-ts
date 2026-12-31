@@ -40,7 +40,7 @@ export function songEvidence(packet: Data, evidence: Data, cap: number): Media {
 }
 
 export type Capture = (args: string[], limit: number, batch: { index: number; total: number; spentMs: number }) => Promise<Buffer>;
-export async function finalEvidence(artifact: Data, facts: Data, capture: Capture): Promise<VideoSource> {
+export async function finalEvidence(artifact: Data, facts: Data, capture: Capture, focusTime?: number): Promise<VideoSource> {
     const path = artifact.output.mediaPath, duration = facts.duration;
     const batch = { index: 0, total: 2, spentMs: 0 };
     const args = ['-nostdin', '-loglevel', 'error', '-threads', '1'];
@@ -49,7 +49,7 @@ export async function finalEvidence(artifact: Data, facts: Data, capture: Captur
         Math.ceil((duration + .5) * 32000), batch);
     const seconds = pcm.length / 32000;
     if (!seconds || pcm.length % 2 || Math.abs(seconds - duration) > .25) throw new Error('Rendered audio duration mismatch');
-    const seam = artifact.editorialTimeline?.pieces?.[1]?.outputStart;
+    const seam = focusTime ?? artifact.editorialTimeline?.pieces?.[1]?.outputStart;
     const focus = Number.isFinite(seam) && seam > 0 && seam < duration ? seam : duration / 2;
     return { duration: Math.min(duration, seconds), width: facts.videoWidth, height: facts.videoHeight, sourceFps: facts.sourceFps, focus,
         audio: (start, end) => wavUrl(pcm, start, end),

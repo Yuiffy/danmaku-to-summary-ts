@@ -35,10 +35,10 @@ function planRead(call: Data, video: Pick<VideoSource, 'duration' | 'width' | 'h
 function output(call: Data, result: Data) {
     return { type: call.type + '_output', call_id: call.call_id, execution: 'client', status: 'completed', output: result };
 }
-async function videoReview(session: AstraSession, prompt: string, media: Media, video: VideoSource, maxTokens: number) {
-    const length = Math.floor(Math.min(6, video.duration) * 1000) / 1000;
+async function videoReview(session: AstraSession, prompt: string, media: Media, video: VideoSource, maxTokens: number, selective = false) {
+    const length = Math.floor(Math.min(selective ? 4 : 6, video.duration) * 1000) / 1000;
     const start = Math.floor(Math.max(0, Math.min(video.duration - length, video.focus - length / 2)) * 1000) / 1000;
-    const scale = Math.min(640 / video.width, 640 / video.height, 1);
+    const scale = Math.min((selective ? 480 : 640) / Math.max(video.width, video.height), 1);
     const size = [video.width, video.height].map(value => Math.max(32, 2 * Math.round(value * scale / 2)));
     const instructions = 'Use video_read with video_id final_clip. Request one simultaneous frames AND audio read, start_seconds='
         + start + ', end_seconds=' + seconds(start + length) + ', fps=2, width=' + size[0] + ', height=' + size[1]
@@ -65,14 +65,18 @@ async function videoReview(session: AstraSession, prompt: string, media: Media, 
             continue;
         }
         const read = planRead(call, video);
-        if (!read) return fallback('video_read_outside_limits');
+        if (!read || (selective && (read.count > 8 || read.width > 480 || read.height > 480
+            || Math.abs(read.start - start) > .001 || Math.abs(read.end - (start + length)) > .001))) {
+            return fallback('video_read_outside_limits');
+        }
         const images = await video.frames(read);
         if (images.length !== read.count || images.some(url => !url.startsWith('data:image/jpeg;base64,'))) throw new Error('Incomplete video evidence');
         input.push(output(call, {
             frames: images.map((image_url, i) => ({ timestamp_seconds: read.start + i / read.fps, image_url })),
             audio: { start_seconds: read.start, audio_url: video.audio(read.start, read.end) }
         }));
-        const { message, counts } = mediaMessage(prompt + '\nThe video tool shows ONLY the requested interval. The full audio, cover and ordered samples follow.', media);
+        const { message, counts } = mediaMessage(prompt + '\nThe video tool shows ONLY the requested interval. '
+            + (selective ? 'Additional audio windows are in the listed order.' : 'The full audio, cover and ordered samples follow.'), media);
         input.push(message);
         const total = { inputImages: counts.inputImages + images.length, inputAudioFiles: counts.inputAudioFiles + 1,
             inputAudioSeconds: seconds(counts.inputAudioSeconds + read.end - read.start) };

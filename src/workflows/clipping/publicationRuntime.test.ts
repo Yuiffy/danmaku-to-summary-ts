@@ -383,3 +383,20 @@ test('the Python worker accepts the new verified-original evidence from TS and r
         expect(changed.stderr).toContain('verified original audio changed');
     } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
 });
+
+test('the optional native check receives the immutable render digest and actual retained cues and records its own route', async () => {
+    const f = fixture();
+    try {
+        const clip = f.artifact(1);
+        const mediaRoute = { mode: 'selective', reason: 'cut', windows: [{ start: 0, end: 5 }] };
+        const digest = await fileDigest(clip.output.mediaPath);
+        f.adapters.request = jest.fn(async (_artifact, _prompt, _frames, _facts, media) => {
+            expect(media).toEqual({ video: digest, retained: [{ start: 1, end: 15, text: '完整原话' }] });
+            return { text: JSON.stringify(passed), meta: { ledgerId: 'ordinary', mediaRoute } };
+        });
+        const [result] = await reviewOwnPublications([clip], f.context, f.adapters);
+        expect(result.publicationReview.status).toBe('passed');
+        const file = path.join(f.directory, 'temp', 'clip-1.json.publication', 'review-response.json');
+        expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ ledgerId: 'ordinary', mediaRoute });
+    } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
+});

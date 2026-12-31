@@ -26,9 +26,9 @@ async function reviewTopicFinals(finals, context, io) {
         `topic-publication-${artifact.window.index}-${phase}`, prompt, images);
     const adapters = {
         parse: file => io.parseTopicSrt(file).segments, evidence: io.buildPreflightEvidence, audience: io.parseDanmakuXml,
-        request: (artifact, prompt, images, facts) => require('./astraReview.ts').reviewFinalMedia({
+        request: (artifact, prompt, images, facts, media) => require('./astraReview.ts').reviewFinalMedia({
             root: rootConfig, mode: publicationConfig.mode, budgetMode: settings.budget?.mode, artifact, facts, images, prompt,
-            mediaConfig: { ffmpegPath: reviewContext.ffmpegPath, resourceConfig: clipResourceConfig }, withMedia: adapters.withMedia
+            mediaConfig: { ffmpegPath: reviewContext.ffmpegPath, resourceConfig: clipResourceConfig }, media, withMedia: adapters.withMedia
         }, () => request(artifact, 'final', prompt, images)),
         withMedia: async work => { const lease = await scheduler.acquire(); try { return await work(lease.profile); } finally { lease.release(); } },
         runFfmpeg: (args, profile, frameBatch) => io.runFfmpeg(args, { ffmpegPath: options.ffmpegPath || 'ffmpeg', resourceConfig: clipResourceConfig, threads: profile?.ffmpegThreads, frameBatch }),

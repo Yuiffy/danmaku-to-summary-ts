@@ -344,6 +344,8 @@ const ConfigSchema = Joi.object({
     clipMediaReview: Joi.object({
         songAudio: Joi.boolean().default(false), automaticAudio: Joi.boolean().default(false),
         videoRead: Joi.string().valid('auto', 'off').default('off'),
+        finalMode: Joi.string().valid('selective', 'full').default('full'),
+        maxFinalReviewsPerStage: Joi.number().integer().min(0).max(20).default(2),
         maxAudioSeconds: Joi.number().integer().min(1).max(1200).default(600)
     }).optional(),
     streamActivityClips: Joi.object({
@@ -411,6 +413,7 @@ const ConfigSchema = Joi.object({
                     detailConcurrency: Joi.number().integer().min(1).max(8),
                     maxSkipped: Joi.number().integer().min(0),
                     model: Joi.string(),
+                    repairModel: Joi.string().valid('gpt-6.2-sol', 'gpt-6.3-astra'),
                     reasoningEffort: Joi.string().valid('medium', 'high', 'xhigh')
                 }).and('model', 'reasoningEffort')
             })
@@ -441,6 +444,7 @@ const ConfigSchema = Joi.object({
         enhancements: Joi.object({
             workflow: Joi.string().valid('pacing', 'creative', 'legacy_packaging').optional(),
             creative: Joi.object({ style: Joi.string().valid('accent', 'compact'), avatarMode: Joi.string().valid('auto', 'circle', 'closeup'),
+                storyRepairModel: Joi.string().valid('gpt-6.2-sol', 'gpt-6.3-astra'),
                 focusPlacement: Joi.string().valid('source', 'free'), faceInsetDiameter: Joi.number().min(.28).max(.72), allowCoverFaceOverlap: Joi.boolean(), laughAsset: Joi.string().pattern(/^[a-z][a-z0-9_]{1,60}$/),
                 laughAssets: Joi.array().items(Joi.string().pattern(/^[a-z][a-z0-9_]{1,60}$/)).min(1).max(20).unique(), maxMoments: Joi.number().integer().min(1).max(24), maxZoom: Joi.number().min(1.15).max(5),
                 soundEffects: Joi.boolean(), filters: Joi.boolean(), variety: Joi.boolean(), assetManifest: Joi.string() }).optional(),

@@ -27,7 +27,8 @@ export interface PublicationAdapters {
     parse(file: string): Subtitle[];
     evidence(segments: Subtitle[]): { sourceSha256: string; cues?: Array<{ id: string; start: number; end: number; text: string; [key: string]: unknown }> };
     audience(file: string): Promise<Array<{ time: number; text: string }>>;
-    request(artifact: Artifact, prompt: string, images: string[], facts?: Record<string, unknown>): Promise<{ text: string; meta?: Record<string, any> }>;
+    request(artifact: Artifact, prompt: string, images: string[], facts?: Record<string, unknown>,
+        media?: { video: string; retained: Subtitle[] }): Promise<{ text: string; meta?: Record<string, any> }>;
     withMedia<T>(work: (profile: { ffmpegThreads?: number } | null) => Promise<T>): Promise<T>;
     runFfmpeg(args: string[], profile: { ffmpegThreads?: number } | null,
         frameBatch?: { spentMs: number; index: number; total: number }): Promise<unknown>;
@@ -233,11 +234,13 @@ export async function reviewOwnPublications(artifacts: Artifact[], context: Publ
                     inspect: current => adapters.inspect ? adapters.inspect(current, retained)
                         : inspectPublicationMedia(current, retained, context, adapters),
                     request: async (prompt, frames, facts) => {
-                        const response = await adapters.request(artifact, prompt, frames, facts);
+                        const response = await adapters.request(artifact, prompt, frames, facts,
+                            { video: initial.digests.video, retained });
                         const evidencePath = path.join(path.dirname(artifact.output.metadataPath), 'temp',
                             path.basename(artifact.output.metadataPath) + '.publication', 'review-response.json');
                         writeJson(evidencePath, { prompt, response: response.text, ledgerId: response.meta?.ledgerId,
                             usage: response.meta?.usage, elapsedMs: response.meta?.elapsedMs,
+                            ...(response.meta?.mediaRoute ? { mediaRoute: response.meta.mediaRoute } : {}),
                             ...(response.meta?.nativeMedia ? { nativeMedia: response.meta.nativeMedia, provider: response.meta.provider,
                                 model: response.meta.model, attempts: response.meta.attempts } : {}) });
                         return response.text;
