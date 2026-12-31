@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -61,10 +62,15 @@ class CollabReviewTests(unittest.TestCase):
                         planPath=plan, technicalReviewPath=result))))
 
     def review(self, succeeds=True):
-        cli = Path(__file__).resolve().parents[1] / 'src/scripts/review_rendered_clip.js'
+        root = Path(__file__).resolve().parents[1]
+        cli = root / 'src/scripts/review_rendered_clip.js'
+        env = os.environ.copy()
+        if not env.get('DANMAKU_WORKFLOW_RELEASE'):
+            candidate = root / 'build/workflow-candidate.json'
+            env['DANMAKU_WORKFLOW_RELEASE'] = json.loads(candidate.read_text(encoding='utf-8'))['releaseDir']
         run = subprocess.run(['node', str(cli), '--metadata', str(self.path), '--id', '7', '--review-index', '1',
                               '--title', '拿上背包，一起出发', '--source-kind', 'live_speech',
-                              '--review-note', '投', '--feedback-authorized'], capture_output=True, encoding='utf-8')
+                              '--review-note', '投', '--feedback-authorized'], env=env, capture_output=True, encoding='utf-8')
         self.assertEqual(run.returncode == 0, succeeds, run.stderr)
         return json.loads(self.path.read_bytes())
 
