@@ -55,8 +55,12 @@ function ensureQueueDirectory(directory) {
     fs.mkdirSync(directory, { recursive: true });
 }
 
+let lastJobStamp = 0;
 function createJobId() {
-    return `${Date.now()}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+    // claimNextEntry sorts filenames. Two jobs on the same clock tick must
+    // not race on their random suffixes. enqueuedAt still uses wall time.
+    lastJobStamp = Math.max(Date.now(), lastJobStamp + 1);
+    return `${lastJobStamp}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
 }
 
 function enqueueJob(job, config = {}) {

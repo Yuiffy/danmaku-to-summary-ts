@@ -90,6 +90,25 @@ describe('background_clip_queue', () => {
     expect(backgroundClipQueue.countQueueEntries(queueDirectory)).toBe(0);
   });
 
+  test('same-millisecond enqueues keep FIFO order even with descending random suffixes', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const suffixes = jest.spyOn(require('node:crypto'), 'randomBytes')
+      .mockImplementationOnce(() => Buffer.alloc(6, 255))
+      .mockImplementationOnce(() => Buffer.alloc(4))
+      .mockImplementationOnce(() => Buffer.alloc(6, 0));
+    try {
+      enqueue('first');
+      enqueue('second');
+    } finally {
+      suffixes.mockRestore();
+      now.mockRestore();
+    }
+    const processed: string[] = [];
+    await backgroundClipQueue.runQueueWorker({ directory: queueDirectory, pollMs: 1, idleGraceMs: 0, staleLockMs: 1000 },
+      async (entry: { roomId: string }) => { processed.push(entry.roomId); });
+    expect(processed).toEqual(['first', 'second']);
+  });
+
   test('requeues a working job left by a worker that exited', async () => {
     const job = enqueue('recovered-room');
     const workingPath = job.pendingPath.replace(/\.pending\.json$/i, '.working.json');

@@ -180,6 +180,7 @@ test('creation that explicitly needs a reference image still requires a source a
   expect(render).not.toHaveBeenCalled();
 });
 
+// The first numbered SVG tile can build the Windows font cache on a clean runner.
 test.each([6, 8, 12, 24])('multi-image planning keeps generation tools available after intent, source and character reads (%i sources)', async count => {
   const request = qqRequest({ ...inbound, content: '把这批图一起变成一个长漫，白发校服角色全部变弥月，黄发角色变岁己',
     msgElements: [{ msg_idx: 'private-reference', attachments: Array.from({ length: count }, (_, index) =>
@@ -211,7 +212,7 @@ test.each([6, 8, 12, 24])('multi-image planning keeps generation tools available
     expect(body.tools.some((item: any) => item.function.name === 'generate_image')).toBe(true);
   }
   expect(traces.at(-1).calls.reduce((sum: number, item: any) => sum + item.charge, 0)).toBeLessThanOrEqual(QQ_LIMITS.reservation);
-});
+}, 15000);
 
 test.each([1, 2, 3])('agent independently chooses %i tools and original image bytes reach edits exactly once', async count => {
   const model = jest.fn();
