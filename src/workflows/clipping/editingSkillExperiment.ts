@@ -22,11 +22,17 @@ export function editingSkillPrompt(baselinePrompt: string, variant: 'baseline' |
 }
 
 export interface EditingCue { id: string; start: number; end: number; text: string }
-export interface EditingRange { start: number; end: number }
+export interface EditingRange { start: number; end: number; speed?: number }
 export interface EditingReference {
     /** Withheld from generation. A complete primary or alternative group establishes the beat. */
     requiredBeats: Array<{ label: string; cueIds: string[]; alternativeCueIds?: string[][] }>;
     redundantCueIds: string[];
+    /** Human-labeled original-media ranges, including pauses without subtitles. */
+    requiredMediaBeats?: Array<EditingRange & {
+        label: string;
+        kind: 'setup' | 'payoff' | 'reaction' | 'intentional_pause';
+        evidence: 'audio' | 'video' | 'audio_video';
+    }>;
 }
 export interface EditingSample {
     id: string; sessionId: string; split: 'screening' | 'holdout';
@@ -50,6 +56,21 @@ export function validateEditingSamples(samples: EditingSample[]): void {
             cueIds.add(cue.id);
         }
         if (!s.reference || !Array.isArray(s.reference.requiredBeats) || !Array.isArray(s.reference.redundantCueIds)) throw new Error('Missing withheld reference');
+        const beats = s.reference.requiredMediaBeats;
+        if (beats !== undefined) {
+            if (!Array.isArray(beats)) throw new Error('Invalid required media beats');
+            const labels = new Set<string>();
+            for (const beat of beats) {
+                if (!beat || typeof beat.label !== 'string' || !beat.label.trim() || labels.has(beat.label)
+                    || !['setup', 'payoff', 'reaction', 'intentional_pause'].includes(beat.kind)
+                    || !['audio', 'video', 'audio_video'].includes(beat.evidence)
+                    || !Number.isFinite(beat.start) || !Number.isFinite(beat.end)
+                    || beat.start < 0 || beat.end <= beat.start || beat.end > s.duration) {
+                    throw new Error('Invalid required media beat');
+                }
+                labels.add(beat.label);
+            }
+        }
         const required = s.reference.requiredBeats.flatMap(b => {
             if (!b.label || !Array.isArray(b.cueIds) || !b.cueIds.length) throw new Error('Invalid beat reference');
             if (b.alternativeCueIds !== undefined && (!Array.isArray(b.alternativeCueIds)
@@ -73,11 +94,28 @@ export function measureEditingTimeline(sample: EditingSample, keep: EditingRange
     if (truncated.length) throw new Error('Evaluation timeline truncates cues: ' + truncated.map(c => c.id).join(', '));
     const missingBeats = sample.reference.requiredBeats.filter(b =>
         ![b.cueIds, ...(b.alternativeCueIds || [])].some(group => group.every(id => retained.has(id)))).map(b => b.label);
+    // Consecutive 1x ranges are one edit beat only when there is no meaningful cut between them.
+    const normalRuns: EditingRange[] = [];
+    for (const span of keep) {
+        if (span.speed !== undefined && (!Number.isFinite(span.speed) || span.speed <= 0)) throw new Error('Invalid playback speed');
+        if ((span.speed ?? 1) !== 1) continue;
+        const previous = normalRuns.at(-1);
+        if (previous && span.start - previous.end <= .001) previous.end = Math.max(previous.end, span.end);
+        else normalRuns.push({ start: span.start, end: span.end });
+    }
+    const annotatedMediaBeats = sample.reference.requiredMediaBeats ?? [];
+    const missingMediaBeats = annotatedMediaBeats.filter(beat =>
+        !normalRuns.some(span => beat.start >= span.start - .001 && beat.end <= span.end + .001));
+    const mediaBeatCoverage = {
+        status: !annotatedMediaBeats.length ? 'not_labeled' : missingMediaBeats.length ? 'hold' : 'covered',
+        required: annotatedMediaBeats.length,
+        missing: missingMediaBeats
+    };
     const redundantRetained = sample.reference.redundantCueIds.filter(id => retained.has(id));
     const seconds = keep.reduce((n, s) => n + s.end - s.start, 0);
     return { retainedCueIds: [...retained], duration: Math.round(seconds * 1000) / 1000, cuts: keep.length - 1,
         requiredBeatCount: sample.reference.requiredBeats.length,
         completeBeatCount: sample.reference.requiredBeats.length - missingBeats.length, missingBeats,
         redundantCueCount: sample.reference.redundantCueIds.length, redundantRetained,
-        mediaReviewed: false, publicationApproved: false };
+        mediaBeatCoverage, mediaReviewed: false, publicationApproved: false };
 }
