@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ClipProgressItem, ClipProgressStatus, clipStages } from '../../core/admin/clipProgress';
+import { ClipProgressItem, ClipProgressStatus, clipStages, clipPhases, clipWaits } from '../../core/admin/clipProgress';
 import { AdminError, readText } from './AdminFiles';
 import { readClipVideoMedia, readClipVideos, readClipWarning } from './AdminClipArtifacts';
 
@@ -37,7 +37,11 @@ export function clipActivity(log: string | undefined, since: string | undefined,
     const at = timestamp(match[1]);
     if (!at || Date.parse(at) < Date.parse(since || '') || Date.parse(at) > now) continue;
     const text = match[2];
-    const label = /\[WAIT\] 正在通过/u.test(text) ? '等待 AI 处理结果'
+    const label = /^\[resource\] ASR 正在使用资源/u.test(text) ? clipWaits.asr
+      : /^\[resource\] ASR 租约等待达到上限/u.test(text) ? '语音识别等待到期，继续处理视频'
+      : /^\[resource\] ASR 租约已释放/u.test(text) ? '语音识别已释放资源，继续处理视频'
+      : /^\[resource\] CPU 繁忙/u.test(text) ? clipWaits.cpu
+      : /\[WAIT\] 正在通过/u.test(text) ? '等待 AI 处理结果'
       : /AI clip validation rejected/u.test(text) ? '候选证据校验与修正'
       : /API调用成功/u.test(text) ? '收到 AI 处理结果'
       : /^Full-context AI input:/u.test(text) ? '全场内容选材'
@@ -49,13 +53,49 @@ export function clipActivity(log: string | undefined, since: string | undefined,
   return activity;
 }
 
+export function clipUsage(value: any): ClipProgressItem['usage'] {
+  if (value?.version !== 1 || !value.runs || typeof value.runs !== 'object' || Array.isArray(value.runs)) return;
+  const rows = Object.values(value.runs) as any[];
+  const count = (n: number) => Number.isSafeInteger(n) && n >= 0 && n < 1e12;
+  const tokens = ['promptTokens', 'completionTokens', 'cachedTokens'];
+  if (!rows.length || rows.length > 1000 || rows.some(row => !count(row?.requests) || !row.requests
+    || !count(row.unknownCostRequests) || row.unknownCostRequests > row.requests
+    || !count(row.unknownUsageRequests) || row.unknownUsageRequests > row.requests
+    || !Number.isFinite(row.knownEstimatedUsd) || row.knownEstimatedUsd < 0 || row.knownEstimatedUsd > 1e8
+    || tokens.some(key => row[key] !== null && !count(row[key])))) return;
+  const sum = (key: string) => rows.reduce((n, row) => n + (row[key] ?? 0), 0);
+  const total = (key: string) => rows.some(row => row[key] !== null) ? sum(key) : null;
+  return { requests: sum('requests'), unknownCostRequests: sum('unknownCostRequests'), unknownUsageRequests: sum('unknownUsageRequests'),
+    knownEstimatedUsd: Number(sum('knownEstimatedUsd').toFixed(9)), promptTokens: total('promptTokens'),
+    completionTokens: total('completionTokens'), cachedTokens: total('cachedTokens') };
+}
 interface Snapshot {
   id: string;
   kind: 'pending' | 'working' | 'done' | 'failed';
   entry: any;
   payload?: any;
   progress?: any;
+  telemetry?: any;
   log?: string;
+}
+function liveActivity({ telemetry: x, progress }: Snapshot, now: number): ClipProgressItem['activity'] {
+  const step = x?.current;
+  if (x?.version !== 1 || !Number.isSafeInteger(x.pid) || x.pid !== progress?.pid || x.stage !== progress?.stage
+    || !Object.hasOwn(clipStages, x.stage) || !Number.isSafeInteger(x.startedAt) || !Number.isSafeInteger(x.updatedAt)
+    || !(x.startedAt >= Date.parse(progress.updatedAt)) || x.startedAt > x.updatedAt || x.updatedAt > now
+    || typeof step?.phase !== 'string' || !Object.hasOwn(clipPhases, step.phase)
+    || !Number.isSafeInteger(step.startedAt) || step.startedAt < x.startedAt || step.startedAt > x.updatedAt) return;
+  const count = (n: unknown, max = 1e6) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max ? n : undefined;
+  const frame = count(step.frame), total = count(step.total);
+  const mediaMs = ['media', 'decode'].includes(step.phase) && count(step.mediaMs, 86400000);
+  const mediaDurationMs = count(step.mediaDurationMs, 86400000);
+  return { label: clipPhases[step.phase], at: timestamp(x.updatedAt)!, startedAt: timestamp(step.startedAt),
+    stageStartedAt: timestamp(x.startedAt), index: count(step.index, 200) || undefined,
+    ...(frame && total && frame <= total ? { frame, total } : {}),
+    ...(mediaMs ? { mediaMs, ...(mediaDurationMs && mediaDurationMs + 500 >= mediaMs ? { mediaDurationMs } : {}),
+      ...(Number.isFinite(step.speed) && step.speed >= .001 && step.speed <= 1000 ? { speed: step.speed } : {}) } : {}),
+    waitReason: typeof step.reason === 'string' && Object.hasOwn(clipWaits, step.reason) ? clipWaits[step.reason as keyof typeof clipWaits] : undefined,
+    waitingForAi: count(x.waitingForAi), aiFinished: count(x.aiFinished), asrWaitMs: count(x.asrWaitMs, Number.MAX_SAFE_INTEGER) };
 }
 export function clipProgressItem(snapshot: Snapshot, worker: ClipProgressStatus['worker'], workerPid: number | undefined, now: number): ClipProgressItem {
   const { entry, payload, progress, kind } = snapshot;
@@ -68,13 +108,14 @@ export function clipProgressItem(snapshot: Snapshot, worker: ClipProgressStatus[
   const ownerMismatch = !!progress?.pid && !!workerPid && progress.pid !== workerPid;
   const status = kind === 'working' ? worker === 'online' && !ownerMismatch ? 'processing' : 'interrupted'
     : kind === 'pending' ? Number(entry.nextAttemptAt) > now ? 'retry_wait' : 'pending' : kind;
-  const activity = clipActivity(snapshot.log, updatedAt || enqueuedAt, now);
+  const activity = (status === 'processing' && liveActivity(snapshot, now)) || clipActivity(snapshot.log, updatedAt || enqueuedAt, now);
   const error = String(entry.lastError || progress?.lastError || entry.error || '').trim().slice(0, 1000) || undefined;
   const latest = activity?.at || updatedAt;
   const steps = payload?.earlyCampaign || progress?.stage === 'earlyCampaign' ? ['earlyCampaign']
     : progress?.stage === 'recordingJob' ? ['recordingJob'] : payload?.activityOptions || progress?.stage === 'activity' ? ['activity']
       : ['topics', 'own', 'songs', 'games', 'watch'];
   return { id: snapshot.id, roomId, streamerName,
+    ...(entry.lane === 'archive' ? { lane: 'archive' } : {}),
     title: filename.replace(/\.[^.]+$/u, '').replace(/_merged$/u, '') || '场次信息暂不可读', status, enqueuedAt,
     stage: typeof progress?.stage === 'string' && Object.hasOwn(clipStages, progress.stage) ? progress.stage : undefined,
     steps, completedStages: Object.keys(progress?.completed || {}).filter(stage => Object.hasOwn(clipStages, stage)),
@@ -168,7 +209,9 @@ export class AdminClipProgress {
         const kind = /\.(pending|working|done|failed)\.json$/u.exec(file)![1] as Snapshot['kind'];
         const payload = optionalJson(entry.payloadPath), progress = optionalJson(`${entry.payloadPath}.progress.json`);
         const log = typeof entry.logPath === 'string' ? tail(entry.logPath) : undefined;
-        const item = clipProgressItem({ id: file.replace(/\.(pending|working|done|failed)\.json$/u, ''), kind, entry, payload, progress, log }, worker, validPid ? workerPid : undefined, now);
+        const telemetry = kind === 'working' ? optionalJson(`${entry.payloadPath}.activity.json`) : undefined;
+        const item = clipProgressItem({ id: file.replace(/\.(pending|working|done|failed)\.json$/u, ''), kind, entry, payload, progress, log, telemetry }, worker, validPid ? workerPid : undefined, now);
+        item.usage = clipUsage(optionalJson(`${entry.payloadPath}.usage.json`));
         if (item.stage === 'own' || item.completedStages.includes('own')) {
           item.videos = readClipVideos(payload, config, item.enqueuedAt, now);
           item.warning = readClipWarning(payload, config, item.enqueuedAt, now);
@@ -182,7 +225,8 @@ export class AdminClipProgress {
       }
     };
     const queue = active.map(read).filter((item): item is ClipProgressItem => !!item)
-      .sort((a, b) => Number(b.status === 'processing' || b.status === 'interrupted') - Number(a.status === 'processing' || a.status === 'interrupted') || a.id.localeCompare(b.id));
+      .sort((a, b) => Number(b.status === 'processing' || b.status === 'interrupted') - Number(a.status === 'processing' || a.status === 'interrupted')
+        || Number(a.lane === 'archive') - Number(b.lane === 'archive') || a.id.localeCompare(b.id));
     const recent = endedFiles.slice(0, 3).map(read).filter((item): item is ClipProgressItem => !!item);
     let latestOutput: ClipProgressItem | undefined;
     for (const file of endedFiles) {

@@ -6,9 +6,12 @@ const path = require('path');
 function createCreativeEvidence({ scratch, topic, withMedia, mediaConfig }) {
     const capture = async (mediaPath, times, prefix) => withMedia(async profile => {
         const files = [];
+        const frameBatch = require('./frameBatch.ts').frameBatch(times.length);
         for (const [index, time] of times.entries()) {
             const file = path.join(scratch, `${prefix}-${index}.jpg`);
-            await topic.runFfmpeg(['-y', '-ss', String(time), '-i', mediaPath, '-frames:v', '1', '-vf', 'scale=960:-2', file], mediaConfig(profile));
+            frameBatch.index = index;
+            await topic.runFfmpeg(['-y', '-ss', String(time), '-i', mediaPath, '-frames:v', '1', '-vf', 'scale=960:-2', file],
+                { ...mediaConfig(profile), frameBatch });
             if (!fs.existsSync(file) || fs.statSync(file).size < 4) throw new Error('Missing creative evidence frame');
             files.push(file);
         }

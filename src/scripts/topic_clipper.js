@@ -778,7 +778,7 @@ async function cutClipMedia(source, window, srtPath, outputPath, config = {}) {
                         ...buildSubtitleBurnVideoArgs(config, { forceCpu: config.editCpuFallbackAttempted === true }),
                         '-movflags', '+faststart',
                         outputPath
-                    ], ffmpegOptions);
+                    ], { ...ffmpegOptions, progressSeconds: creative ? config.creativePlan.duration : edit ? config.editPlan.duration : window.duration });
                     if (config.preserveCoverSource === true) {
                         keepTempForCover = true;
                         coverSourcePath = tempPath;
@@ -1630,7 +1630,7 @@ async function generateTopicClips(options = {}) {
 
     await require('./clipping/editorial_styles').finishTopicStylesAndReview(results, {
         config, rootConfig: options.config || {}, info, streamerName, publicationConfig, clipResourceConfig, options,
-        parsed, danmaku, publicationActive
+        parsed, danmaku, publicationActive, outputRoot
     }, { parseTopicSrt, buildPreflightEvidence, parseDanmakuXml, runFfmpeg, resolveFfprobePath,
         coverGenerator, generateClipCover: coverGenerator, getVideoResolution, calculateSubtitleStyle, buildBurnAssContentFromSrt, cutClipMedia, isPendingTopicResult, writeCopyMarkdown });
 

@@ -192,7 +192,8 @@ describe('background_clip_queue', () => {
       queue.runQueueWorker({directory: process.argv[2], idleGraceMs: 0, staleLockMs: 1000},
         async () => process.exit(77));`;
     const child = require('child_process').spawnSync(process.execPath,
-      ['-e', script, require.resolve('./background_clip_queue'), queueDirectory], { timeout: 10000, windowsHide: true });
+      ['-e', script, require.resolve('./background_clip_queue'), queueDirectory],
+      { env: { ...process.env }, timeout: 10000, windowsHide: true });
     expect(child.status).toBe(77);
     expect(fs.existsSync(job.pendingPath.replace('.pending.', '.working.'))).toBe(true);
     const expired = new Date(Date.now() - 2000);

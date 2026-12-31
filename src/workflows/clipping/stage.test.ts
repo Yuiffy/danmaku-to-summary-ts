@@ -17,6 +17,19 @@ describe('stage accounting and admission', () => {
     const result = (usage: any = { input_tokens: 100, output_tokens: 100 }) => ({ text: '{"clips":[]}', meta: { usage,
         attempts: [{ provider: 'daiYu', model: 'fixture', apiModeUsed: 'responses', reasoningEffortSent: 'high' }] } });
 
+    test('compact settlement preserves all fields in an existing formatted ledger across concurrent requests', async () => {
+        const accounting = { mode: 'log_only' as const, ledgerPath: budget().ledgerPath };
+        const old = { id: 'earlier', status: 'reserved', reservedCny: 1, chargedCny: 1, request: { note: '换行\n以及空 格' } };
+        fs.writeFileSync(accounting.ledgerPath, JSON.stringify({ version: 1, rows: [old] }, null, 2));
+        await Promise.all(['a', 'b', 'c'].map(stage =>
+            runStage(config, accounting, { ...context, stage }, 'facts', [], async () => result())));
+        const text = fs.readFileSync(accounting.ledgerPath, 'utf8'), ledger = JSON.parse(text);
+        expect(text).toBe(JSON.stringify(ledger) + '\n');
+        expect(ledger.rows).toHaveLength(4);
+        expect(ledger.rows[0]).toEqual(old);
+        expect(ledger.rows.slice(1).map(row => row.status)).toEqual(['success', 'success', 'success']);
+    });
+
     test('reserves concurrent requests before sending and protects holdout funds', async () => {
         let complete: (value: any) => void = () => {};
         const generate = jest.fn(() => new Promise<any>(resolve => { complete = resolve; }));

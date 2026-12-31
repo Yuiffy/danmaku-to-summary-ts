@@ -22,6 +22,35 @@ const good = () => ({ clipId: 'c1', decision: 'repair', copy: { title: 'GuestCli
     sourceKind: 'recount', identityBasis: 'voice', speakerCueIds: ['G1'], cueIds: ['G1'] }], evidenceDanmakuIds: [] });
 
 describe('independent action attribution review', () => {
+  test('precision copy can only cite retained speech and chat, while dropped dialogue stays visible as context', async () => {
+    const evidence = buildSubtitleEvidence([
+      { start: 0, end: 10, text: 'I asked Mimi about it.', speakerEvidence: voice('Guest') },
+      { start: 10, end: 15, text: 'An unrelated tangent.' },
+      { start: 15, end: 20, text: 'Mimi answered.' }
+    ], { groupSegments: false });
+    const sample = { ...clip, end: 20, topicEditPlan: { sourceSha256: evidence.sourceSha256, sourceStart: 0, sourceEnd: 20,
+      ranges: [{ start: 0, end: 10, action: 'keep' }, { start: 10, end: 15, action: 'drop' }, { start: 15, end: 20, action: 'keep' }] } };
+    const chat = [{ time: 11, text: '排除' }, { time: 18, text: '保留' }];
+    const packet = buildActorReviewPacket(sample, 'c1', evidence, chat, context, { precisionCitations: true });
+    expect(packet.data.speech).toContain('An unrelated tangent.');
+    expect(packet.data.inRangeCueIds).toEqual(['G1', 'G3']);
+    expect([...packet.danmakuIds]).toEqual(['D2']);
+    const invalid = good(); invalid.claims[0].cueIds.push('G2');
+    expect(validateActorReview(invalid, packet)).toContain('invalid_action_citation:1');
+    expect(buildActorReviewPacket(sample, 'c1', evidence, chat, context).data.inRangeCueIds).toContain('G2');
+    const spy = jest.spyOn(generator, 'generateTextWithDaiYu').mockImplementation(async (prompt: string) => {
+      expect(prompt).toContain('"precisionKeepOnly":true');
+      expect(prompt).toContain('"inRangeCueIds":["G1","G3"]');
+      return { text: JSON.stringify({ reviews: [good()] }), meta: { attempts: [] } };
+    });
+    try {
+      const [result] = await reviewClipActors([sample], { participantContext: context }, chat, evidence, { roomId: '1' },
+        { editorialStyles: { enabled: true, mode: 'precision' }, attribution: { enabled: true, roomIds: ['1'], maxRequests: 1 },
+          ai: { enabled: true, selectionCacheEnabled: false } }, { ai: { text: { provider: 'daiYu' } } }, {});
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(result.attributionReview.status).toBe('passed');
+    } finally { spy.mockRestore(); }
+  });
   test('a continuous retelling supplies nearby setting while outside actions remain uncitable', () => {
     const evidence = buildSubtitleEvidence([{ start: 12, end: 15, text: 'I was on a plane.' },
       { start: 40, end: 50, text: 'The child said that.' }], { groupSegments: false });
@@ -369,4 +398,45 @@ describe('independent action attribution review', () => {
       expect(result[1].attributionReview.issues).toEqual(['actor_review_time_budget_exhausted']);
     } finally { spy.mockRestore(); clock.mockRestore(); }
   });
+});
+
+test('forwards a passing sibling exactly once while a separate repair is still pending', async () => {
+  const order: string[] = [];
+  const spy = jest.spyOn(generator, 'generateTextWithDaiYu')
+    .mockResolvedValueOnce({ text: JSON.stringify({ reviews: [good(), { clipId: 'c2', decision: 'needs_review' }] }), meta: { attempts: [] } })
+    .mockImplementationOnce(async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      order.push('repair');
+      return { text: JSON.stringify({ reviews: [{ ...good(), clipId: 'c2' }] }), meta: { attempts: [] } };
+    });
+  try {
+    const result = await reviewClipActors([{ ...clip }, { ...clip }], { participantContext: context }, [], source, { roomId: '1' },
+      { attribution: { enabled: true, roomIds: ['1'], batchSize: 2, concurrency: 1, maxRequests: 2 }, ai: { enabled: true, selectionCacheEnabled: false } },
+      { ai: { text: { provider: 'daiYu' } } }, {}, { onBatchReviewed: async items => {
+        for (const item of items) order.push(item.index + '-' + item.clip.attributionReview.status);
+      } });
+    expect(order).toEqual(['0-passed', 'repair', '1-passed']);
+    expect(result).toHaveLength(2);
+  } finally { spy.mockRestore(); }
+});
+
+test('a nested recheck cannot reset counters or take a scheduled sibling’s last request', async () => {
+  const spy = jest.spyOn(generator, 'generateTextWithDaiYu').mockImplementation(async (_prompt, options) => ({
+    text: JSON.stringify({ reviews: [{ ...good(), clipId: options.requestPhase === 'actor-review-1' ? 'c1' : 'c2' }] }),
+    meta: { attempts: [] }
+  }));
+  try {
+    const diagnostics: any = {};
+    const review = (rows, hooks = {}) => reviewClipActors(rows, { participantContext: context }, [], source, { roomId: '1' },
+      { attribution: { enabled: true, roomIds: ['1'], batchSize: 1, concurrency: 1, maxRequests: 2 },
+        ai: { enabled: true, selectionCacheEnabled: false } }, { ai: { text: { provider: 'daiYu' } } }, diagnostics, hooks);
+    let recheck;
+    const result = await review([{ ...clip }, { ...clip }], { onBatchReviewed: async items => {
+      if (items[0]?.index === 0) [recheck] = await review([{ ...clip }]);
+    } });
+    expect(recheck.attributionReview.status).toBe('needs_review');
+    expect(result.map(item => item.attributionReview.status)).toEqual(['passed', 'passed']);
+    expect(diagnostics.attribution).toMatchObject({ requests: 2, totalClips: 2, rechecks: 1, initialBatches: 2 });
+    expect(spy).toHaveBeenCalledTimes(2);
+  } finally { spy.mockRestore(); }
 });

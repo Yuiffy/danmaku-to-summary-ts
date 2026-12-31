@@ -27,3 +27,28 @@ test('starts a busy CPU stage with capped decoder/filter/encoder threads and idl
   expect(options).toMatchObject({ shell: false, windowsHide: true });
   expect(resourceConfig).toEqual({ threads: 12, priority: 'normal' });
 });
+
+test('only explicit pipe captures return bytes and overflow terminates the child', async () => {
+  const resourceConfig = { threads: 1, priority: 'idle' };
+  for (const limit of [4, 3]) {
+    const child = Object.assign(new EventEmitter(), { pid: 5678, stderr: new EventEmitter(), stdout: new EventEmitter(), kill: jest.fn() });
+    spawn.mockImplementationOnce(() => {
+      setImmediate(() => {
+        child.stdout.emit('data', Buffer.from([1, 2]));
+        child.stdout.emit('data', Buffer.from([3, 4]));
+        child.emit('close', 0);
+      });
+      return child;
+    });
+    const result = runFfmpeg(['-i', 'clip', '-f', 's16le', 'pipe:1'], { resourceConfig, stdoutLimit: limit });
+    if (limit === 4) {
+      await expect(result).resolves.toMatchObject({ stdout: Buffer.from([1, 2, 3, 4]) });
+      expect(child.kill).not.toHaveBeenCalled();
+    } else {
+      await expect(result).rejects.toThrow('exceeded bounded output');
+      expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+    }
+  }
+  await expect(runFfmpeg(['-i', 'clip', 'out.mp4'], { stdoutLimit: 512 })).rejects.toThrow('Invalid bounded');
+  await expect(runFfmpeg(['-i', 'clip', 'pipe:1'], { stdoutLimit: 1024 ** 3 })).rejects.toThrow('Invalid bounded');
+});

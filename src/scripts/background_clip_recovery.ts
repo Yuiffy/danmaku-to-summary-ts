@@ -70,6 +70,8 @@ export function recheckSkippedCampaignJob(directory: string, jobId: string, note
         const next = { ...entry, status: 'pending', attempts: 0, nextAttemptAt: 0, updatedAt: recoveredAt,
             recoveryHistory: [...(entry.recoveryHistory || []), history] };
         delete next.lastError;
+        delete next.lane;
+        delete next.archiveContinuation;
         atomicRecordingJson(progressPath, progress);
         atomicRecordingJson(pending, next);
         fs.unlinkSync(locked);

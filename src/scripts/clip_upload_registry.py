@@ -29,6 +29,7 @@ try:
     from .clip_review_parser import (normalize_path, parse_int_list, parse_tags, strip_internal_review_label,
         strip_review_score_suffix, normalize_registry_media_paths, parse_review,
         INTERNAL_REVIEW_LABEL_RE, REVIEW_SCORE_SUFFIX_RE)
+    from . import clip_upload_json
     from .clip_upload_manifest import load_upload_manifest, validate_registry_qa, find_review_manifest
     from . import clip_candidate_queue, precision_publish, clip_auto_publication, clip_auto_recheck, clip_media_replace, clip_upload_state, clip_cover_editor, clip_upload_enqueue, clip_upload_pacing, clip_upload_retry, clip_upload_cancel, clip_upload_policy
 except ImportError:
@@ -37,6 +38,7 @@ except ImportError:
     from clip_review_parser import (normalize_path, parse_int_list, parse_tags, strip_internal_review_label,
         strip_review_score_suffix, normalize_registry_media_paths, parse_review,
         INTERNAL_REVIEW_LABEL_RE, REVIEW_SCORE_SUFFIX_RE)
+    import clip_upload_json
     from clip_upload_manifest import load_upload_manifest, validate_registry_qa, find_review_manifest
     import clip_candidate_queue, precision_publish, clip_auto_publication, clip_auto_recheck, clip_media_replace, clip_upload_state, clip_cover_editor, clip_upload_enqueue, clip_upload_pacing, clip_upload_retry, clip_upload_cancel, clip_upload_policy
 
@@ -619,13 +621,9 @@ def import_review(args: argparse.Namespace) -> int:
 
 def import_json(args: argparse.Namespace) -> int:
     """Import generated clip metadata without parsing the human review file."""
-    try:
-        from .clip_upload_json import import_json as run_import
-    except ImportError:
-        from clip_upload_json import import_json as run_import
     handle = acquire_queue_mutation_lock()
     try:
-        return run_import(args, sys.modules[__name__])
+        return clip_upload_json.import_json(args, sys.modules[__name__])
     finally:
         release_queue_mutation_lock(handle)
 
@@ -1992,19 +1990,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch-id", default="")
     p.set_defaults(func=import_review)
 
-    p = sub.add_parser("import-json", help="Import a generated clip JSON manifest into the short-id registry")
-    p.add_argument("--manifest", required=True, help="批次 manifest 或单个切片 metadata JSON")
-    p.add_argument("--review", default=None, help="仅作为人工审核链接保存，不参与机器解析")
-    p.add_argument("--source", default="")
-    p.add_argument("--tags", default="")
-    p.add_argument("--prefix", default="")
-    p.add_argument("--tid", type=int, default=None)
-    p.add_argument("--state", default=None)
-    p.add_argument("--label", default="")
-    p.add_argument("--batch-id", default="")
-    p.add_argument("--include-pending", action="store_true", help="Reserve IDs for persisted, unapproved metadata; never authorizes upload")
-    p.add_argument("--new-only", action="store_true", help="Reject existing media or metadata instead of refreshing a registered edit")
-    p.set_defaults(func=import_json)
+    clip_upload_json.add_command(sub, import_json)
 
     p = sub.add_parser("list", help="List registered clips")
     p.add_argument("--status", default="")
@@ -2121,9 +2107,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=worker)
     return parser
 def main(argv: Optional[List[str]] = None) -> int:
-    ensure_runtime_dir()
     parser = build_parser()
     args = parser.parse_args(argv)
+    # A missing or stale child-process mock must never turn a test into a
+    # production import. Tests which exercise the CLI supply isolated paths.
+    if (os.environ.get("JEST_WORKER_ID") or os.environ.get("NODE_ENV") == "test") and args.cmd not in {"show", "list", "queue"}:
+        live = PROJECT_ROOT / "data" / "runtime"
+        if any(path.resolve().is_relative_to(live.resolve()) for path in (REGISTRY_PATH, QUEUE_PATH, RUNTIME_DIR)):
+            parser.error("Test process refused access to the live clip registry and queue")
+    ensure_runtime_dir()
     return int(args.func(args) or 0)
 if __name__ == "__main__":
     raise SystemExit(main())

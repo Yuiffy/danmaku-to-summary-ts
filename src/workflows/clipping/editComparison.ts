@@ -65,10 +65,72 @@ export function seamAudio(pcm: Buffer, cuts: ReturnType<typeof joins>) {
     });
 }
 
+/** A comparison with the exact kept source intervals can rule out a mix change.
+ * This is never a claim that a person or a model has listened. Only newly
+ * generated, normal-speed originals may use this path. */
+export function originalAudioVerified(plan: Record<string, any>, qa: Record<string, any>): boolean {
+    const within = (x: unknown, low: number, high: number) =>
+        typeof x === 'number' && Number.isFinite(x) && x >= low && x <= high;
+    const empty = (rows: unknown) => Array.isArray(rows) && rows.length === 0;
+    const timeline = plan?.timeline;
+    if (plan?.workflow !== 'creative' || plan.music || plan.contextQuestion
+        || !Array.isArray(plan.effects) || plan.effects.some((row: any) => !row || row.sound)
+        || !empty(plan.audioAdjustments ?? []) || !empty(timeline?.speedWindows ?? []) || !empty(timeline?.holds ?? [])
+        || qa?.version !== 1 || qa.status !== 'passed' || !empty(qa.issues) || !empty(qa.effects) || !empty(qa.spedSpans)
+        || qa.sampleRate !== 16000 || qa.channels !== 2 || !Number.isSafeInteger(qa.dialogueBlocksChecked) || qa.dialogueBlocksChecked < 1
+        || ![qa.originalPcmSha256, qa.renderedPcmSha256].every(x => typeof x === 'string' && /^[a-f0-9]{64}$/u.test(x))
+        || !within(plan.duration, .1, 86400) || !within(qa.seconds, plan.duration - .1, plan.duration + .1)
+        || !within(qa.correlation, .99, 1.000001) || !within(qa.gain, .97, 1.03) || !within(qa.originalGain, .97, 1.03)
+        || !within(qa.peak, .001, .99) || !within(qa.outsideErrorRms, 0, .01)) return false;
+    if (!timeline) return empty(qa.seams ?? []);
+    if (!Array.isArray(timeline.keep) || !timeline.keep.length || !Array.isArray(qa.seams)) return false;
+    let end = 0, duration = 0;
+    for (const row of timeline.keep) {
+        if (!row || !within(row.start, end, 86400) || !within(row.end, row.start + .001, 86400)
+            || row.hold || (row.speed ?? 1) !== 1) return false;
+        duration += row.end - row.start;
+        end = row.end;
+    }
+    const cuts = joins(timeline.keep);
+    return within(duration, plan.duration - .01, plan.duration + .01) && cuts.length === qa.seams.length
+        && cuts.every((cut, i) => {
+            const seam = qa.seams[i];
+            return seam?.suspect === false && within(seam.jump, 0, .1)
+                && seam.at === cut.at && seam.left === cut.left && seam.right === cut.right;
+        });
+}
+
+const compactTarget = (duration: number) => Math.max(6, duration * .08);
+
+/** At 1×, even a perfect alternative must retain the union of all protected
+ * speech. Subtract the validator's endpoint tolerance before ruling it out. */
+export function compactCanSaveTime(duration: number, protectedSpans: Span[]): boolean {
+    let last = 0, minimum = 0;
+    for (const span of [...protectedSpans].sort((a, b) => a.start - b.start)) {
+        if (!Number.isFinite(span.start) || !Number.isFinite(span.end) || span.end < span.start) return true;
+        const end = span.end - .002;
+        minimum += Math.max(0, end - Math.max(last, span.start + .002));
+        last = Math.max(last, end);
+    }
+    return duration - minimum + .001 >= compactTarget(duration);
+}
+
 export function preferCompact(base: { duration: number; keep: Span[] }, alt: { duration: number; keep: Span[] }) {
     const saved = base.duration - alt.duration;
-    return saved >= Math.max(6, base.duration * .08) && alt.duration >= base.duration * .35 &&
+    return saved >= compactTarget(base.duration) && alt.duration >= base.duration * .35 &&
         joins(alt.keep).length <= Math.max(4, Math.ceil(alt.duration / 8));
+}
+
+/** Keep the complete conversation available for attribution, but don't bind
+ * public copy to a line a precision cut is explicitly required to remove. */
+export function precisionCitationFilter(clip: Span & { topicEditPlan?: {
+    sourceSha256: string; sourceStart: number; sourceEnd: number; ranges: (Span & { action: string })[];
+} }, sourceSha256: string) {
+    const plan = clip.topicEditPlan;
+    if (!plan || !sourceSha256 || plan.sourceSha256 !== sourceSha256 || Math.abs(plan.sourceStart - clip.start) > .002
+        || plan.sourceEnd > clip.end + .002 || !Array.isArray(plan.ranges) || !plan.ranges.some(row => row.action === 'drop')) return;
+    const keep = plan.ranges.filter(row => row.action === 'keep');
+    return (start: number, end: number) => keep.some(row => start >= row.start - .001 && end <= row.end + .001);
 }
 
 /** Scope the automatic edit to the fresh own-stream producer. Manual versions keep their own instructions. */

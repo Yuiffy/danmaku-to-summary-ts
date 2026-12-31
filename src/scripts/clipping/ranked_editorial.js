@@ -242,16 +242,18 @@ async function rankThenEdit(candidates, parsed, danmaku, info, config, rootConfi
             titleGuidance.set(candidate.index, { candidateIndex: candidate.index, ...memory.titleHints(taste) });
         }
     }
-    const batchSize = Math.max(1, Math.min(6, Number(config.ai.rankThenEdit?.detailBatchSize) || 3));
-    const groups = [];
-    for (let i = 0; i < picked.length; i += batchSize) groups.push(picked.slice(i, i + batchSize));
+    const batchSize = Math.max(1, Math.min(6, Math.floor(Number(config.ai.rankThenEdit?.detailBatchSize) || 3)));
+    const groups = require('./detailSchedule.ts').balancedDetails(picked, batchSize, parsed.segments,
+        require('./topic_edit_plan').contextSeconds(config));
     const slots = Math.max(1, Math.min(8, Number(config.ai.rankThenEdit?.detailConcurrency) || 3));
     const results = new Array(groups.length); let next = 0;
     const batches = new Array(groups.length);
+    const priority = group => Math.max(...group.map(candidate => candidate.globalSelection.score));
+    const queue = groups.map((_, i) => i).sort((a, b) => priority(groups[b]) - priority(groups[a]) || a - b);
     const queuedAt = performance.now();
     await Promise.all(Array.from({ length: Math.min(slots, groups.length) }, async () => {
         while (next < groups.length) {
-            const index = next++, group = groups[index];
+            const index = queue[next++], group = groups[index];
             const startedAt = performance.now();
             const local = { errors: [], requests: [] };
             const detailed = await refine(group, parsed, danmaku, info, { ...config, maxClips: group.length,
@@ -262,7 +264,7 @@ async function rankThenEdit(candidates, parsed, danmaku, info, config, rootConfi
                 globalSelection: selectedById.get(String(clip.candidateIndex)) }));
             batches[index] = { phase: `detail-${index + 1}`, candidateIds: group.map(c => c.index), accepted: detailed.length,
                 queuedMs: Math.round(startedAt - queuedAt), elapsedMs: Math.round(performance.now() - startedAt),
-                rejected: local.validation?.rejected || [], errors: local.errors };
+                edgeDrafts: local.edgeDrafts || 0, rejected: local.validation?.rejected || [], errors: local.errors };
             for (const candidate of group) {
                 if (!detailed.some(clip => String(clip.candidateIndex) === String(candidate.index))
                     && !batches[index].rejected.some(row => String(row.candidateIndex) === String(candidate.index))) {

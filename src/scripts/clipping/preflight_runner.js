@@ -102,7 +102,8 @@ async function prepareTopicGroup(group, evidence, config, rootConfig, source, di
     };
     if (options.retainedContext) fitContext();
     if (competitionPolicy.competitionGuardEnabled?.(source)) {
-        const io = options.competitionIO || { capture: (time, file) => require('./media_runtime').runFfmpeg([
+        const capture = require('./frameBatch.ts').serialFrameRunner(require('./media_runtime').runFfmpeg);
+        const io = options.competitionIO || { capture: (time, file) => capture([
             '-y', '-ss', String(time), '-i', source.mediaPath, '-frames:v', '1',
             '-vf', 'scale=min(1920\\,iw):-2', '-q:v', '2', file
         ], { ffmpegPath: rootConfig.ffmpegPath || 'ffmpeg', timeoutMs: 30000, threads: 2,

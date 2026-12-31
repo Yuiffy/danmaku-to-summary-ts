@@ -37,7 +37,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
-const fetch = require('node-fetch');
+const fetch = require('./model_fetch.ts')();
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const configLoader = require('./config-loader');
 const liveGenerationContext = require('./live_generation_context');
@@ -840,9 +840,7 @@ async function generateTextWithTuZi(prompt, options = {}) {
                 finishReason: finishReason || 'unknown',
                 apiModeRequested: apiMode,
                 apiModeUsed: apiMode,
-                promptTokens: promptUsage.promptTokens,
-                cachedTokens: promptUsage.cachedTokens,
-                cacheWriteTokens: promptUsage.cacheWriteTokens,
+                ...promptUsage,
                 ...sharedPromptCacheInfo,
                 ...getPromptCacheRequestDiagnostics(requestBody),
                 completionTokens: completionUsage.completionTokens,
@@ -1149,9 +1147,7 @@ async function generateTextWithDaiYu(prompt, options = {}) {
                 reasoningEffortReturned: data.reasoning?.effort || null,
                 responseModel: data.model || null,
                 finishReason: finishReason || 'unknown',
-                promptTokens: promptUsage.promptTokens,
-                cachedTokens: promptUsage.cachedTokens,
-                cacheWriteTokens: promptUsage.cacheWriteTokens,
+                ...promptUsage,
                 apiModeRequested,
                 apiModeUsed,
                 apiModeFallbackReason,
@@ -1236,7 +1232,7 @@ async function generateTextWithGemini(prompt, options = {}) {
             // 临时覆盖全局 fetch,强制让 SDK 走 node-fetch 并带上 agent 和 timeout
             originalFetch = global.fetch;
             global.fetch = (url, init) => {
-                return fetch(url, {
+                return require('node-fetch')(url, {
                     ...init,
                     agent: agent,
                     timeout: timeoutMs // node-fetch 支持 timeout 选项
@@ -1263,9 +1259,9 @@ async function generateTextWithGemini(prompt, options = {}) {
             geminiAttempt.requestStarted = true;
             const result = await model.generateContent(prompt);
             geminiResponse = await result.response;
+            require('./model_fetch.ts').gemini(geminiConfig.model, geminiResponse);
             return geminiResponse.text();
         })();
-
         const text = await Promise.race([apiPromise, timeoutPromise]);
 
         if (!text || text.trim().length === 0) {

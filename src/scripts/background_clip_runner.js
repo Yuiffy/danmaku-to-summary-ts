@@ -6,6 +6,13 @@ const ownStreamClipper = require('./own_stream_clipper');
 const streamActivities = require('./clipping/stream_activity_clipper');
 const streamGames = require('./clipping/stream_game_clipper');
 const backgroundClipQueue = require('./background_clip_queue');
+const { trackStage, createUsageReporter, withHighlightUsage } = require('./clipping/clipTelemetry.ts');
+const { isMainThread, workerData, parentPort } = require('node:worker_threads');
+
+function stageFailure(error) {
+    return { message: String(error?.message || error), code: error?.code, type: error?.type,
+        outcomeUnknown: error?.outcomeUnknown, attempts: error?.attempts?.map?.(({ httpStatus, outcomeUnknown }) => ({ httpStatus, outcomeUnknown })) };
+}
 
 const BACKGROUND_CLIPS_ARG = '--payload';
 const BACKGROUND_CLIP_QUEUE_WORKER_ARG = '--queue-worker';
@@ -79,7 +86,7 @@ async function deleteOriginalVideoAfterBackgroundClips(videoPathToDelete) {
     }
 }
 
-async function runBackgroundClipsFromPayload(payloadPath, heldStages) {
+async function runBackgroundClipsFromPayload(payloadPath, heldStages, execution = {}) {
     if (!payloadPath || !fs.existsSync(payloadPath)) {
         throw new Error(`background clip payload not found: ${payloadPath || ''}`);
     }
@@ -87,12 +94,16 @@ async function runBackgroundClipsFromPayload(payloadPath, heldStages) {
     const payload = JSON.parse(fs.readFileSync(payloadPath, 'utf8'));
     // Snapshot operator settings for each new recording job; all its stages share this config.
     configLoader.clearCache();
-    const runtimeConfig = configLoader.getConfig();
+    const runtimeConfig = execution.config || configLoader.getConfig();
+    const continuation = execution.archiveContinuation;
+    if (continuation && (payload.earlyCampaign || payload.activityOptions || typeof continuation.retainSource !== 'boolean')) {
+        throw new Error('Invalid archive continuation');
+    }
     const automatic = ownStreamClipper.getOwnStreamClipsConfig(runtimeConfig, payload.roomId).automaticPublication;
     const topicAutomatic = runtimeConfig.clipTopics?.automaticPublication?.mode === 'auto'
         && require('./workflow-runtime').loadWorkflow('clipping/publicationReview').publicationEnabled(
             require('./workflow-runtime').loadWorkflow('clipping/publicationReview').resolveTopicPublicationConfig(runtimeConfig), payload.roomId);
-    if (topicAutomatic || automatic?.mode === 'auto' && automatic.roomIds?.map(String).includes(String(payload.roomId))) {
+    if (continuation?.retainSource || topicAutomatic || automatic?.mode === 'auto' && automatic.roomIds?.map(String).includes(String(payload.roomId))) {
         // Asynchronous upload and pending human review both revalidate the original source.
         payload.videoPathToDelete = null;
     }
@@ -105,7 +116,10 @@ async function runBackgroundClipsFromPayload(payloadPath, heldStages) {
         if (next.status === 'completed') delete next.lastError;
         writeJsonAtomic(statePath, next);
     };
-    const stage = (name, run) => recovery.resumeStage(state, name, save, run, heldStages);
+    const report = createUsageReporter(payloadPath, writeJsonAtomic);
+    const stage = (name, run) => recovery.resumeStage(state, name, save,
+        () => trackStage(name, activity => writeJsonAtomic(`${payloadPath}.activity.json`, activity),
+            () => withHighlightUsage(name, payloadPath, payload, run), Date.now, report), heldStages);
     const restoreLogger = installBackgroundClipLogger(payload.logPath);
     try {
         if (state.status === 'completed') return;
@@ -115,7 +129,7 @@ async function runBackgroundClipsFromPayload(payloadPath, heldStages) {
         }
         const recordingJobs = require('./recording_clip_job.ts');
         const projectRoot = path.resolve(__dirname, '../..');
-        const recordingJob = recordingJobs.resolveRecordingClipJob(projectRoot, payload);
+        const recordingJob = !continuation && recordingJobs.resolveRecordingClipJob(projectRoot, payload);
         if (recordingJob) {
             // This source-scoped job replaces ordinary keyword/own stages and always retains evidence.
             payload.videoPathToDelete = null;
@@ -137,6 +151,10 @@ async function runBackgroundClipsFromPayload(payloadPath, heldStages) {
             console.log(`活动恢复: ${JSON.stringify(result)}`);
             state.status = 'completed'; save(state); return;
         }
+        if (continuation && (!Object.hasOwn(state.completed, 'topics')
+            || !Object.hasOwn(state.completed, 'own') && !continuation.ownFailure)) {
+            throw new Error('Missing completed highlight receipts for archive continuation');
+        }
         await stage('topics', () => generateTopicClipsForMedia(
             payload.originalMediaPath,
             payload.processedMediaPath,
@@ -147,6 +165,7 @@ async function runBackgroundClipsFromPayload(payloadPath, heldStages) {
         ));
         const failures = new Map();
         try {
+            if (continuation?.ownFailure) throw Object.assign(new Error(continuation.ownFailure.message), continuation.ownFailure);
             await stage('own', () => generateOwnStreamClipsForMedia(
                 payload.originalMediaPath,
                 payload.srtPath,
@@ -164,9 +183,16 @@ async function runBackgroundClipsFromPayload(payloadPath, heldStages) {
             console.warn(`岁己直播有趣切片失败，保留原始视频并继续后续流程: ${error.message}`);
         }
         // Complete ordinary highlights before the longer archive workflows.
+        if (execution.deferArchives && !continuation) {
+            state.status = 'archive_pending';
+            save(state);
+            return { archiveContinuation: { retainSource: !payload.videoPathToDelete,
+                ...(failures.has('own') ? { ownFailure: stageFailure(failures.get('own')) } : {}) }, config: runtimeConfig };
+        }
         const archiveLabel = kind => ({ songs: '歌切', games: '游戏完整切片', watch: '同步视听' }[kind]);
         await require('./workflow-runtime').loadWorkflow('clipping/activityStages').runArchiveStages(async (kind, reuseSummaryOnly) => {
                 const options = {
+                    config: runtimeConfig,
                     mediaPath: payload.originalMediaPath || payload.processedMediaPath,
                     srtPath: payload.srtPath, xmlPath: payload.xmlPath,
                     fullLiveContextPath: payload.fullLiveContextPath || null,
@@ -209,10 +235,22 @@ async function runBackgroundClipQueueWorker({ keepAlive = process.argv.includes(
     if (keepAlive) require('./background_clip_environment.ts').assertClipWorkerEnvironment(env);
     const config = configLoader.getConfig();
     const queueConfig = getBackgroundClipQueueConfig(config);
+    // A restart reloads current config as before. Never serialize credentials to a queue entry.
+    const snapshots = new Map();
     return backgroundClipQueue.runQueueWorker(
         queueConfig,
-        async entry => runBackgroundClipsFromPayload(entry.payloadPath, entry.attempts > 0 ? entry.heldStages : undefined),
-        { log: message => console.error(message), keepAlive }
+        async (entry, { deferArchives = false } = {}) => {
+            const result = await runBackgroundClipsFromPayload(entry.payloadPath, entry.attempts > 0 ? entry.heldStages : undefined,
+                { deferArchives, archiveContinuation: entry.archiveContinuation });
+            if (result?.archiveContinuation) snapshots.set(entry.jobId, result.config);
+            return result;
+        },
+        { log: message => console.error(message), keepAlive, archiveWorker: async entry => {
+            if (!entry.archiveContinuation) throw new Error('Missing archive continuation');
+            const snapshot = snapshots.get(entry.jobId);
+            snapshots.delete(entry.jobId);
+            await require('./background_clip_lanes.ts').runArchiveWorker(__filename, entry, snapshot);
+        } }
     );
 }
 
@@ -226,7 +264,15 @@ module.exports = {
     getBackgroundClipQueueConfig
 };
 
-if (require.main === module) {
+if (!isMainThread && workerData?.archive && require.main === module) {
+    const { entry, config } = workerData;
+    runBackgroundClipsFromPayload(entry.payloadPath, entry.attempts > 0 ? entry.heldStages : undefined,
+        { archiveContinuation: entry.archiveContinuation, config }).then(
+        () => parentPort.postMessage({ ok: true }),
+        error => parentPort.postMessage({ ok: false, message: error.message,
+            failures: error.stageErrors && [...error.stageErrors].map(([name, cause]) => [name, stageFailure(cause)]) })
+    );
+} else if (require.main === module) {
     (async () => {
         try {
             if (process.argv.includes(BACKGROUND_CLIP_QUEUE_WORKER_ARG)) {

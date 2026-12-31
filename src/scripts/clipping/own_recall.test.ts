@@ -1,4 +1,4 @@
-jest.mock('./python_bin', () => ({ resolvePythonBin: () => 'python' }));
+jest.mock('./python_bin', () => ({ resolvePythonBin: () => 'no-real-python-in-recall-tests' }));
 
 const selection = require('./own_selection');
 const own = require('../own_stream_clipper');
@@ -115,6 +115,7 @@ describe('own-stream recall preservation', () => {
       expect(manifest.clips).toHaveLength(1);
       expect(manifest.clips[0].metadataPath).toBe(result.output.metadataPath);
       expect(register).toHaveBeenCalledTimes(1);
+      expect(register.mock.calls[0][0]).toBe('no-real-python-in-recall-tests');
       expect(register.mock.calls[0][1]).toContain('--include-pending');
       expect(register.mock.calls[0][1]).not.toContain('enqueue');
       expect(generate).toHaveBeenCalledTimes(2);

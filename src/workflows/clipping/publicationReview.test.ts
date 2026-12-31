@@ -340,6 +340,27 @@ describe('ordinary own-stream automatic publication final review', () => {
         expect(io.request).not.toHaveBeenCalled();
     });
 
+    test('verified original speech still requires independent publication approval and binds its proof', async () => {
+        const artifact = makeArtifact(), io = makeIO();
+        artifact.window.duration = 7;
+        artifact.creativePlan = { workflow: 'creative', duration: 7, effects: [] };
+        artifact.audioQa = { version: 1, status: 'passed', issues: [], sampleRate: 16000, channels: 2, seconds: 7,
+            correlation: .9994, gain: .9988, originalGain: .9982, outsideErrorRms: .0024, peak: .95, dialogueBlocksChecked: 12,
+            effects: [], spedSpans: [], originalPcmSha256: 'a'.repeat(64), renderedPcmSha256: 'b'.repeat(64),
+            listeningPolicy: 'verified_original_v1', listeningReview: 'not_required' };
+        const approved = await reviewPublication(artifact, makeInput(), io);
+        expect(io.request).toHaveBeenCalledTimes(1);
+        expect(approved.publicationReview.technical.facts?.verifiedOriginalAudio).toEqual(artifact.audioQa);
+        expect(approved.publicationDecision.action).toBe('auto_queue');
+        artifact.window.duration = 8;
+        expect((await reviewPublication(artifact, makeInput(), io)).publicationReview.issues).toContain('audio_listening_review_pending');
+        artifact.window.duration = 7;
+        artifact.creativePlan.music = { id: 'mix' };
+        const held = await reviewPublication(artifact, makeInput(), io);
+        expect(held.publicationReview.issues).toContain('audio_listening_review_pending');
+        expect(io.request).toHaveBeenCalledTimes(1);
+    });
+
     test('passed signal QA does not discharge the observed pending human listening review', async () => {
         const artifact = makeArtifact(), io = makeIO();
         artifact.qaRequired = true;

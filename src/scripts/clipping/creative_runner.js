@@ -98,6 +98,8 @@ async function runCreativeEnhancement(baseline, context, dependencies) {
 
 async function runCreativeAttempt(baseline, context, dependencies) {
     const { config, info, parsed, danmaku, source, options, topic, clip, subtitleEvidence, execution } = context;
+    const automaticOwn = baseline.mode === 'own_stream_fun_review' && !options.planPath && !options.timingRecovery
+        && config.automaticPublication?.mode === 'auto' && config.automaticPublication.roomIds?.map(String).includes(String(info.roomId));
     const contentOnly = options.creativeContentOnly === true;
     const settings = config.enhancements, creativeOptions = { ...(clip.topicEditPlan
         ? { ...settings.creative, style: 'compact' } : settings.creative),
@@ -154,7 +156,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
     const withMedia = work => execution?.withMedia ? execution.withMedia(work) : work(null);
     const mediaConfig = profile => ({ ...config, ffmpegPath: options.ffmpegPath || config.ffmpegPath || 'ffmpeg',
         ffmpegThreads: profile?.ffmpegThreads ?? config.clipFfmpegThreads, resourcePeaks: baseline.processing?.resourcePeaks });
-    const { artifactDigests } = loadWorkflow('clipping/enhancement');
+    const { artifactDigests, decodeCreativeVideo } = loadWorkflow('clipping/enhancement');
     const finish = (result, status, reason) => ({ ...result,
         creativeResult: { version: 1, status, reason, elapsedMs: Date.now() - start, history },
         enhancement: { version: 1, workflow: 'creative', enabled: true, generationLogs: logs,
@@ -263,7 +265,15 @@ async function runCreativeAttempt(baseline, context, dependencies) {
             + (compact ? `按内容profile选择关键反应、接话、讲解步骤或视觉信息，密度=${profile.density}。常见重点为4–8秒；只有同一段连续表达确实需要时才延长至12秒，不要为了填满上限持续遮挡画面。中性/严肃/表演不凑固定数量。` : limits.variety ? '这是综艺精剪：完整故事通常选择铺垫后的首次笑点、升级、反问/自嘲和结尾回扣，约每30–45秒一个有内容依据的节点。长于两分钟时争取4–6处有明显收益的节拍，不只选重复讲同一句话的时刻。' : '')
             + '只返回 {"moments":[{"start":12,"end":14,"speechIds":["S1"],"reason":"中文具体理由"}]}。\n'
             + JSON.stringify({ profile, duration, copy: baseline.copy, speech, audience });
-        let momentDraft = await request('moments', 'moments', momentPrompt), moments;
+        // A content-only edit cannot consume moment-bound effects. Keep story and final QA.
+        let momentDraft = contentOnly ? { moments: [] } : await request('moments', 'moments', momentPrompt), moments;
+        if (automaticOwn && !contentOnly) {
+            const limited = require('./creativeReview.ts').limitVisualDuration(momentDraft, speech, duration, limits.maxEffectSeconds);
+            if (limited) {
+                history.push({ stage: 'visual_duration_limit', changes: limited.changes });
+                momentDraft = limited.draft;
+            }
+        }
         try { moments = validateMoments(momentDraft, speech, duration, limits); }
         catch (error) {
             if (!/spacing\/coverage budget/.test(error.message)) {
@@ -377,7 +387,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
         const visuals = [...visualPages, ...(assetSheet ? [assetSheet] : [])];
         const preferredLaugh = draft => options.creativeOriginalPace === true ? draft : rotateLaughter(draft, assets, settings.creative, moments, profile);
         const visualDraft = draft => preferredLaugh(operatorEffectFilter(draft, moments, chatByMoment));
-        let raw = contentOnly ? { effects: [] } : visualDraft(await request('visual-plan', 'effects', prompt, visuals)), plan;
+        let raw = !moments.length ? { effects: [] } : visualDraft(await request('visual-plan', 'effects', prompt, visuals)), plan;
         const { prepareCreativeDraft, shouldConvertAvatarZoom } = require('./creative_preflight');
         const validateDraft = draft => prepareCreativeDraft(draft, { moments, sourceId, duration, settings: limits, assets,
             resolution: sourceResolution, subtitleAss, subtitleStyle,
@@ -602,7 +612,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                     { ...mediaConfig(mediaProfile), creativePlan: checkedPlan, creativeSettings: limits, creativeAssets: assets,
                         burnSubtitles: true, twoStageSubtitleBurn: true, twoStageMode: 'copy', preserveCoverSource: false,
                         ...(radioDanmakuSettings ? { radioDanmaku: radioDanmakuSettings, xmlPath: options.creativeDanmakuXmlPath } : {}) })),
-                inspect: rendered => withMedia(async mediaProfile => {
+                inspect: (rendered, checkedPlan) => withMedia(async mediaProfile => {
                     if (!rendered.burnedSubtitles || rendered.creativeEffectsApplied !== plan.effects.length) throw new Error('Creative render did not apply the approved plan');
                     const mc = mediaConfig(mediaProfile);
                     const probe = await dependencies.probeMedia(mediaPath, topic.resolveFfprobePath(mc.ffmpegPath));
@@ -610,7 +620,8 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                     if (!video || !audio || !Number.isFinite(Number(probe.format?.duration)) || Math.abs(Number(probe.format.duration) - duration) > .5
                         || !Number.isFinite(Number(video.start_time)) || !Number.isFinite(Number(audio.start_time))
                         || Math.abs(Number(video.start_time) - Number(audio.start_time)) > .15) throw new Error('Creative duration/audio sync validation failed');
-                    await topic.runFfmpeg(['-v', 'error', '-xerror', '-i', mediaPath, '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'], mc);
+                    if (decodeCreativeVideo) await decodeCreativeVideo(checkedPlan, mediaPath, args => topic.runFfmpeg(args, mc));
+                    else await topic.runFfmpeg(['-v', 'error', '-xerror', '-i', mediaPath, '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'], mc);
                 }),
                 audit: checkedPlan => withMedia(async mediaProfile => {
                     const files = ['audio-original.pcm', 'audio-rendered.pcm'].map(file => path.join(scratch, file));
@@ -632,10 +643,14 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                                 '-vn', '-ar', '16000', '-ac', '2', '-f', 'f32le', files[index]], mediaConfig(mediaProfile));
                         const pcm = fs.readFileSync(files[1]);
                         const result = require('./creative_audio_audit').analyzeCreativeAudio(fs.readFileSync(files[0]), pcm, checkedPlan, assets, 16000, spedSpans);
+                        const comparison = loadWorkflow('clipping/editComparison');
                         if (timeline) {
-                            const comparison = require('../workflow-runtime').loadWorkflow('clipping/editComparison');
                             const cuts = comparison.joins(timeline.holds?.length ? reaction.reactionPieces(timeline) : timeline.keep);
                             result.seams = comparison.seamAudio(pcm, cuts);
+                        }
+                        if (automaticOwn && comparison.originalAudioVerified?.(checkedPlan, result)) {
+                            result.listeningReview = 'not_required';
+                            result.listeningPolicy = 'verified_original_v1';
                         }
                         // A failed comparison is only diagnosable with both tracks on disk; the PCM is
                         // deleted on success so a passing render leaves no multi-megabyte residue.
@@ -680,7 +695,9 @@ async function runCreativeAttempt(baseline, context, dependencies) {
             const outputStrips = await strips(outputFrames, `${qaPrefix}-strip`);
             // A visual plan may discard every proposed effect. Compare the full edit at matching source times.
             const qaSourceMap = plan.effects.length ? frameMap : qaTimes.map((time, index) => ({ id: `T1F${index}`, time, momentId: 'T1' }));
-            const qaSourceStrips = plan.effects.length ? sourceStrips : await strips(await capture(baseline.output.mediaPath,
+            // With no moments, the initial T1 strip already covers these exact three instants.
+            const sameStrip = !moments.length && qaTimes.length === frameMap.length && qaTimes.every((time, i) => frameMap[i].time === time);
+            const qaSourceStrips = plan.effects.length || sameStrip ? sourceStrips : await strips(await capture(baseline.output.mediaPath,
                 qaTimes.map(time => timelineTools.sourceTimeForOutput(time, timeline)), `${qaPrefix}-source`), `${qaPrefix}-source-strip`);
             const comparisons = [];
             const stripHeight = (await require('sharp')(qaSourceStrips[0]).metadata()).height;
@@ -743,7 +760,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                 + '检查贴纸是否挡脸/关键操作、字幕可读、特效是否误导语气或改变含义。'
                 + '贴纸必须贴着它要说明的人物或物体：飘在无关空景里、离人物头部有明显距离，都算错位，请指出并建议移除或改贴到人物头部侧上方。'
                 + '若有contextQuestion，CTX行是片头前情提要三帧；核对标为观众弹幕、与证据一致、可读且不挡主体和对白字幕，问答衔接完整。'
-                + '本轮只审画面和文字。音效技术校验由程序解码实际音轨后完成，audioQa提供原声相关性、长度、峰值及音效能量证据；听感另留人工复核。'
+                + '本轮只审画面和文字。音效技术校验由程序解码实际音轨后完成，audioQa提供原声相关性、长度、峰值及音效能量证据；不要用静帧推断听感。'
                 + 'timeline.holds是说完话后的后期短暂画面停顿，音轨对应段为静音后叠加笑声，不删字、不循环对白。按新的成片时间核对字幕和问答，不能把声明的短暂停顿误判为原录播卡顿。'
                 + 'timeline.speedWindows列出原片中被加速的区间、倍速和对应成片时间：这些段画面与原声同步加快，不是丢帧或音画不同步。'
                 + '加速区间是运营在 speed-plan 里逐段指定并已确认的编辑决定，本轮不要重新裁定这段该不该加速——画面里有交战、跑图或重复动作都属于运营要的节奏。'
@@ -752,8 +769,13 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                 + '不要要求静帧证明淡入淡出、侧链、音轨或听感，也不要因此将视觉restraint判失败；只在画面/语义不确定时拒绝。'
                 + 'appliedVisualRepairs是实际执行的可选效果撤销记录。plan.effects的现有字段才是本轮生效方案，reason保留原设计依据，可能描述已撤销的效果。'
                 + '不要因已明确撤销的效果未出现而判计划不符；仍须根据当前真实成片独立评估主体可辨识、内容完整及整体表达收益，若确实不足请说明实际缺陷。'
-                + (limits.variety ? '同时核对impact：是否有可感知且合乎情景的剪辑表达，仅几次轻微推近不算合格。贴纸是后期插图，不能当成主播实体或现场观众。' : '')
+                + (limits.variety ? (automaticOwn
+                    ? 'impact衡量剪辑表现力，允许符合内容的克制剪辑。仅觉得不够热闹、推近幅度小或偏好其他节奏，写在suggestions中，可将impact置为false，不写入issues，不影响approved。'
+                    : '同时核对impact：是否有可感知且合乎情景的剪辑表达，仅几次轻微推近不算合格。') + '贴纸是后期插图，不能当成主播实体或现场观众。' : '')
+                + (automaticOwn ? '遮挡、错贴、误导、关键文字不可读、效果缺失或断句仍须拒绝。滚动弹幕按整组时序判断，进出画面时边缘暂时裁切属正常，仅当整组始终读不到必要文字时报告。' : '')
                 + (noSticker && radioDanmakuSettings ? '本次效果类型由运营明确收窄（无贴图、无弹幕卡，弹幕交给通用弹幕层），放大/圆窗/音效的组合就是运营要的表达，不要因类型数量少判 impact 不足。' : '')
+                + (automaticOwn && !visualAttempt && !options.creativeChatInset
+                    ? '若拒绝且仅移除现有可选画面效果即可修复，在同一结果另附repairs数组，逐节点列出，例如[{"momentId":"M2","remove":["danmaku"],"reason":"卡片挡住额头"}]。仅可移除filter、sticker、zoom、faceInset、focusInset、danmaku。保持approved=false，保留issues，修复后重新审核。' : '')
                 + '返回 {"approved":true,"needsSourceExpansion":false,"checks":{"meaning":true,"focus":true,"subtitles":true,"restraint":true,"impact":true},"issues":[]}。若内容问题需要素材窗外的必要原话，approved=false、needsSourceExpansion=true，并在issues指出实际缺句，程序会扩窗重切。\n'
                 + (compact ? '按editorialProfile核对节奏、完整性和语气；不是每种素材都要喜剧效果。放大应在原头像、弹幕或关键点附近，不能搬到无关位置挡弹幕。关联贴图靠近主体但不挡脸/文字/操作。字幕可换行及移到主体旁边，不能盖住嘴部或裁出屏幕；保持原字号。圆形特写边框允许自然出屏，不能仅因圆圈不完整拒绝；关键眼睛/嘴/下巴仍须可见且无人工黑色补边。全屏细节放大时小圆窗mode=retain是保持原像素大小的人脸，不要求它产生放大效果。人物眼睛嘴部完整，文字放大不截断原话，教学步骤/连续表演不能被剪坏。' : '')
                 + '封面实际文字以copy.coverText为准；只核对程序压在封面上的标题大字是否与该字段逐字一致。封面底图取自直播画面，画面内原有的聊天、弹幕、礼物、广告、时间戳、字幕条等界面文字不是封面文案，不得据此判定subtitles失败，也不要转述或转写它们。需要报告差异时只引用图中实际可读的封面标题大字，不要根据猜读提出不存在的文案。'
@@ -770,12 +792,14 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                 return { ...restore('story_qa_rejected: ' + JSON.stringify(qa)), storyRepairRequest: qa };
             }
             if (qa.approved !== true || !['meaning', 'focus', 'subtitles', 'restraint'].every(key => qa.checks?.[key] === true)
-                || (limits.variety && qa.checks?.impact !== true)
+                || (limits.variety && qa.checks?.impact !== true && !(automaticOwn && qa.checks?.impact === false))
                 || !Array.isArray(qa.issues) || qa.issues.length) {
                 if (visualAttempt !== 0 || !Array.isArray(qa.issues) || !qa.issues.length) return restore('creative_qa_rejected: ' + JSON.stringify(qa));
                 let repair;
                 try {
-                    repair = await request('qa-repair', 'repairs',
+                    const suggested = automaticOwn && !options.creativeChatInset
+                        && require('./creativeReview.ts').reviewRemovals(qa, plan, raw);
+                    repair = suggested?.repair || await request('qa-repair', 'repairs',
                         '依据独立成片审核意见做最小修复，只允许移除造成问题的可选filter、sticker、zoom、faceInset、focusInset或danmaku。'
                         + (options.creativeChatInset === true
                             ? '本次运营明确要求保留人脸窗与真实聊天行放大；只有聊天行截断、遮住人脸或底部对白字幕时才删除focusInset，不能仅因聊天列被放大而删除。'
@@ -784,7 +808,7 @@ async function runCreativeAttempt(baseline, context, dependencies) {
                         + '保留其他有效效果；不能通过撤销这些可选视觉效果解决时返回空repairs。每个节点至多一项，返回'
                         + ' {"repairs":[{"momentId":"M1","remove":["filter"],"reason":"审核指出滤镜误导语气，恢复原色"}]}。\n'
                         + JSON.stringify({ qa, plan, speech, profile }), [...comparisonPages, current.output.coverPath]);
-                    raw = require('./creative_qa_repair').applyVisualQaRepair(raw, repair);
+                    raw = suggested?.raw || require('./creative_qa_repair').applyVisualQaRepair(raw, repair);
                 } catch (error) { throw new Error(`Visual repair failed; original QA: ${JSON.stringify(qa)}; repair error: ${error.message}`, { cause: error }); }
                 const repaired = validateDraft(raw);
                 for (const row of repaired.effects) {

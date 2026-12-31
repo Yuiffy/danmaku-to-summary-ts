@@ -15,13 +15,14 @@ function requestStage(config, budget, info, phase, prompt, images = []) {
     const generator = require('../ai_text_generator');
     const accounting = { ...budget, ledgerPath: typeof budget?.ledgerPath === 'string'
         ? path.resolve(__dirname, '../../..', budget.ledgerPath) : '' };
-    return loadWorkflow('clipping/stage').runStage(config, accounting, {
+    return require('./clipTelemetry.ts').trackRequest(phase, () => loadWorkflow('ai/usage').withUsagePhase(phase,
+        () => loadWorkflow('clipping/stage').runStage(config, accounting, {
         stage: phase, roomId: String(info.roomId || ''), sessionId: info.sessionId || info.selectionCacheDirectory || info.recordedAt,
         outputContract: info.outputContract || require('../text/generated_output').stageOutputContract(phase),
         responseDiagnosticsDirectory: info.selectionCacheDirectory ? path.join(info.selectionCacheDirectory, 'rejected-responses') : undefined,
         split: info.evaluationSplit || 'screening'
     }, prompt, images, (provider, text, options) => provider === 'daiYu'
-        ? generator.generateTextWithDaiYu(text, options) : generator.generateTextWithTuZi(text, options));
+        ? generator.generateTextWithDaiYu(text, options) : generator.generateTextWithTuZi(text, options))));
 }
 
 function probeMedia(file, ffprobe) {
@@ -173,10 +174,11 @@ async function enhance(metadata, { config, info, parsed, danmaku, source, option
         }),
         inspectPauses: (artifact, pauses) => withMedia(async profile => {
             const frames = [], activeConfig = { ...mediaConfig, ...(profile ? { ffmpegThreads: profile.ffmpegThreads } : {}) };
+            const capture = require('./frameBatch.ts').serialFrameRunner(topic.runFfmpeg, pauses.length * 3);
             for (const [index, pause] of pauses.entries()) {
                 for (const [order, sourceTime] of [pause.start - .3, (pause.start + pause.end) / 2, pause.end + .3].entries()) {
                     const file = path.join(scratch, `pause-${index}-${order}.jpg`);
-                    await topic.runFfmpeg(['-y', '-ss', String(Math.max(0, sourceTime - metadata.window.start)), '-i', artifact.output.mediaPath,
+                    await capture(['-y', '-ss', String(Math.max(0, sourceTime - metadata.window.start)), '-i', artifact.output.mediaPath,
                         '-frames:v', '1', '-vf', 'scale=960:-2', file], activeConfig);
                     frames.push(file);
                 }
@@ -213,9 +215,10 @@ async function enhance(metadata, { config, info, parsed, danmaku, source, option
                 const joins = artifact.editPlan.keep.slice(0, -1).map(span => (offset += span.end - span.start));
                 frameTimes = [expected * .1, expected * .9, ...joins.flatMap(time => [Math.max(0, time - .2), Math.min(expected - .05, time + .2)])];
             }
+            const capture = require('./frameBatch.ts').serialFrameRunner(topic.runFfmpeg, frameTimes.length);
             for (const [index, time] of frameTimes.entries()) {
                 const file = path.join(scratch, `qa-${inspection}-${index}.jpg`);
-                await topic.runFfmpeg(['-y', '-ss', String(time), '-i', artifact.output.mediaPath,
+                await capture(['-y', '-ss', String(time), '-i', artifact.output.mediaPath,
                     '-frames:v', '1', '-vf', 'scale=960:-2', file], activeConfig);
                 frames.push(file);
             }

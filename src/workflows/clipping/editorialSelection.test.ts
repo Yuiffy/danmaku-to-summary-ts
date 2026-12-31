@@ -91,10 +91,72 @@ test('precision quota selects the three best eligible baselines, preserving revi
     expect(results[1]).toBe(artifacts[1]);
     expect(results.slice(2).every(row => row.style === 'precision')).toBe(true);
 });
+
+test('two precision jobs start by priority, free slots refill immediately, review IDs and failures stay local', async () => {
+    const f = fixture(), saved: number[] = [], started: number[] = [];
+    const rows = [90, 99, 97, 96, 95].map((score, index) => ({ ...f.artifact, index, publication: { score } }));
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const result = await applyEditorialChoices(rows,
+        { enabled: true, mode: 'precision', precisionConcurrency: 2, precisionMaxClips: 3, requirePrecision: true }, {
+            ...f.io, precision: async row => {
+                started.push(row.index);
+                if (row.index === 1) await slow;
+                if (row.index === 2) throw new Error('clip-specific failure');
+                if (row.index === 3) release();
+                return { ...row, creativeResult: { status: 'edited' } };
+            },
+            save: async row => { saved.push(row.index); }
+        });
+    expect(started).toEqual([1, 2, 3]);
+    expect(saved[0]).toBe(2);
+    expect(saved.slice().sort()).toEqual([0, 1, 2, 3, 4]);
+    expect(result.map(row => row.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(result.map(row => row.uploadReady)).toEqual([false, true, false, true, false]);
+    expect(result[2].editorialStyle.failure).toBe('clip-specific failure');
+});
+
+test('a failed metadata write drains other active precision work before returning an error', async () => {
+    const f = fixture(), finished: number[] = [];
+    const rows = [0, 1, 2].map(index => ({ ...f.artifact, index }));
+    await expect(applyEditorialChoices(rows, { enabled: true, mode: 'precision', precisionConcurrency: 2 }, {
+        ...f.io, save: async row => {
+            if (row.index === 0) throw new Error('write failed');
+            await new Promise(resolve => setImmediate(resolve));
+            finished.push(row.index);
+        }
+    })).rejects.toThrow('write failed');
+    expect(finished).toEqual([1]);
+    expect(f.io.precision).toHaveBeenCalledTimes(2);
+});
+
+test.each([0, 1.5, 4])('rejects invalid precision concurrency %s before any work', async precisionConcurrency => {
+    const f = fixture();
+    await expect(applyEditorialChoices([f.artifact], { enabled: true, mode: 'precision', precisionConcurrency }, f.io))
+        .rejects.toThrow('precisionConcurrency');
+    expect(f.io.precision).not.toHaveBeenCalled();
+});
 test('automatic precision can reference an actual preceding question but cannot invent or duplicate one', () => {
     const c = { ...candidate, precedingAudience: [{ time: 90.12, text: '喜欢什么题材？' }] };
     const row = { id: 1, style: 'precision', reason: '补提问再接回答', contextDanmakuAt: 90.12 };
     expect(parseStyleChoices(JSON.stringify({ choices: [row] }), [c])[0].contextDanmakuAt).toBe(90.12);
     for (const change of [{ contextDanmakuAt: 90.5 }, { style: 'ordinary' }])
         expect(() => parseStyleChoices(JSON.stringify({ choices: [{ ...row, ...change }] }), [c])).toThrow(/Context/);
+});
+
+test('partial recovery reserves consumed precision slots and never reprocesses a prior final', async () => {
+    const f = fixture(), seen: number[] = [];
+    const rows = [94, 97, 99, 95].map((score, index) => ({
+        ...f.artifact, index, publication: { score }, preRenderHold: index === 3
+    }));
+    const results = await applyEditorialChoices(rows,
+        { enabled: true, mode: 'precision', precisionMaxClips: 2, requirePrecision: true }, {
+            ...f.io, priorStyle: row => row.index === 0 ? 'precision' : undefined,
+            finalize: async row => { seen.push(row.index); return { ...row, finalized: true }; }
+        });
+    expect(results[0]).toBe(rows[0]);
+    expect(f.io.precision.mock.calls.map(([row]) => row.index)).toEqual([2]);
+    expect(seen.sort()).toEqual([1, 2, 3]);
+    expect(results[1]).toMatchObject({ uploadReady: false, finalized: true });
+    expect(results[3]).toMatchObject({ preRenderHold: true, finalized: true });
 });

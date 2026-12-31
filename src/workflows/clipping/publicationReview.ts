@@ -1,4 +1,5 @@
 import { SPEAKER_IDENTITY_RULE, voiceOnlyCopyIssues } from './speakerIdentity';
+import { originalAudioVerified } from './editComparison';
 import { parseModelJson } from '../text/json';
 import { EDITORIAL_REVIEW_RULE } from './editorialEvidence';
 import type { Artifact } from './enhancement';
@@ -48,7 +49,7 @@ export interface PublicationInspection {
 export interface PublicationIO {
     inspect(artifact: Artifact): Promise<PublicationInspection>;
     snapshot(artifact: Artifact): Promise<PublicationSnapshot>;
-    request(prompt: string, images: string[]): Promise<string>;
+    request(prompt: string, images: string[], facts?: PublicationInspection['facts']): Promise<string>;
 }
 const CHECKS = ['content', 'attribution', 'subtitles', 'visuals', 'policy'] as const;
 export type PublicationChecks = Record<typeof CHECKS[number], boolean>;
@@ -270,7 +271,10 @@ function preflight(artifact: Artifact, input: PublicationInput): string[] {
     if (artifact.storyRepairRequest) issues.push('story_repair_pending');
     if (artifact.audioQa) {
         if (artifact.audioQa.status !== 'passed' || artifact.audioQa.issues?.length) issues.push('audio_qa_not_passed');
-        if (artifact.audioQa.listeningReview && !['passed', 'not_required'].includes(artifact.audioQa.listeningReview)) {
+        if (artifact.audioQa.listeningReview && !['passed', 'not_required'].includes(artifact.audioQa.listeningReview)
+            || artifact.audioQa.listeningReview === 'not_required' && artifact.audioQa.listeningPolicy === 'verified_original_v1'
+                && (artifact.creativePlan?.duration !== artifact.window?.duration
+                    || !originalAudioVerified(artifact.creativePlan, artifact.audioQa))) {
             issues.push('audio_listening_review_pending');
         }
     }
@@ -442,12 +446,15 @@ export async function reviewPublication(artifact: Artifact, input: PublicationIn
         const inspection = await io.inspect(artifact);
         if (!inspection || typeof inspection.passed !== 'boolean' || !strings(inspection.issues)) return finish('unavailable', ['invalid_technical_review']);
         technical = { passed: inspection.passed && !inspection.issues.length, issues: inspection.issues, ...(inspection.facts ? { facts: inspection.facts } : {}) };
+        if (artifact.audioQa?.listeningReview === 'not_required' && artifact.audioQa.listeningPolicy === 'verified_original_v1') {
+            technical.facts = { ...technical.facts, verifiedOriginalAudio: JSON.parse(JSON.stringify(artifact.audioQa)) };
+        }
         if (!technical.passed) return finish('needs_review', inspection.issues.length ? inspection.issues : ['technical_review_not_passed']);
         if (!Array.isArray(inspection.frames) || inspection.frames.length < 2
             || inspection.frames.some(frame => typeof frame !== 'string' || !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/u.test(frame))) {
             return finish('unavailable', ['missing_actual_cover_or_video_frames']);
         }
-        const result = parsePublicationReview(await io.request(reviewPrompt(artifact, input, inspection), inspection.frames));
+        const result = parsePublicationReview(await io.request(reviewPrompt(artifact, input, inspection), inspection.frames, inspection.facts));
         checks = result.checks;
         resolutions = result.resolvedGroundingIssues;
         subtitleResolutions = result.resolvedSubtitleAdvisories || [];

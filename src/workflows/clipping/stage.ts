@@ -3,6 +3,8 @@ import * as path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { normalizeOpenAIReasoningEffort, validateImageInputs } from '../text/requests';
 import { RetryPolicy, resolveRetryPolicy, retryReason, retryDelay } from '../text/retry';
+import { mediaUsage } from '../ai/usage';
+import { estimateRequest } from '../ai/usagePricing';
 
 export interface StagePrice {
     confirmed: boolean; version: string; inputCnyPerMillion: number;
@@ -86,7 +88,9 @@ async function updateLedger<T>(config: BudgetConfig, update: (ledger: Ledger) =>
             || ledger.rows.some(row => (!finite(row.chargedCny) && !(row.accountingMode === 'log_only' && row.chargedCny === null))
                 || (!finite(row.reservedCny) && !(row.accountingMode === 'log_only' && row.reservedCny === null)))) throw new Error('Invalid budget ledger');
         const result = update(ledger);
-        fs.writeFileSync(temporary, JSON.stringify(ledger, null, 2) + '\n', 'utf8');
+        // Each reservation and settlement rewrites the shared ledger while the
+        // cross-worker lock is held. Avoid formatting every historical row twice.
+        fs.writeFileSync(temporary, JSON.stringify(ledger) + '\n', 'utf8');
         fs.renameSync(temporary, config.ledgerPath);
         return result;
     } finally {
@@ -201,11 +205,13 @@ async function runStageAttempt(config: StageConfig, budget: BudgetConfig, contex
     const cost = reconciliationRequired || last.usageFinal === false || last.outcomeUnknown === true ? null : calculateCost(usage, config.price);
     const usageUnknown = !finite(usage?.input_tokens ?? usage?.prompt_tokens)
         || !finite(usage?.output_tokens ?? usage?.completion_tokens) || last.usageFinal === false || last.outcomeUnknown === true;
+    const estimate = estimateRequest({ ...mediaUsage(usage || {}), model: config.model,
+        usageUnknown: usageUnknown || reconciliationRequired });
     await updateLedger(budget, ledger => {
         const current = ledger.rows.find(item => item.id === row.id);
         if (!current || current.status !== 'reserved') throw new Error('Missing budget reservation');
         Object.assign(current, { status: failure ? 'failure' : 'success', elapsedMs: Date.now() - started,
-            rawUsage: usage, costCny: cost, chargedCny: cost ?? reservation, usageUnknown,
+            rawUsage: usage, costCny: cost, chargedCny: cost ?? reservation, usageUnknown, ...estimate,
             costUnknown: cost === null,
             costUnknownReason: cost !== null ? null : reconciliationRequired ? 'unverified_routing'
                 : usageUnknown ? 'unknown_or_nonfinal_usage' : 'unconfirmed_price',
@@ -221,6 +227,6 @@ async function runStageAttempt(config: StageConfig, budget: BudgetConfig, contex
         throw failure;
     }
     return { ...result!, meta: { ...result!.meta, ledgerId: row.id, accountingMode: row.accountingMode,
-        costCny: cost, costUnknown: cost === null, usageUnknown, elapsedMs: Date.now() - started,
+        costCny: cost, costUnknown: cost === null, usageUnknown, ...estimate, elapsedMs: Date.now() - started,
         usage } };
 }

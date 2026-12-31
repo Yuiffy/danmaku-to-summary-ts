@@ -4,7 +4,9 @@ const path = require('path');
 const { writeJsonAtomic } = require('./candidate_subtitles');
 const { createClipResourceAdaptiveScheduler } = require('./resource_scheduler');
 const { createIncrementalRender } = require('./incremental_render');
-const { runClipPipeline, createClipPipeline } = require('./clip_pipeline');
+const { runClipPipeline, createClipPipeline, createLimiter } = require('./clip_pipeline');
+const { trackStep } = require('./clipTelemetry.ts');
+const { checkCampaign, openDelivery } = require('./own_delivery');
 
 async function produceOwnClips(context, hooks) {
     const { options, config, rootConfig, parsed, danmaku, evidence, info, outputRoot, diagnostics, metadata } = context;
@@ -16,6 +18,7 @@ async function produceOwnClips(context, hooks) {
     const source = { mediaPath: options.mediaPath, srtPath: options.srtPath, xmlPath: options.xmlPath || null };
     metadata.source = source;
     const reservedWindows = context.clips.map(clip => ({ clip, start: clip.start, end: clip.end }));
+    const recheck = require('./editorial_styles').windowRecheck('own', context);
     const sourceReview = batch => require('../workflow-runtime').loadWorkflow('clipping/ownSourceReview').reviewOwnSourceCandidates(batch, {
         enabled: config.attribution?.sourceReviewBeforeRender === true && (config.attribution.roomIds || []).map(String).includes(String(info.roomId)),
         roomId: info.roomId, streamerName: info.streamerName || metadata.streamerName, sourceSha256: evidence.sourceSha256,
@@ -47,8 +50,11 @@ async function produceOwnClips(context, hooks) {
                 throw new Error('切前新窗口人物复核未通过');
             }
             checkOverlap(reviewed);
+            const coverage = await recheck?.({ ...original, source, window: { start: original.start, end: original.end } },
+                { start: reviewed.start, end: reviewed.end }, reviewed.title);
+            checkOverlap(reviewed);
             Object.assign(reservation, { start: reviewed.start, end: reviewed.end });
-            return { ...reviewed, attributionRequired: true, ...(original.qaRequired ? {qaRequired:true} : {}) };
+            return { ...reviewed, ...coverage, attributionRequired: true, ...(original.qaRequired ? {qaRequired:true} : {}) };
         },
         request: hooks.sourceReviewRequest || ((prompt, phase, validate) => require('./selection_request').requestSelectionText(prompt,
             { primaryModel: config.attribution?.model || config.ai?.model, reasoningEffort: config.attribution?.reasoningEffort || 'high',
@@ -78,7 +84,29 @@ async function produceOwnClips(context, hooks) {
             ...(experiment?.summary ? { precisionExperiment: experiment.summary } : {}),
             ...(parsed.participantContext ? { participantContext: parsed.participantContext } : {}), clips: current });
     };
-    const scheduler = createClipResourceAdaptiveScheduler({ ownConfig: config, rootConfig });
+    const adaptive = createClipResourceAdaptiveScheduler({ ownConfig: config, rootConfig });
+    const fixed = createLimiter(config.clipConcurrency || 1);
+    const scheduler = adaptive.enabled ? adaptive : { enabled: true, maxConcurrency: config.clipConcurrency || 1,
+        acquire: async () => ({ ...await fixed.acquire(), profile: adaptive.getProfile() }) };
+    const boundaryTools = {
+        replan: (window, feedback) => hooks.replan({ index: 1, ...window,
+            globalSelection: { reason: feedback.originalCopy.title } }, feedback),
+        render: async (clip, original) => {
+            const [reviewed] = await sourceReview(await hooks.review([clip]));
+            if (!reviewed || reviewed.publicCopyPending || reviewed.preRenderHold || reviewed.sourceReview?.status === 'needs_review') {
+                throw new Error('Boundary revision failed source or actor review');
+            }
+            if (!require('../../core/media/RecordingCoverage.ts').filterCampaignCoverage([reviewed], options.mediaPath).length) {
+                throw new Error('Boundary revision overlaps an already processed campaign source');
+            }
+            const directory = path.join(outputRoot, 'automatic_boundary_revisions', require('crypto').randomUUID());
+            fs.mkdirSync(directory, { recursive: true });
+            const lease = await scheduler.acquire();
+            try { return await hooks.render(reviewed, original.window.index - 1,
+                { profile: lease.profile, deferEnhancement: true, outputRoot: directory }); }
+            finally { lease.release(); }
+        }
+    };
     const stylesEnabled = config.editorialStyles?.enabled === true;
     const prepare = (batch, settings) => stylesEnabled ? { clips: batch.map(clip => ({ ...clip, precisionExperiment: undefined })) } : hooks.prepare(batch, settings);
     const enhancementsEnabled = !stylesEnabled && require('./enhancement_runner').enhancementEnabled(config.enhancements, info.roomId);
@@ -92,15 +120,47 @@ async function produceOwnClips(context, hooks) {
         } };
     const streaming = config.streamReviewRendering === true && !options.planOnly
         && (!enhancementsEnabled || config.enhancements.workflow === 'pacing' || creative);
+    const styleConfig = config.editorialStyles?.mode === 'precision' && !options.planPath
+        ? { ...config, editorialStyles: { ...config.editorialStyles, precisionMaxClips: config.precisionMaxClips } } : config;
+    const styles = styleConfig.editorialStyles;
+    // Only independent choices can start before all baselines exist. A binding
+    // score-based quota still needs the complete set of eligible artifacts.
+    const progressive = streaming && !options.planPath && !options.timingRecovery && !creative;
+    const independent = progressive && (!stylesEnabled || styles.precisionMaxClips === undefined || clips.length <= styles.precisionMaxClips);
+    const precisionLimit = progressive && !independent && styles.mode === 'precision'
+        && require('../workflow-runtime').loadWorkflow('clipping/editorialSelection').eligibleForStyle
+        ? styles.precisionMaxClips : undefined;
+    const automatic = context.publication?.runtime.automaticContextEnabled?.({
+            config: context.publication.automatic, roomId: String(info.roomId)
+        });
+    const delivery = (independent || precisionLimit) && (automatic || !context.publication && options.incrementalRegistration)
+        && clips.length && options.registerUpload !== false && !options.selectedIndices
+        ? openDelivery(context, { scheduler, boundaryTools, source, reservedWindows, precisionLimit }) : null;
+    const styleSlots = createLimiter(styles?.mode === 'precision' ? styles.precisionConcurrency ?? 1 : 1);
+    const finishBaseline = async (row, reviewed, index) => {
+        let current = row;
+        if (stylesEnabled && row.uploadReady) {
+            const lease = await styleSlots.acquire();
+            try {
+                [current] = await trackStep('precision', () => require('./editorial_styles').applyStyles([row],
+                    { ...context, scheduler, recheck, config: styleConfig, clips: reviewed }), { index: index + 1 });
+            } finally { lease.release(); }
+        }
+        return delivery ? delivery.review(current) : current;
+    };
     let started = new Date();
     if (streaming) {
         const pacingScanBudget = { remainingSeconds: config.enhancements?.pacing?.maxScannedSeconds || 120 };
         const incremental = createIncrementalRender({ outputRoot, source, config, initialClips: clips, pipelineOptions, label: base || 'PLAN',
+            restored: delivery?.restored,
+            onReady: independent && (stylesEnabled || delivery) ? finishBaseline : undefined,
             // Global creative selection happens after ordinary baselines, never in each review batch.
             prepare: batch => creative ? { clips: batch.map(clip => ({ ...clip, precisionExperiment: undefined })) }
                 : prepare(batch, { ...options, pacingScanBudget }),
-            render: (clip, index, execution) => hooks.render(clip, index, { ...execution, deferEnhancement: creative || stylesEnabled }) });
+            render: (clip, index, execution) => trackStep('baseline',
+                () => hooks.render(clip, index, { ...execution, deferEnhancement: creative || stylesEnabled }), { index: index + 1 }) });
         metadata.progressPath = incremental.progressPath;
+        if (delivery) metadata.deliveryStartedAt = incremental.startedAt;
         savePlan(clips.map(clip => ({ ...clip, publicCopyPending: true, uploadReady: false })), 'reviewing');
         let reviewError;
         try { await hooks.review(clips, { onBatchReviewed: async items => {
@@ -126,14 +186,16 @@ async function produceOwnClips(context, hooks) {
                 savePlan(clips, 'precision_pending');
                 await hooks.ordinaryReady?.(results.filter(result => !result.precisionExperiment?.selected));
                 const pipeline = createClipPipeline(pipelineOptions);
-                for (const baseline of selected) {
+                const completed = await Promise.allSettled(selected.map(async baseline => {
                     const index = baseline.window.index - 1;
                     const enhanced = await pipeline.submit(execution => hooks.enhance(baseline, clips[index], index, execution), index);
                     const result = enhanced || { ...baseline, precisionExperiment: { ...baseline.precisionExperiment, selected: false, attempted: true },
                         creativeResult: { status: 'kept_original', reason: '精切任务异常，保留已完成的普通版' } };
                     writeJsonAtomic(result.output.metadataPath, result);
                     results[index] = result;
-                }
+                }));
+                const failure = completed.find(row => row.status === 'rejected');
+                if (failure) throw failure.reason;
                 metadata.precisionDelivery.phase = 'precision_complete';
             }
         } else if (produced.summaries.length) {
@@ -168,15 +230,13 @@ async function produceOwnClips(context, hooks) {
                 stylesEnabled ? { ...execution, deferEnhancement: true } : execution)), pipelineOptions);
         }
     }
-    if (stylesEnabled && !options.planOnly) {
-        const styleConfig = config.editorialStyles.mode === 'precision' && !options.planPath
-            ? { ...config, editorialStyles: { ...config.editorialStyles, precisionMaxClips: config.precisionMaxClips } } : config;
-        results = await require('./editorial_styles').applyStyles(results, { ...context, config: styleConfig, clips });
+    if (stylesEnabled && !options.planOnly && !independent) {
+        results = await require('./editorial_styles').applyStyles(results, {
+            ...context, config: styleConfig, clips, scheduler, recheck, quotaDelivery: delivery
+        });
     }
     for (const result of results) {
-        if (!require('../../core/media/RecordingCoverage.ts').filterCampaignCoverage([result.window], options.mediaPath).length) {
-            throw new Error('成片范围进入已处理的活动录像，保留供复核');
-        }
+        checkCampaign(result, options.mediaPath);
     }
     if (experiment?.summary) metadata.precisionExperiment = experiment.summary;
     if (options.planOnly) {
@@ -187,25 +247,6 @@ async function produceOwnClips(context, hooks) {
         metadata.processingStats = { ...hooks.stats(results, ended - started, started.toISOString(), ended.toISOString()),
             overlapsAttributionReview: streaming };
     }
-    const boundaryTools = {
-        replan: (window, feedback) => hooks.replan({ index: 1, ...window,
-            globalSelection: { reason: feedback.originalCopy.title } }, feedback),
-        render: async (clip, original) => {
-            const [reviewed] = await sourceReview(await hooks.review([clip]));
-            if (!reviewed || reviewed.publicCopyPending || reviewed.preRenderHold || reviewed.sourceReview?.status === 'needs_review') {
-                throw new Error('Boundary revision failed source or actor review');
-            }
-            if (!require('../../core/media/RecordingCoverage.ts').filterCampaignCoverage([reviewed], options.mediaPath).length) {
-                throw new Error('Boundary revision overlaps an already processed campaign source');
-            }
-            const directory = path.join(outputRoot, 'automatic_boundary_revisions', require('crypto').randomUUID());
-            fs.mkdirSync(directory, { recursive: true });
-            const lease = await scheduler.acquire();
-            try { return await hooks.render(reviewed, original.window.index - 1,
-                { profile: lease.profile, deferEnhancement: true, outputRoot: directory }); }
-            finally { lease.release(); }
-        }
-    };
-    return { clips, results, planPath, reviewPath, boundaryTools };
+    return { clips, results, planPath, reviewPath, boundaryTools, delivery };
 }
 module.exports = { produceOwnClips };

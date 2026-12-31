@@ -126,3 +126,82 @@ test('persistent boundary rejection stops after two repairs without returning th
         expect(diagnostics.validation.rejected[0].end).toBe(10);
     } finally { generate.mockRestore(); }
 });
+
+test('an exact adjacent closing cue skips rewriting the whole copy, never the fresh independent review', async () => {
+    const parsed = { segments: [{ start: 0, end: 10, text: '起因' }, { start: 20, end: 30, text: '真正结尾' },
+        { start: 50, end: 60, text: '下一话题' }] };
+    const answer = row => ({ text: JSON.stringify({ clips: [row] }), meta: {} });
+    const generate = jest.spyOn(generator, 'generateTextWithDaiYu')
+        .mockResolvedValueOnce(answer(clip(7, 'G1', 'G1', plan('G1', 'G1', 'G2'))))
+        .mockResolvedValueOnce(answer({ candidateIndex: 7, approved: false, issues: ['遗漏回答'], requiredEndCueId: 'G2',
+            suggestedEdges: { startCueId: 'G1', endCueId: 'G2', closingReason: '回答后转入下一话题' } }))
+        .mockResolvedValueOnce(answer({ candidateIndex: 7, approved: true, issues: [], requiredEndCueId: '' }));
+    try {
+        const diagnostics: any = { requests: [], errors: [] };
+        const result = await own.refineCandidatesWithAI([{ index: 7, start: 0, end: 10 }], parsed, [], {},
+            own.getOwnStreamClipsConfig({}), { ai: { text: { provider: 'daiYu' } } }, diagnostics, '主播', { selectedOnly: true });
+        expect(diagnostics.edgeDrafts).toBe(1);
+        expect(generate).toHaveBeenCalledTimes(3);
+        expect(generate.mock.calls[2][1].requestPhase).toMatch(/boundary-review$/);
+        expect(result).toHaveLength(1);
+        expect(result[0].end).toBeGreaterThanOrEqual(30);
+        expect(diagnostics.errors).toEqual([]);
+    } finally { generate.mockRestore(); }
+});
+
+test('a small revision after a full rewrite also uses the independent reviewer instead of another full rewrite', async () => {
+    const parsed = { segments: [{ start: 0, end: 10, text: '起因' }, { start: 20, end: 30, text: '第一次解释' },
+        { start: 40, end: 50, text: '纠正后的结论' }, { start: 70, end: 80, text: '换题' }] };
+    const answer = row => ({ text: JSON.stringify({ clips: [row] }), meta: {} });
+    const generate = jest.spyOn(generator, 'generateTextWithDaiYu')
+        .mockResolvedValueOnce(answer(clip(7, 'G1', 'G1', plan('G1', 'G1', 'G2'))))
+        .mockResolvedValueOnce(answer({ candidateIndex: 7, approved: false, issues: ['漏了关键解释'], requiredEndCueId: 'G2' }))
+        .mockResolvedValueOnce(answer(clip(7, 'G1', 'G2', plan('G1', 'G2', 'G3'))))
+        .mockResolvedValueOnce(answer({ candidateIndex: 7, approved: false, issues: ['漏了自纠'], requiredEndCueId: 'G3',
+            suggestedEdges: { startCueId: 'G1', endCueId: 'G3', closingReason: '纠正后才收束' } }))
+        .mockResolvedValueOnce(answer({ candidateIndex: 7, approved: true, issues: [], requiredEndCueId: '' }));
+    try {
+        const diagnostics: any = { requests: [], errors: [] };
+        const result = await own.refineCandidatesWithAI([{ index: 7, start: 0, end: 10 }], parsed, [], {},
+            own.getOwnStreamClipsConfig({}), { ai: { text: { provider: 'daiYu' } } }, diagnostics, '主播', { selectedOnly: true });
+        expect(generate).toHaveBeenCalledTimes(5);
+        expect(generate.mock.calls[2][0]).toContain('漏了关键解释');
+        expect(generate.mock.calls[4][1].requestPhase).toMatch(/boundary-review$/);
+        expect(result[0].end).toBeGreaterThanOrEqual(50);
+        expect(diagnostics.edgeDrafts).toBe(1);
+    } finally { generate.mockRestore(); }
+});
+
+test('an approved detail review reaches peer search without a second editorial model request', async () => {
+    const fs = require('fs/promises'), path = require('path');
+    const root = await fs.mkdtemp(path.join(require('os').tmpdir(), 'detail-coverage-'));
+    const sourceSrt = path.join(root, 'original.srt');
+    const segments = [{ start: 0, end: 10, text: '我找到了礼物' }, { start: 20, end: 30, text: '没想到是兔子' },
+        { start: 50, end: 60, text: '下一话题' }];
+    const info = { roomId: '2', streamerName: '主播' };
+    const config = { ai: { text: { provider: 'daiYu' } }, clipCuration: { enabled: true, roomIds: ['2'], ownMinAssessmentScore: 75 } };
+    const assessment = { worthPublishing: true, score: 95, reason: '揭晓礼物', queries: ['主播 礼物 兔子'] };
+    const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockImplementation(async (_prompt, options) => ({
+        text: JSON.stringify({ clips: [options.requestPhase.endsWith('-boundary-review')
+            ? { candidateIndex: 7, approved: true, issues: [], requiredEndCueId: '', assessment }
+            : clip(7, 'G1', 'G2', plan('G1', 'G2', 'G3'))] }), meta: {} }));
+    try {
+        await fs.writeFile(sourceSrt, 'evidence');
+        const selected = await own.refineCandidatesWithAI([{ index: 7, start: 0, end: 30 }], { segments }, [], info,
+            own.getOwnStreamClipsConfig({}), config, { requests: [], errors: [] }, '主播', { selectedOnly: true, phase: 'detail-1' });
+        expect(selected).toHaveLength(1);
+        expect(generate.mock.calls[1][0]).toContain('worthPublishing');
+        const api = { accountId: jest.fn(async () => '1'), search: jest.fn(async () => []), act: jest.fn() };
+        const request = jest.fn();
+        const { curateClipWindows } = require('../workflow-runtime').loadWorkflow('clipping/peerCoverageRuntime');
+        const [curated] = await curateClipWindows([{ ...selected[0], globalSelection: { score: 93 } }], {
+            kind: 'own', config, info, sourceSrt, sourceMedia: 'source.mp4', outputRoot: root,
+            statePath: path.join(root, 'support.json'), segments, planOnly: true
+        }, request, api);
+        expect(request).not.toHaveBeenCalled();
+        expect(curated.curation).toMatchObject({ status: 'original', score: 95, assessmentSource: 'boundary_review' });
+        expect(api.search).toHaveBeenCalled();
+        expect(api.act).not.toHaveBeenCalled();
+        expect(generate).toHaveBeenCalledTimes(2);
+    } finally { generate.mockRestore(); await fs.rm(root, { recursive: true, force: true }); }
+});

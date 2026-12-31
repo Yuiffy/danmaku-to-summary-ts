@@ -104,6 +104,7 @@ async function generateStreamGames(options = {}) {
     try {
         return await require('../workflow-runtime').loadWorkflow('ai/usage').runClipUsage({
             kind: 'games', directory: files.directory, mediaPath: options.mediaPath, recording: info,
+            onUsage: require('./clipTelemetry.ts').reportUsage,
             webhookUrl: root.wechatWork?.webhookUrl, notifyEnabled: root.streamGameClips?.notify?.enabled !== false,
             sendMarkdown: options.notifyUsage || require('../wechat_work_markdown').sendWeChatMarkdown, io: options.usageIO
         }, async () => {

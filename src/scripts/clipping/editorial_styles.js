@@ -21,14 +21,23 @@ async function curateSource(clips, kind, { rootConfig, config, info, options, pa
     });
 }
 
+function windowRecheck(kind, context) {
+    const { rootConfig, info, options } = context;
+    return loadWorkflow('clipping/peerCoverageRuntime').createWindowRecheck?.(kind, rootConfig.clipCuration, info.roomId,
+        async (clip, source) => (await curateSource([clip], kind, { ...context, options: { ...options,
+            mediaPath: source.mediaPath, srtPath: source.srtPath, planOnly: options.planOnly || !!options.planPath } }))[0]);
+}
+
 // Both producers supply their parsed source and media facade; no parent CLI imports.
 async function applyStyles(results, context) {
     const { config, rootConfig, info, topic, parsed, danmaku, options } = context;
     const styles = config.editorialStyles;
     if (!styles?.enabled || options.planOnly) return results;
     const workflow = loadWorkflow('clipping/editorialSelection');
+    const kind = context.clips || results[0]?.mode === 'own_stream_fun_review' ? 'own' : 'topic';
+    const recheck = context.recheck || windowRecheck(kind, context);
     const settings = { ...rootConfig.ownStreamClips?.enhancements, ...config.enhancements };
-    const scheduler = createClipResourceAdaptiveScheduler({ ownConfig: config, rootConfig });
+    const scheduler = context.scheduler || createClipResourceAdaptiveScheduler({ ownConfig: config, rootConfig });
     const withMedia = async work => { const lease = await scheduler.acquire(); try { return await work(lease.profile); } finally { lease.release(); } };
     const ffmpegPath = options.ffmpegPath || rootConfig.ffmpegPath || 'ffmpeg';
     const ffprobe = topic.resolveFfprobePath(ffmpegPath);
@@ -41,6 +50,8 @@ async function applyStyles(results, context) {
             { ...info, sessionId: info.sessionId || options.srtPath, outputContract: { key: 'choices', type: 'array' } }, phase, prompt);
     };
     return workflow.applyEditorialChoices(results, styles, {
+        priorStyle: context.quotaDelivery && (row => context.quotaDelivery.priorStyle(row.window.index)),
+        finalize: context.quotaDelivery?.review,
         candidate: async (artifact, id) => {
             const binding = { baselineMediaSha256: digest(artifact.output.mediaPath), baselineSubtitlesSha256: digest(artifact.output.srtPath),
                 baselineMetadataSha256: digest(artifact.output.metadataPath) };
@@ -69,6 +80,13 @@ async function applyStyles(results, context) {
         },
         precision: async (baseline, reason, contextDanmakuAt) => {
             if (rootConfig.ai?.text?.enabled === false || config.ai?.enabled === false) throw new Error('AI is disabled');
+            if (recheck && !baseline.candidateBundle) {
+                const latest = await recheck(baseline, baseline.window, undefined, !options.planPath);
+                baseline = { ...baseline, ...latest };
+                if (baseline.curation.status !== 'original') return { ...baseline, uploadReady: false,
+                    creativeResult: { version: 1, status: 'kept_original', reason: baseline.curation.reason || '精切前同题复查未通过' } };
+            } else if (!baseline.candidateBundle && !loadWorkflow('clipping/peerCoverageRuntime').createWindowRecheck
+                && baseline.curation && baseline.curation.status !== 'original') throw new Error('精切前同题核查未通过');
             const precisionExperiment = { version: 1, selected: true, reason, selectionMode: 'editorial_style' };
             const clip = { ...baseline.copy, ...(context.clips?.[baseline.window.index - 1] || {}), ...baseline.window,
                 attributionRequired: baseline.attributionRequired, attributionReview: baseline.attributionReview,
@@ -81,7 +99,7 @@ async function applyStyles(results, context) {
                 options: { ...options, config: rootConfig, creativeContextQuestion: contextQuestion,
                     ...loadWorkflow('clipping/editComparison').ownPrecisionOptions(info.roomId, baseline, options) }, topic, clip,
                 subtitleEvidence: context.evidence || require('./subtitle_evidence').buildSubtitleEvidence(parsed.segments),
-                execution: { withMedia }
+                execution: { withMedia, recheck: baseline.candidateBundle ? undefined : recheck }
             }, { requestStage: require('./enhancement_runner').requestStage,
                 probeMedia: (file, executable) => mediaIOProbe(file, executable || ffprobe) });
             if (current.creativeResult?.status === 'edited' && clip.attributionRequired) current = require('./precision_actor_review')
@@ -114,4 +132,4 @@ async function finishTopicStylesAndReview(results, context, io) {
     }, io);
     finals.forEach((result, index) => { results[results.indexOf(result)] = reviewed[index]; });
 }
-module.exports = { applyStyles, finishTopicStylesAndReview, curateSource };
+module.exports = { applyStyles, finishTopicStylesAndReview, curateSource, windowRecheck };

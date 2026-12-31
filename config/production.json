@@ -2028,6 +2028,7 @@
       "enabled": true,
       "mode": "precision",
       "requirePrecision": true,
+      "precisionConcurrency": 2,
       "opManifests": [
         "public/branding/shikamochi/OP-sad-v1.json",
         "public/branding/shikamochi/OP-watch-v1.json"
@@ -2314,6 +2315,12 @@
       }
     ]
   },
+  "clipMediaReview": {
+    "songAudio": true,
+    "automaticAudio": true,
+    "videoRead": "auto",
+    "maxAudioSeconds": 600
+  },
   "streamActivityClips": {
     "automaticPublication": {
       "mode": "auto",
@@ -2379,6 +2386,7 @@
       "enabled": true,
       "mode": "precision",
       "requirePrecision": true,
+      "precisionConcurrency": 2,
       "opManifests": [
         "public/branding/shikamochi/OP-sad-v1.json",
         "public/branding/shikamochi/OP-watch-v1.json"
@@ -4114,6 +4122,7 @@
   },
   "clipCuration": {
     "enabled": true,
+    "candidateConcurrency": 3,
     "ownMinAssessmentScore": 75,
     "roomIds": [
       "25788785"

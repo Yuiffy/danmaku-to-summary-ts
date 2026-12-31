@@ -4,6 +4,7 @@ const Joi = require('joi');
 const configLayers = require('./workflow-runtime').loadWorkflow('config/layers');
 const findSecretsPath = () => configLayers.findSecretsPath();
 const EditorialStylesSchema = Joi.object({ enabled: Joi.boolean(), requirePrecision: Joi.boolean(),
+    precisionConcurrency: Joi.number().integer().min(1).max(3),
     mode: Joi.string().valid('auto', 'ordinary', 'highlight_first', 'precision'), opManifest: Joi.string(),
     opManifests: Joi.array().items(Joi.string().trim().min(1)).min(1).unique() });
 
@@ -181,6 +182,7 @@ const ConfigSchema = Joi.object({
         minScore: Joi.number().integer().min(0).max(100), maxStandalone: Joi.number().integer().min(1).max(5),
         maxCandidates: Joi.number().integer().min(1).max(100), maxSearchResults: Joi.number().integer().min(1).max(5),
         maxSearchQueries: Joi.number().integer().min(1).max(6),
+        candidateConcurrency: Joi.number().integer().min(1).max(4),
         preUploadSearchQuery: Joi.string().min(3).max(80),
         supportActions: Joi.array().items(Joi.string().valid('like', 'favorite', 'repost')).unique(), favoriteFolderId: Joi.string().pattern(/^[1-9]\d*$/u),
         maxSupportPerDay: Joi.number().integer().min(0).max(20), supportIntervalSeconds: Joi.number().integer().min(30).max(86400)
@@ -319,6 +321,7 @@ const ConfigSchema = Joi.object({
         activeOutputRoot: Joi.string().allow('').default(''),
         backgroundQueue: Joi.object({
             enabled: Joi.boolean().default(true),
+            separateArchives: Joi.boolean().default(true),
             directory: Joi.string().allow('').default(''),
             pollMs: Joi.number().integer().min(100).default(500),
             idleGraceMs: Joi.number().integer().min(0).default(1000),
@@ -338,6 +341,11 @@ const ConfigSchema = Joi.object({
             danmakuContextSeconds: Joi.number().default(45)
         }).default()
     }).default(),
+    clipMediaReview: Joi.object({
+        songAudio: Joi.boolean().default(false), automaticAudio: Joi.boolean().default(false),
+        videoRead: Joi.string().valid('auto', 'off').default('off'),
+        maxAudioSeconds: Joi.number().integer().min(1).max(1200).default(600)
+    }).optional(),
     streamActivityClips: Joi.object({
         enabled: Joi.boolean().default(false),
         detectionMode: Joi.string().valid('summary', 'standalone_scan').default('summary'),

@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,16 @@ from src.scripts import clip_upload_registry as registry
 
 
 class ClipUploadRegistryTests(unittest.TestCase):
+    def test_node_test_process_cannot_write_the_live_registry(self):
+        with patch.dict(os.environ, {"JEST_WORKER_ID": "1"}), patch.object(registry, "load_json") as load, \
+                patch.object(registry, "save_json") as save, patch("sys.stderr") as stderr:
+            with self.assertRaises(SystemExit) as error:
+                registry.main(["import-json", "--manifest", "fixture.json", "--source", "fixture"])
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("Test process refused access", str(stderr.write.call_args_list))
+            load.assert_not_called()
+            save.assert_not_called()
+
     def setUp(self):
         # Registry behavior tests supply their policy; never read host production config.
         config = patch.object(registry, 'load_upload_runtime_config', return_value={})
@@ -320,6 +331,51 @@ class ClipUploadRegistryTests(unittest.TestCase):
                 self.assertEqual(clip["mediaPath"], str(media_path.resolve()))
                 self.assertEqual(clip["tags"], ["花礼 Harei", "#芙娅之魂"])
                 self.assertEqual(registry.validate_groups([[clip]]), [])
+
+    def test_incremental_manifest_preserves_existing_uploads_and_does_not_revalidate_or_reassign_earlier_rows(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "UPLOAD_MANIFEST.json"
+            entries = []
+            for index in [2, 1]:
+                metadata = root / f"{index}.json"
+                metadata.write_text(json.dumps({
+                    "copy": {"title": f"片段{index}", "tags": [f"标签{index}"]},
+                    "window": {"index": index, "start": index * 10, "duration": 10},
+                    "output": {"metadataPath": str(metadata), "mediaPath": str(root / f"{index}.mp4")},
+                }), encoding="utf8")
+                entries.append({"reviewIndex": index, "metadataPath": str(metadata)})
+            args = registry.build_parser().parse_args(["import-json", "--manifest", str(manifest), "--append-only", "--include-pending"])
+            def submit(items, code=0):
+                manifest.write_text(json.dumps({"type": "bilibili_clip_upload_manifest", "clips": items}), encoding="utf8")
+                buffer = io.StringIO()
+                with contextlib.redirect_stdout(buffer):
+                    self.assertEqual(registry.import_json(args), code)
+                if not code:
+                    return json.loads(buffer.getvalue().split("REGISTRY_RESULT: ")[1])
+            store = root / "registry.json"
+            with patch.object(registry, "RUNTIME_DIR", root), patch.object(registry, "REGISTRY_PATH", store), \
+                    patch.object(registry, "QUEUE_PATH", root / "queue.json"):
+                self.assertEqual(submit(entries[:1])["createdReviewIndices"], [2])
+                saved = registry.load_json(store, {})
+                first = saved["clips"]["1"]
+                first.update(status="uploaded", title="人工修改", bvid="existing")
+                registry.save_json(store, saved)
+                # A previous artifact can be offline during the next registration.
+                (root / "2.json").unlink()
+                receipt = submit(entries[::-1])
+                self.assertEqual(receipt["clipIdsByReviewIndex"], {"1": 2, "2": 1})
+                self.assertEqual(receipt["createdReviewIndices"], [1])
+                self.assertEqual(submit(entries)["createdReviewIndices"], [])
+                before = store.read_bytes()
+                submit(entries[1:], 2)
+                submit([entries[0], entries[0]], 2)
+                self.assertEqual(store.read_bytes(), before)
+                self.assertEqual(registry.load_json(store, {})["clips"]["1"], first)
+                self.assertEqual(len(registry.load_json(store, {})["batches"]), 1)
+                self.assertFalse((root / "queue.json").exists())
 
     def test_json_manifest_tags_win_over_stale_cli_fallback(self):
         with tempfile.TemporaryDirectory() as directory:

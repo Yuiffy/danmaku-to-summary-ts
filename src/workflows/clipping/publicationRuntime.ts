@@ -3,7 +3,7 @@ import { topicMemeAudienceContext } from './topicMemeRecall';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
-import { artifactDigests, fileDigest, Artifact } from './enhancement';
+import { artifactDigests, fileDigest, Artifact, fullDecodeArgs, hasCurrentCreativeDecode } from './enhancement';
 import { editorialEvidenceDigest } from './editorialEvidence';
 import { publicationEnabled, publicationPolicyVersion, topicPublicationEvidence, reviewPublication,
     PublicationConfig, PublicationInspection, PublicationSnapshot, TOPIC_PUBLICATION_POLICY_VERSION } from './publicationReview';
@@ -27,9 +27,10 @@ export interface PublicationAdapters {
     parse(file: string): Subtitle[];
     evidence(segments: Subtitle[]): { sourceSha256: string; cues?: Array<{ id: string; start: number; end: number; text: string; [key: string]: unknown }> };
     audience(file: string): Promise<Array<{ time: number; text: string }>>;
-    request(artifact: Artifact, prompt: string, images: string[]): Promise<{ text: string; meta?: Record<string, any> }>;
+    request(artifact: Artifact, prompt: string, images: string[], facts?: Record<string, unknown>): Promise<{ text: string; meta?: Record<string, any> }>;
     withMedia<T>(work: (profile: { ffmpegThreads?: number } | null) => Promise<T>): Promise<T>;
-    runFfmpeg(args: string[], profile: { ffmpegThreads?: number } | null): Promise<unknown>;
+    runFfmpeg(args: string[], profile: { ffmpegThreads?: number } | null,
+        frameBatch?: { spentMs: number; index: number; total: number }): Promise<unknown>;
     probe?: (file: string, ffprobe: string) => Promise<any>;
     inspect?: (artifact: Artifact, subtitles: Subtitle[]) => Promise<PublicationInspection>;
     now?: () => string;
@@ -119,13 +120,15 @@ export async function inspectPublicationMedia(artifact: Artifact, subtitles: Sub
         if (!subtitles.length || subtitles.some(row => row.start < 0 || row.end <= row.start || row.end > duration + 0.1)) issues.push('subtitle_timeline_invalid');
         if (artifact.output.burnedSubtitles !== true) issues.push('missing_burned_subtitles');
         const facts = { duration, expectedDuration: expected, videoWidth: video?.width, videoHeight: video?.height,
-            audioCodec: audio?.codec_name, subtitleCount: subtitles.length, fullDecode: false, sampledFrameTimes: [] as number[] };
+            audioCodec: audio?.codec_name, subtitleCount: subtitles.length, fullDecode: false, reusedCreativeDecode: false,
+            sampledFrameTimes: [] as number[] };
         if (issues.length) return { passed: false, issues, frames: [], facts };
-        await adapters.runFfmpeg(['-v', 'error', '-xerror', '-i', artifact.output.mediaPath,
-            '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'], profile);
+        facts.reusedCreativeDecode = await hasCurrentCreativeDecode(artifact);
+        if (!facts.reusedCreativeDecode) await adapters.runFfmpeg(fullDecodeArgs(artifact.output.mediaPath), profile);
         facts.fullDecode = true;
         // The container can end after the final video frame (e.g. a 5 fps clip with longer audio).
         const [rateNumerator, rateDenominator] = String(video.avg_frame_rate || '').split('/').map(Number);
+        if (rateNumerator > 0 && rateDenominator > 0) Object.assign(facts, { sourceFps: rateNumerator / rateDenominator });
         const frameSeconds = rateNumerator > 0 && rateDenominator > 0 ? rateDenominator / rateNumerator : .25;
         const videoDuration = Number(video.duration);
         const videoEnd = videoDuration > 0 ? Number(video.start_time || 0) + videoDuration : duration;
@@ -135,10 +138,12 @@ export async function inspectPublicationMedia(artifact: Artifact, subtitles: Sub
             path.basename(artifact.output.metadataPath) + '.publication', `frames-${randomUUID()}`);
         fs.mkdirSync(scratch, { recursive: true });
         const frames = [image(artifact.output.coverPath!)];
+        const frameBatch = { spentMs: 0, index: 0, total: times.length };
         for (const [index, time] of times.entries()) {
+            frameBatch.index = index;
             const output = path.join(scratch, `frame-${index}.jpg`);
             await adapters.runFfmpeg(['-y', '-ss', String(time), '-i', artifact.output.mediaPath,
-                '-frames:v', '1', '-vf', 'scale=960:-2', output], profile);
+                '-frames:v', '1', '-vf', 'scale=960:-2', output], profile, frameBatch);
             frames.push(image(output));
         }
         return { passed: true, issues: [], frames, facts };
@@ -176,6 +181,15 @@ export async function reviewOwnPublications(artifacts: Artifact[], context: Publ
                 || Date.parse(artifact.generatedAt) < Date.parse(context.config.activatedAt!)) continue;
             let result: Artifact;
             try {
+                if (artifact.preRenderHold && !artifact.output?.mediaPath) {
+                    const reason = artifact.attributionReview?.status === 'needs_review' ? 'attribution_not_passed'
+                        : artifact.sourceReview?.status === 'needs_review' ? 'source_review_pending' : 'held_before_render';
+                    result = unavailable({ ...artifact, uploadReady: false }, context, now, reason);
+                    result.publicationReview.status = 'needs_review';
+                    if (context.persist !== false) writeJson(artifact.output.metadataPath, result);
+                    results[index] = result;
+                    continue;
+                }
                 if (artifact.clipIntent?.needsHumanReview) {
                     result = unavailable({ ...artifact, uploadReady: false }, context, now, clipIntentReasons(artifact.clipIntent).join('；'));
                     result.publicationReview.status = 'needs_review';
@@ -218,12 +232,14 @@ export async function reviewOwnPublications(artifacts: Artifact[], context: Publ
                     snapshot: publicationSnapshot,
                     inspect: current => adapters.inspect ? adapters.inspect(current, retained)
                         : inspectPublicationMedia(current, retained, context, adapters),
-                    request: async (prompt, frames) => {
-                        const response = await adapters.request(artifact, prompt, frames);
+                    request: async (prompt, frames, facts) => {
+                        const response = await adapters.request(artifact, prompt, frames, facts);
                         const evidencePath = path.join(path.dirname(artifact.output.metadataPath), 'temp',
                             path.basename(artifact.output.metadataPath) + '.publication', 'review-response.json');
                         writeJson(evidencePath, { prompt, response: response.text, ledgerId: response.meta?.ledgerId,
-                            usage: response.meta?.usage, elapsedMs: response.meta?.elapsedMs });
+                            usage: response.meta?.usage, elapsedMs: response.meta?.elapsedMs,
+                            ...(response.meta?.nativeMedia ? { nativeMedia: response.meta.nativeMedia, provider: response.meta.provider,
+                                model: response.meta.model, attempts: response.meta.attempts } : {}) });
                         return response.text;
                     }
                 });

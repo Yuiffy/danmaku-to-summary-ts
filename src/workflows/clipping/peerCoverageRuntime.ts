@@ -2,7 +2,7 @@ import { CoverageCandidate, CoverageDecision, CoverageSettings, curateCandidates
 import { parseModelJson } from '../text/json';
 import { createPeerApi, PeerApi, PeerPlatformUnavailable } from './peerCoverageApi';
 import { supportPeer, writeCoverageJson } from './peerSupport';
-import { coverageDigest } from './peerCoverage';
+import { coverageDigest, EditorialAssessment, ASSESSMENT_GUIDANCE } from './peerCoverage';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { createHash, randomUUID } from 'crypto';
@@ -24,13 +24,16 @@ function platformUnavailable(error: unknown): Error {
 export async function runPeerCuration(input: {
     candidates: CoverageCandidate[]; settings: CoverageSettings; cookie: string;
     evidencePath: string; statePath: string; support: boolean; skipEditorialAssessment?: boolean;
+    checkpoint?: 'precision' | 'upload';
+    boundaryAssessment?: (candidate: CoverageCandidate) => EditorialAssessment | undefined;
+    previousPeers?: (candidate: CoverageCandidate) => PeerVideo[];
     searchQueries?: (candidate: CoverageCandidate, modelQueries: unknown, limit: number) => string[];
     searchPlan?: (candidate: CoverageCandidate, modelQueries: unknown, limit: number) => CoverageSearch[];
     rerankPeers?: boolean;
     streamerRegistry?: CoverageStreamerRegistry;
 }, request: (phase: string, prompt: string) => Promise<string>, api: PeerApi = createPeerApi(input.cookie)): Promise<CoverageDecision[]> {
     const save = (decisions: CoverageDecision[]) => writeCoverageJson(input.evidencePath, { version: 1,
-        checkedAt: new Date().toISOString(), scope: 'bounded_platform_subtitle_comparison',
+        checkedAt: new Date().toISOString(), scope: 'bounded_platform_subtitle_comparison', checkpoint: input.checkpoint,
         assessmentMinScore: coverageSettings(input.settings).minScore, candidates: input.candidates, decisions });
     if (!input.candidates.length) { await save([]); return []; }
     let uid: string;
@@ -58,7 +61,7 @@ export async function runPeerCuration(input: {
         },
         support: video => input.support ? supportPeer(video, input.settings, api, input.statePath)
             : Promise.resolve({ status: 'disabled', reason: '仅规划或只读核查，没有执行互动' })
-    }, { skipEditorialAssessment: input.skipEditorialAssessment, searchQueries: input.searchQueries,
+    }, { boundaryAssessment: input.boundaryAssessment, skipEditorialAssessment: input.skipEditorialAssessment, searchQueries: input.searchQueries, previousPeers: input.previousPeers,
         searchPlan: input.searchPlan || (input.searchQueries ? undefined : (candidate, modelQueries, limit) =>
             buildCoverageSearchPlan(candidate, modelQueries, limit, coverageSettings(input.settings).maxSearchResults, input.streamerRegistry)),
         rerankPeers: input.rerankPeers ? async (candidate: CoverageCandidate, peers: PeerVideo[]) => {
@@ -81,14 +84,111 @@ export async function runPeerCuration(input: {
         } : undefined });
 }
 
+export function coverageRequired(kind: 'own' | 'topic', settings: Record<string, any> | undefined, roomId: unknown): boolean {
+    return settings?.enabled === true && (kind === 'topic' ? settings.includeKeywordTopics === true
+        : settings.roomIds?.map(String).includes(String(roomId)) === true);
+}
+
+/** Reuse the paid search only when its report still describes this exact input.
+ * This is an early production check. The upload worker independently verifies the final artifact. */
+export async function verifyPrecisionCoverage(artifact: Record<string, any>, kind: 'own' | 'topic',
+    settings: Record<string, any> | undefined, roomId: unknown): Promise<number | undefined> {
+    if (!coverageRequired(kind, settings, roomId)) return;
+    const { curation, source, window } = artifact;
+    const base = coverageSettings(settings).minScore;
+    const floor = kind === 'own' ? settings?.ownMinAssessmentScore ?? base : base;
+    if (curation?.version !== 1 || curation.status !== 'original' || !Number.isFinite(curation.score)
+        || curation.score < floor || curation.score > 100) throw new Error('精切前缺少已通过的选材和同题核查');
+    const matches = (value: any) => value?.start === window.start && value?.end === window.end;
+    if (!source?.srtPath || !source.mediaPath || !matches(curation.sourceWindow) || source.mediaPath !== curation.sourceMediaPath
+        || String(artifact.roomId ?? roomId) !== String(roomId)) throw new Error('精切前同题核查窗口或录像已变化');
+    const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+    const [srt, evidence] = await Promise.all([fs.readFile(source.srtPath), fs.readFile(curation.evidencePath)]);
+    if (sha256(srt) !== curation.sourceSrtSha256 || sha256(evidence) !== curation.evidenceSha256)
+        throw new Error('精切前同题核查的字幕或证据文件已变化');
+    const report = JSON.parse(evidence.toString('utf8'));
+    const candidates = report.candidates?.filter((row: CoverageCandidate) => row.id === curation.candidateId);
+    const decisions = report.decisions?.filter((row: CoverageDecision) => row.candidateId === curation.candidateId);
+    if (report.version !== 1 || candidates?.length !== 1 || decisions?.length !== 1
+        || String(candidates[0].roomId) !== String(roomId) || !matches(candidates[0]) || candidates[0].source !== source.mediaPath
+        || coverageDigest(candidates[0]) !== curation.inputDigest || decisions[0].inputDigest !== curation.inputDigest
+        || decisions[0].status !== 'original' || !decisions[0].searches?.length || decisions[0].score !== curation.score
+        || (curation.score < base && !(Number.isInteger(report.assessmentMinScore) && report.assessmentMinScore >= 0
+            && report.assessmentMinScore <= curation.score))) throw new Error('精切前同题核查报告与当前素材不符');
+    return Date.parse(report.checkedAt);
+}
+
+export const RECENT_COVERAGE_MS = 15 * 60 * 1000;
+
+/** Boundary repairs and story expansions must not carry approval from the shorter window.
+ * Serialize the occasional repeat searches even when two edit workers run together. */
+export function createWindowRecheck(kind: 'own' | 'topic', settings: Record<string, any> | undefined,
+    roomId: unknown, recheck: (clip: Record<string, any>, source: Record<string, any>) => Promise<Record<string, any>>,
+    now = Date.now) {
+    if (!coverageRequired(kind, settings, roomId)) return undefined;
+    let tail: Promise<unknown> = Promise.resolve();
+    return (baseline: Record<string, any>, window: { start: number; end: number }, title?: string, fresh = false) => {
+        const task = tail.then(async () => {
+            const checkedAt = await verifyPrecisionCoverage(baseline, kind, settings, roomId);
+            const same = window.start === baseline.window.start && window.end === baseline.window.end;
+            const age = now() - Number(checkedAt);
+            if (same && (!fresh || age >= 0 && age < RECENT_COVERAGE_MS)) return { curation: baseline.curation };
+            const score = baseline.publication?.score ?? baseline.globalSelection?.score ?? baseline.recommendationScore ?? baseline.score;
+            const next = await recheck({ start: window.start, end: window.end, title: title || baseline.copy?.title || baseline.title,
+                selectionSource: baseline.selectionSource || baseline.base?.selectionSource || baseline.candidate?.selectionSource,
+                globalSelection: { score } }, baseline.source);
+            const curation = next.curation;
+            // The delayed baseline itself is now covered or pending. Persist its new
+            // verdict for review, never replace an unchanged baseline with a failed expansion.
+            if (same && curation && curation.status !== 'original') return { curation,
+                ...(baseline.publication ? { publication: { ...baseline.publication, curation, selected: false,
+                    reason: `curation_${curation.status}` } } : {}) };
+            if (curation?.status !== 'original') throw new Error(`新窗口同题核查未通过，${curation?.reason || '没有可验证的核查结果'}`
+                + (curation?.evidencePath ? `（${curation.evidencePath}）` : ''));
+            await verifyPrecisionCoverage({ ...baseline, window, curation }, kind, settings, roomId);
+            return { curation, ...(baseline.publication ? { publication: { ...baseline.publication,
+                start: window.start, end: window.end, curation } } : {}) };
+        });
+        tail = task.catch(() => undefined);
+        return task;
+    };
+}
+
+// An in-memory symbol survives ordinary clip spreads but cannot be supplied by
+// a stored plan, user metadata, or the detail model's JSON.
+const assessed = Symbol('fresh-boundary-assessment');
+type Speech = { start: number; end: number; text: string };
+const binding = (roomId: string, title: string, cues: Speech[]) => createHash('sha256')
+    .update(JSON.stringify([roomId, title, cues.map(row => [row.start, row.end, row.text])])).digest('hex');
+
+export const boundaryAssessmentGuidance = ASSESSMENT_GUIDANCE
+    + '对边界批准的每条素材，在该条JSON中另附assessment对象，含worthPublishing布尔值、整数score、短中文reason和字符串数组queries。'
+    + '只依据获批窗口内的完整原话和所选标题评分，不借用窗口外内容。不值得发布也应如实批准完整边界。';
+
+export function bindBoundaryAssessment(clip: Record<string, any>, roomId: unknown,
+    groups: Array<{ id: string; items?: Speech[] }>, allowed: Set<string>) {
+    const assessment = clip.boundaryReview?.assessment;
+    if (clip.boundaryReview?.approved !== true || typeof assessment?.worthPublishing !== 'boolean'
+        || !Number.isInteger(assessment.score) || assessment.score < 0 || assessment.score > 100
+        || typeof assessment.reason !== 'string' || !assessment.reason.trim() || assessment.reason.length > 500
+        || !Array.isArray(assessment.queries) || assessment.queries.length > 2
+        || assessment.worthPublishing && !assessment.queries.length
+        || assessment.queries.some((q: unknown) => typeof q !== 'string' || !q.trim() || q.length > 120)) return clip;
+    const cues = groups.flatMap(group => allowed.has(group.id) ? group.items || [] : [])
+        .filter(row => row.start >= clip.start - .001 && row.end <= clip.end + .001);
+    if (!cues.length) return clip;
+    return { ...clip, [assessed]: { key: binding(String(roomId), clip.title, cues),
+        assessment: { worthPublishing: assessment.worthPublishing, score: assessment.score,
+            reason: assessment.reason, queries: [...assessment.queries] } } };
+}
+
 /** Source-CLI facade: both producers supply parsed original speech and the existing stage-request adapter. */
 export async function curateClipWindows<T extends Record<string, any>>(clips: T[], input: {
     kind: 'own' | 'topic'; config: Record<string, any>; info: Record<string, any>; sourceSrt: string; sourceMedia: string;
     outputRoot: string; statePath: string; segments: Array<{ start: number; end: number; text: string }>; planOnly?: boolean;
 }, request: (phase: string, prompt: string) => Promise<string>, api?: PeerApi): Promise<T[]> {
     const settings = input.config.clipCuration;
-    if (!settings?.enabled || input.kind === 'own' && !settings.roomIds?.map(String).includes(String(input.info.roomId))
-        || input.kind === 'topic' && settings.includeKeywordTopics !== true) return clips;
+    if (!coverageRequired(input.kind, settings, input.info.roomId)) return clips;
     const hashFile = async (file: string) => createHash('sha256').update(await fs.readFile(file)).digest('hex');
     const sourceSrtSha256 = await hashFile(input.sourceSrt);
     const policy = coverageSettings(settings);
@@ -112,7 +212,13 @@ export async function curateClipWindows<T extends Record<string, any>>(clips: T[
     const evidencePath = path.join(input.outputRoot, 'peer_coverage', `${input.kind}-${randomUUID()}.json`);
     const assessmentPolicy = input.kind === 'own' && settings.ownMinAssessmentScore !== undefined
         ? { ...policy, minScore: settings.ownMinAssessmentScore } : policy;
-    const decisions = await runPeerCuration({ candidates, settings: assessmentPolicy, cookie: input.config.bilibili?.cookie || '', evidencePath,
+    const boundaryAssessment = (candidate: CoverageCandidate) => {
+        if (input.kind !== 'own') return;
+        const clip = clips[Number(candidate.id) - 1] as Record<PropertyKey, any>;
+        const prior = clip?.[assessed];
+        if (prior?.key === binding(candidate.roomId, candidate.title, candidate.cues)) return prior.assessment;
+    };
+    const decisions = await runPeerCuration({ candidates, boundaryAssessment, settings: assessmentPolicy, cookie: input.config.bilibili?.cookie || '', evidencePath,
         statePath: input.statePath,
         support: !input.planOnly, rerankPeers: true, streamerRegistry: input.config.ai?.streamerRegistry }, request, api);
     if (await hashFile(input.sourceSrt) !== sourceSrtSha256) throw new Error('Source subtitles changed during peer coverage check');

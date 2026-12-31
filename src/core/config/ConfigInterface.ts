@@ -800,7 +800,8 @@ export interface ClipTopicsConfig {
     contextSeconds?: number;
     rules?: Array<{ id: string; keyword: string; forms: string[]; targetNames?: string[]; roomIds?: string[] }>;
   };
-  editorialStyles?: { enabled?: boolean; mode?: 'auto' | 'ordinary' | 'highlight_first' | 'precision'; opManifest?: string; opManifests?: string[] };
+  editorialStyles?: { enabled?: boolean; mode?: 'auto' | 'ordinary' | 'highlight_first' | 'precision'; opManifest?: string; opManifests?: string[];
+    requirePrecision?: boolean; precisionConcurrency?: number };
   enabled: boolean;
   mode: 'local_review' | string;
   keywords: string[];
@@ -844,6 +845,7 @@ export interface ClipTopicsConfig {
   archiveSourceRoot?: string;
   activeOutputRoot?: string;
   backgroundQueue?: {
+    separateArchives?: boolean;
     enabled?: boolean;
     directory?: string;
     pollMs?: number;
@@ -1085,6 +1087,7 @@ export interface AppConfig {
   ai: AIConfig;
   fusion: FusionConfig;
   clipTopics: ClipTopicsConfig;
+  clipMediaReview?: { songAudio?: boolean; automaticAudio?: boolean; videoRead?: 'auto' | 'off'; maxAudioSeconds?: number };
   streamActivityClips?: StreamActivityClipsConfig;
   streamGameClips?: StreamGameClipsConfig;
   storage: StorageConfig;

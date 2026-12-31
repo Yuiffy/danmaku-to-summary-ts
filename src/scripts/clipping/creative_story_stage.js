@@ -214,7 +214,8 @@ async function runCreativeStory(input, io) {
     if (process.env.CLIP_COMPACT !== '0' && sourceDuration >= 90 && timeline.duration > sourceDuration * .72
         && !profile.preserveContinuity && !options.creativeResumeDirectory && !editorialFeedback && !speedHints.length
         && !keepBeatSeconds.length && keepTailSeconds === null && cutAfterSeconds === null
-        && !protectedSpans.some(span => span.end - span.start >= sourceDuration * .95)) {
+        && !protectedSpans.some(span => span.end - span.start >= sourceDuration * .95)
+        && (!originalPace || comparison.compactCanSaveTime?.(timeline.duration, protectedSpans) !== false)) {
         const original = profile;
         let selected = false;
         try {

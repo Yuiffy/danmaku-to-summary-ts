@@ -15,6 +15,27 @@ function apiFixture() {
         act: jest.fn(async action => { done.add(action); }), defaultFolder: jest.fn(async () => '4') };
     return { api: api as unknown as PeerApi & typeof api, done };
 }
+test('legacy escaped newline preserves previous receipts and an unknown repost across the next write', async () => {
+    const { api, done } = apiFixture(), file = path.join(directory, 'state.json');
+    const old = { aid: '1', ownerId: '2', actions: { like: { status: 'confirmed' }, repost: { status: 'unknown' } } };
+    const state = { version: 1, accounts: { '3': { entries: { [peer.bvid]: old } } } };
+    await fs.writeFile(file, '\uFEFF' + JSON.stringify(state) + '\\n');
+    done.add('like');
+    const settings = { supportActions: ['like', 'favorite', 'repost'] as const };
+    const result: any = await supportPeer(peer, { supportActions: [...settings.supportActions] }, api, file);
+    expect(result.actions).toEqual({ like: 'already_done', favorite: 'confirmed', repost: 'unknown_no_replay' });
+    expect(api.act.mock.calls.map(([action]) => action)).toEqual(['favorite']);
+    expect(JSON.parse(await fs.readFile(file, 'utf8')).accounts['3'].entries[peer.bvid].actions.repost).toEqual(old.actions.repost);
+});
+test.each(['{"version":1,"accounts":{}', '{"version":1,"accounts":{}} junk\\n', '{"version":1,"accounts":[]}'])(
+    'other damaged history blocks interaction and is never overwritten: %s', async raw => {
+        const { api } = apiFixture(), file = path.join(directory, 'state.json');
+        await fs.writeFile(file, raw);
+        expect(await supportPeer(peer, {}, api, file)).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('clip_peer_support') });
+        expect(api.has).not.toHaveBeenCalled();
+        expect(api.act).not.toHaveBeenCalled();
+        expect(await fs.readFile(file, 'utf8')).toBe(raw);
+    });
 test('like and favorite are explicit set operations; rerunning reconciles without repeating writes', async () => {
     const { api } = apiFixture(), file = path.join(directory, 'state.json');
     const result: any = await supportPeer(peer, {}, api, file, () => 100000000);

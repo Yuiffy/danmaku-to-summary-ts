@@ -120,7 +120,11 @@ export function getPromptTokenUsage(usage?: TokenUsage | null) {
     if (!usage || typeof usage !== 'object') {
         return { promptTokens: undefined, cachedTokens: undefined, cacheWriteTokens: undefined };
     }
+    const writes = (usage.input_tokens_details?.cache_write_tokens_details
+        ?? usage.prompt_tokens_details?.cache_write_tokens_details) as Record<string, unknown> | undefined;
     return {
+        ...(writes ? { cacheWrite30mTokens: firstUsageMetric(writes.ttl_30m_tokens),
+            cacheWrite12hTokens: firstUsageMetric(writes.ttl_12h_tokens) } : {}),
         promptTokens: firstUsageMetric(usage.prompt_tokens, usage.promptTokens, usage.input_tokens, usage.inputTokens),
         cachedTokens: firstUsageMetric(usage.prompt_tokens_details?.cached_tokens, usage.promptTokensDetails?.cachedTokens,
             usage.input_tokens_details?.cached_tokens, usage.inputTokensDetails?.cachedTokens,

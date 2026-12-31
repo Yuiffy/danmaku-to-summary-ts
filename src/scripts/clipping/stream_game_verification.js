@@ -239,7 +239,7 @@ async function verifyGame(event, plan, options, config, files) {
         frames: frames.map(({ index, time }) => ({ index, time })), text: formatEvidence(local), packetFrames: 8, chapterReviewSchema: editorial().GAME_CHAPTER_REVIEW_VERSION, chapterPhaseSchema: 2, boundaryCoverageSchema: BOUNDARY_EVIDENCE_SCHEMA, boundarySettings });
     try {
         // A cached verdict still needs the exact original evidence at its recorded paths.
-        const run = options.extract || runFfmpeg;
+        const run = require('./frameBatch.ts').serialFrameRunner(options.extract || runFfmpeg);
         for (const a of audio) await extractEvidence(run, ['-y', '-ss', String(a.start), '-i', options.mediaPath, '-t', String(a.end - a.start),
             '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '64k', a.path],
         { ffmpegPath: root.audio?.ffmpeg?.path || 'ffmpeg', stage: '游戏起止原音复核', timeoutMs: 120000, sourceIdentity: plan.source });

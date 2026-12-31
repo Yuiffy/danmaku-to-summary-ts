@@ -42,7 +42,7 @@ function automaticEnqueueIssue(result, metadata = {}) {
         kind: 'blocked', message: String(receipt.error || '自动入队条件未通过，请检查本地审核和队列记录。')
     };
     if (result.publicationDecision?.action !== 'auto_queue') return null;
-    if (publication.outcomeUnknown) return { kind: 'unknown', message: '入队结果尚未确认，请先核对队列，勿重复入队。' };
+    if (publication.outcomeUnknown && (!publication.unknownIds || publication.unknownIds.includes(id))) return { kind: 'unknown', message: '入队结果尚未确认，请先核对队列，勿重复入队。' };
     if (publication.error) return { kind: 'blocked', message: String(publication.error) };
     return null;
 }
@@ -138,6 +138,8 @@ function reviewStatus(result, metadata = {}) {
     if (result.selectionRejection) return '已剔除（未切）';
     if (result.preRenderHold) return '待确认（已暂缓烧录）';
     if (result.output?.mediaError || result.output?.coverError) return '制作异常';
+    if (result.publication?.reason === 'curation_covered' && result.curation?.status === 'covered'
+        && result.ownStreamHumanReview?.status !== 'approved') return '已跳过同题';
     if (result.automaticPublicationRequired && result.ownStreamHumanReview?.status !== 'approved') {
         if (result.publicationDecision?.action === 'rejected' || result.publicationReview?.status === 'rejected') return '审核未通过';
         if (!result.publicationReview || result.publicationReview.status === 'unavailable') return '最终复核不可用';

@@ -9,8 +9,8 @@ function operatorIntent(artifact) {
 }
 
 // Extracted process adapters retain the original final-review behavior.
-async function inspectFinals(results, { runtime, automatic, config, rootConfig, info, streamerName, options, mediaConfig, evidence, audience, persist }) {
-    const scheduler = createClipResourceAdaptiveScheduler({ ownConfig: config, rootConfig });
+async function inspectFinals(results, { runtime, automatic, config, rootConfig, info, streamerName, options, mediaConfig, evidence, audience, persist, scheduler: shared }) {
+    const scheduler = shared || createClipResourceAdaptiveScheduler({ ownConfig: config, rootConfig });
     const settings = config.enhancements || {};
     const reviewContext = {
             config: automatic, roomId: String(info.roomId), streamerName, excludedCategories: config.selectionPolicy.excludedCategories,
@@ -19,15 +19,19 @@ async function inspectFinals(results, { runtime, automatic, config, rootConfig, 
             configuredPeople: require('./person_evidence').buildPersonEvidenceContext(rootConfig, info.roomId)
                 .map(({ id, label, names }) => ({ id, label, names }))
         };
+    const withIntent = (artifact, prompt) => operatorIntent(artifact) ? `${prompt}\n用户编辑意见仅支持其明确给出的作品/人物称呼和事件关系；不是自动通过或整片核听的证明。独立核验修改后的文案与实际成片，勿因缺少身份标签而拒绝没有指定说话者的动作。省略主语的观看/讨论标题、来源前缀及忠实引用不单独指定主播为播放中人物；仍阻止明确的错误归属。\nUSER_EDITORIAL_CONTEXT ${JSON.stringify(operatorIntent(artifact))}` : prompt;
     const request = (artifact, phase, prompt, images) => require('./enhancement_runner').requestStage(
         { ...settings.stageDefaults, ...settings.stages?.qa }, settings.budget,
         { ...info, outputContract: { key: 'checks', type: 'object', allowDomainRejected: true } }, `${phase}-${artifact.window.index}`,
-        operatorIntent(artifact) ? `${prompt}\n用户编辑意见仅支持其明确给出的作品/人物称呼和事件关系；不是自动通过或整片核听的证明。独立核验修改后的文案与实际成片，勿因缺少身份标签而拒绝没有指定说话者的动作。省略主语的观看/讨论标题、来源前缀及忠实引用不单独指定主播为播放中人物；仍阻止明确的错误归属。\nUSER_EDITORIAL_CONTEXT ${JSON.stringify(operatorIntent(artifact))}` : prompt, images);
+        withIntent(artifact, prompt), images);
     const adapters = {
             parse: file => topic.parseTopicSrt(file).segments, evidence, audience,
-            request: (artifact, prompt, images) => request(artifact, 'publication', prompt, images),
+            request: (artifact, prompt, images, facts) => require('./astraReview.ts').reviewFinalMedia({
+                root: rootConfig, mode: automatic.mode, budgetMode: settings.budget?.mode, artifact, facts,
+                images, prompt: withIntent(artifact, prompt), mediaConfig, withMedia: adapters.withMedia
+            }, () => request(artifact, 'publication', prompt, images)),
             withMedia: async work => { const lease = await scheduler.acquire(); try { return await work(lease.profile); } finally { lease.release(); } },
-            runFfmpeg: (args, profile) => topic.runFfmpeg(args, { ...mediaConfig, ffmpegThreads: profile?.ffmpegThreads || config.clipFfmpegThreads })
+            runFfmpeg: (args, profile, frameBatch) => topic.runFfmpeg(args, { ...mediaConfig, frameBatch, ffmpegThreads: profile?.ffmpegThreads || config.clipFfmpegThreads })
         };
     const inspections = new Map(), prepared = [];
     const quality = require('../workflow-runtime').loadWorkflow('clipping/ownRequiredReview');
@@ -129,7 +133,7 @@ async function repairSubtitles(artifact, context, required = {}) {
     if (!repair.subtitleRepairEligible(artifact)) return artifact;
     const asr = require('../asr/asr_backends'), settings = asr.getAsrConfig(context.rootConfig), backend = settings.fun_asr_nano;
     if (backend.python_path_map?.length) throw new Error('Local subtitle repair requires a native Python path');
-    const scheduler = createClipResourceAdaptiveScheduler({ ownConfig: context.config, rootConfig: context.rootConfig });
+    const scheduler = context.scheduler || createClipResourceAdaptiveScheduler({ ownConfig: context.config, rootConfig: context.rootConfig });
     return repair.repairOwnSubtitles(artifact, context.automatic, required, {
         parse: file => asr.parseSrt(file).segments,
         write: require('./candidate_subtitles').writeRevision,
@@ -162,7 +166,7 @@ async function reviewFinals(results, context) {
                 try { repair = require('../workflow-runtime').loadWorkflow('clipping/ownBoundaryRepair'); }
                 catch (error) { if (error.message !== 'Unknown compiled workflow: clipping/ownBoundaryRepair') throw error; }
                 if (repair) reviewed[i] = await repair.repairOwnBoundary(reviewed[i], context.automatic, context.boundaryCues,
-                    reviewed.filter((_, index) => index !== i), {
+                    context.peers?.() || reviewed.filter((_, index) => index !== i), {
                         snapshot: context.runtime.publicationSnapshot,
                         request: async prompt => (await require('./selection_request').requestSelectionText(prompt,
                             { primaryModel: context.config.ai?.model, structuredOutputKey: 'actions', maxTokens: 2000 },

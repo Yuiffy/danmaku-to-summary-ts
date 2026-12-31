@@ -22,6 +22,7 @@ test('coverage requires independent exact anchors and complete story beats, neve
     expect(confirmedCoverage(candidate, peer, comparison, '456')).toBe(false);
     for (const change of [{ beats: {} }, { anchors: [{ ...comparison.anchors[0], quote: '虚构并不存在的原话' }, comparison.anchors[1]] },
         { complete: false }, { anchors: [comparison.anchors[0], comparison.anchors[0]] },
+        { beats: { setup: comparison.beats.setup, development: comparison.beats.setup, payoff: comparison.beats.setup } },
         { beats: { ...comparison.beats, payoff: { sourceId: 'S3', peerId: 'P404' } } }]) {
         expect(confirmedCoverage(candidate, peer, { ...comparison, ...change }, '999')).toBe(false);
     }
@@ -142,4 +143,66 @@ test('failed AI relevance rerank stays conservative instead of calling broad hit
 test('a failed like/favorite never converts confirmed coverage back into a duplicate upload', async () => {
     const io = adapters(); io.support.mockRejectedValue(new Error('timeout'));
     expect((await curateCandidates([candidate], {}, io))[0]).toMatchObject({ status: 'covered', support: { status: 'unavailable' } });
+});
+
+test('the same repeated phrase on two lines is not two independent anchors', () => {
+    const repeated = { ...comparison, anchors: comparison.anchors.map((anchor, i) => ({
+        ...anchor, quote: '小时候我坐车总是晕车' + (i ? '！' : '') })) };
+    const rows = (cues: typeof candidate.cues) => cues.map(cue => ({ ...cue, text: repeated.anchors[0].quote }));
+    expect(confirmedCoverage({ ...candidate, cues: rows(candidate.cues) }, { ...peer, cues: rows(peer.cues) }, repeated, '999')).toBe(false);
+});
+
+test('bounded candidates overlap model calls, serialize platform IO and commit by priority without overshooting', async () => {
+    const io = adapters(), events: string[] = [];
+    let release!: () => void;
+    const first = new Promise<void>(resolve => { release = resolve; });
+    let active = 0, peak = 0;
+    io.request.mockImplementation(async phase => {
+        events.push(phase);
+        if (phase === 'assess-1') await first;
+        return JSON.stringify(phase.startsWith('assess') ? assessment : comparison);
+    });
+    io.search.mockImplementation(async query => {
+        peak = Math.max(peak, ++active);
+        await Promise.resolve();
+        active--;
+        return query === '事件2' ? [peer] : [];
+    });
+    io.save.mockImplementation(async rows => { events.push('save-' + rows.map(r => r.candidateId).join('')); });
+    io.support.mockImplementation(async () => { events.push('support'); });
+    const run = curateCandidates(['1', '2', '3', '4'].map(id => ({ ...candidate, id })),
+        { candidateConcurrency: 3, maxStandalone: 2 }, io, { searchQueries: row => ['事件' + row.id] });
+    await new Promise(resolve => setImmediate(resolve));
+    // The second candidate was covered. Refill the freed slot before the slow first
+    // one completes, without committing any interaction or evaluating a fourth.
+    expect(events).toEqual(['assess-1', 'assess-2', `compare-2-${peer.bvid}`, 'assess-3']);
+    release();
+    const decisions = await run;
+    expect(decisions.map(row => row.status)).toEqual(['original', 'covered', 'original', 'budget']);
+    expect(peak).toBe(1);
+    expect(events.indexOf('save-12')).toBeLessThan(events.indexOf('support'));
+    expect(events).not.toContain('assess-4');
+    expect(io.support).toHaveBeenCalledTimes(1);
+});
+
+test('an outage cancels queued platform reads and a corrupt model reply is isolated to its own candidate', async () => {
+    const io = adapters();
+    io.search.mockRejectedValue(new Error('unavailable'));
+    const inputs = ['1', '2', '3', '4'].map(id => ({ ...candidate, id }));
+    expect((await curateCandidates(inputs, { candidateConcurrency: 3 }, io)).every(row => row.status === 'needs_review')).toBe(true);
+    expect(io.search).toHaveBeenCalledTimes(1);
+    expect(io.support).not.toHaveBeenCalled();
+    const healthy = adapters();
+    healthy.request.mockResolvedValueOnce('malformed');
+    healthy.search.mockResolvedValue([]);
+    expect((await curateCandidates(inputs, { candidateConcurrency: 2 }, healthy)).map(row => row.status))
+        .toEqual(['needs_review', 'original', 'original', 'original']);
+    await expect(curateCandidates(inputs, { candidateConcurrency: 9 }, healthy)).rejects.toThrow(/candidateConcurrency/);
+});
+
+test('a failed evidence write stops support, even after a confirmed comparison', async () => {
+    const io = adapters();
+    io.save.mockRejectedValue(new Error('disk unavailable'));
+    await expect(curateCandidates([candidate], {}, io)).rejects.toThrow(/disk unavailable/);
+    expect(io.support).not.toHaveBeenCalled();
 });

@@ -128,14 +128,17 @@ test('local activity verification sends only original images to DaiYu and reuses
         if (out.endsWith('.pcm')) fs.writeFileSync(out, Buffer.alloc(60 * 8000 * 2));
         else fs.writeFileSync(out, Buffer.alloc(2000));
     });
+    const reply = async (prompt: string) => {
+        const response = await f.request(prompt), raw = JSON.parse(response.text);
+        Object.assign(raw.results[0], { performer: 'host', startContextClosed: true, endContextClosed: true,
+            evidenceRefs: [{ audioIndex: 1, chunkIndex: 7, quote: '真实听见第1段歌词' }] });
+        return { ...response, text: JSON.stringify(raw) };
+    };
     const request = jest.fn(async (...args) => {
         expect(args[0]).toContain('NO audio');
         expect(args[1].every(input => input.mimeType.startsWith('image/'))).toBe(true);
         expect(args[3]).toMatchObject({ provider: 'daiYu', apiMode: 'openai_chat' });
-        const response = await f.request(...args), raw = JSON.parse(response.text);
-        Object.assign(raw.results[0], { performer: 'host', startContextClosed: true, endContextClosed: true,
-            evidenceRefs: [{ audioIndex: 1, chunkIndex: 7, quote: '真实听见第1段歌词' }] });
-        return { ...response, text: JSON.stringify(raw) };
+        return reply(args[0]);
     });
     try {
         const args = { ...f.args, config, extract, request, localDecode };
@@ -153,6 +156,30 @@ test('local activity verification sends only original images to DaiYu and reuses
             reusableEvidence: [result.events[0].verification] });
         expect(resumed.events[0].verification.decision).toBe('keep');
         expect(localDecode).toHaveBeenCalledTimes(1);
+        // Native verification has a distinct cache key. It still binds independent local evidence.
+        const usage = require('../workflow-runtime').loadWorkflow('ai/usage');
+        const native = jest.spyOn(require('./astraReview.ts'), 'reviewSongAudio').mockImplementation(async (...params: any[]) => {
+            const [, prompt, packet, proof] = params;
+            expect(prompt).toContain('original AUDIO clips in audioIndex order');
+            expect(prompt).not.toContain('NO audio');
+            expect(packet.audio.length).toBe(proof.audio.length);
+            const response = await reply(prompt);
+            return { ...response, meta: { provider: 'openai', model: 'gpt-6.3-astra', apiMode: 'responses',
+                nativeMedia: { method: 'audio_keyframes', inputAudioFiles: packet.audio.length } } };
+        });
+        try {
+            const root = { clipMediaReview: { songAudio: true }, ai: { text: { daiYu: { baseUrl: 'http://localhost', apiKey: 'mock' } } } };
+            const run = () => usage.runClipUsage({ kind: 'songs', mediaPath: 'fake', directory: f.directory, notifyEnabled: false },
+                () => b.calibrateBoundaries([f.events[0]], { ...args, root, request: undefined }));
+            const direct = await run();
+            const verification = direct.events[0].verification;
+            expect(verification).toMatchObject({ decision: 'keep', method: 'independent_local_asr', provider: 'openai',
+                apiMode: 'responses', model: 'gpt-6.3-astra', nativeAudio: { method: 'audio_keyframes' } });
+            expect((await run()).cacheHits).toBe(1);
+            fs.writeFileSync(path.join(verification.evidenceDirectory, 'audio-1.mp3'), 'modified');
+            expect((await run()).events[0].verification.decision).toBe('uncertain');
+            expect(native).toHaveBeenCalledTimes(1);
+        } finally { native.mockRestore(); }
     } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
 });
 test('long partial performances also use only boundary excerpts and the batch requests minimal thinking', async () => {

@@ -29,8 +29,9 @@ function recordSelectionDiagnostic(diagnostics, context, result = null, error = 
 }
 
 async function requestSelectionText(prompt, requestOptions, config, rootConfig, info, phase, diagnostics, validate) {
-    return require('../workflow-runtime').loadWorkflow('ai/usage').withUsagePhase(phase, () =>
-        requestSelectionTextInPhase(prompt, requestOptions, config, rootConfig, info, phase, diagnostics, validate));
+    return require('./clipTelemetry.ts').trackRequest(phase, () =>
+        require('../workflow-runtime').loadWorkflow('ai/usage').withUsagePhase(phase, () =>
+            requestSelectionTextInPhase(prompt, requestOptions, config, rootConfig, info, phase, diagnostics, validate)));
 }
 
 async function requestSelectionTextInPhase(prompt, requestOptions, config, rootConfig, info, phase, diagnostics, validate) {

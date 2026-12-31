@@ -114,6 +114,34 @@ test('topic style processing completes before final publication and registration
     expect(order).toEqual(['review']); expect(rows[0].style).toBe('highlight_first');
 });
 
+test.each(['own', 'topic'])('missing or negative %s coverage cannot enter expensive automatic precision', async kind => {
+    const f = fixture(kind);
+    Object.assign(f.context.config.editorialStyles, { mode: 'precision', requirePrecision: true });
+    f.context.rootConfig['clipCuration'] = { enabled: true, includeKeywordTopics: true, roomIds: ['25788785'] };
+    const creative = jest.spyOn(require('./creative_runner'), 'runCreativeEnhancement');
+    for (const curation of [undefined, { version: 1, status: 'covered' }]) {
+        const [row] = await applyStyles([{ ...f.baseline, curation }], f.context);
+        expect(row).toMatchObject({ uploadReady: false, editorialStyle: { status: 'kept_original', failure: expect.stringContaining('同题核查') } });
+    }
+    expect(creative).not.toHaveBeenCalled();
+});
+
+test('a peer who posted during a long baseline wait is recorded and no creative stage starts', async () => {
+    const f = fixture('own');
+    Object.assign(f.context.config.editorialStyles, { mode: 'precision', requirePrecision: true });
+    f.context.rootConfig['clipCuration'] = { enabled: true, roomIds: ['25788785'] };
+    const latest = { status: 'covered', reason: '已有同题成片', support: { status: 'recorded' } };
+    const check = jest.fn(async () => ({ curation: latest }));
+    jest.spyOn(runtime.loadWorkflow('clipping/peerCoverageRuntime'), 'createWindowRecheck').mockReturnValue(check);
+    const creative = jest.spyOn(require('./creative_runner'), 'runCreativeEnhancement');
+    const [result] = await applyStyles([f.baseline], f.context);
+    expect(check).toHaveBeenCalledWith(f.baseline, f.baseline.window, undefined, true);
+    expect(result).toMatchObject({ curation: latest, uploadReady: false,
+        editorialStyle: { status: 'kept_original', failure: '已有同题成片' } });
+    expect(JSON.parse(fs.readFileSync(f.baseline.output.metadataPath, 'utf8')).curation).toEqual(latest);
+    expect(creative).not.toHaveBeenCalled();
+});
+
 test('own precision keeps the reviewed factual copy separate from the source-prefixed publication copy', async () => {
     const f = fixture('own'); f.context.config.editorialStyles.mode = 'precision';
     const { copyDigest } = require('./actor_review');

@@ -2,7 +2,7 @@
 // 供 ai_text_generator 的 daiYu fallbackChain 使用
 // 依赖注入: 由 ai_text_generator 在加载时 bindDeps 注入共享工具, 避免模块循环依赖
 const crypto = require('crypto');
-const fetch = require('node-fetch');
+const fetch = require('../model_fetch.ts')();
 const HttpsProxyAgent = require('https-proxy-agent').HttpsProxyAgent;
 const configLoader = require('../config-loader');
 

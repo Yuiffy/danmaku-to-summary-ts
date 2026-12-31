@@ -8,6 +8,7 @@ export interface EditorialStylesConfig {
     opManifests?: string[];
     requirePrecision?: boolean;
     precisionMaxClips?: number;
+    precisionConcurrency?: number;
 }
 
 /** Pick once before rendering; the concrete manifest is then bound into the review timeline. */
@@ -58,6 +59,11 @@ export function parseStyleChoices(text: string, candidates: StyleCandidate[], fo
     });
 }
 
+export function eligibleForStyle(baseline: Record<string, any>): boolean {
+    return Boolean(baseline.uploadReady && !baseline.publicCopyPending && !baseline.preRenderHold
+        && !baseline.output?.mediaError && !baseline.output?.coverError && baseline.output?.burnedSubtitles === true);
+}
+
 /** Shared decisions; IO and precision/media adapters belong to the callers. */
 export async function applyEditorialChoices<T extends Record<string, any>>(artifacts: T[], settings: EditorialStylesConfig, io: {
     candidate(artifact: T, id: number): Promise<StyleCandidate>;
@@ -65,24 +71,39 @@ export async function applyEditorialChoices<T extends Record<string, any>>(artif
     highlight(artifact: T, plan: HookPlan): Promise<T>;
     precision(artifact: T, reason: string, contextDanmakuAt?: number): Promise<T>;
     save(artifact: T): Promise<void>;
+    priorStyle?(artifact: T): 'precision' | 'other' | undefined;
+    finalize?(artifact: T): Promise<T>;
 }): Promise<T[]> {
     if (!settings.enabled) return artifacts;
     const mode = settings.mode || 'auto';
     if (!['auto', 'ordinary', 'highlight_first', 'precision'].includes(mode)) throw new Error('Invalid editorialStyles.mode');
     if (settings.requirePrecision && mode !== 'precision') throw new Error('Required precision must use precision mode');
-    const eligible = (baseline: T) => baseline.uploadReady && !baseline.publicCopyPending && !baseline.preRenderHold
-        && !baseline.output?.mediaError && !baseline.output?.coverError && baseline.output?.burnedSubtitles === true;
     const limit = settings.precisionMaxClips;
     if (limit !== undefined && (mode !== 'precision' || !Number.isSafeInteger(limit) || limit < 1)) {
         throw new Error('Invalid precisionMaxClips for editorial style');
     }
-    const precisionIndices = limit === undefined ? null : new Set(artifacts.map((baseline, index) => ({ baseline, index }))
-        .filter(({ baseline }) => eligible(baseline))
-        .sort((a, b) => (b.baseline.publication?.score ?? -1) - (a.baseline.publication?.score ?? -1) || a.index - b.index)
-        .slice(0, limit).map(({ index }) => index));
-    const results: T[] = [];
-    for (const [index, baseline] of artifacts.entries()) {
-        if (!eligible(baseline)) { results.push(baseline); continue; }
+    const concurrency = mode === 'precision' ? settings.precisionConcurrency ?? 1 : 1;
+    if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 3) throw new Error('Invalid precisionConcurrency');
+    const prior = artifacts.map(row => io.priorStyle?.(row));
+    const used = prior.filter(choice => choice === 'precision').length;
+    const indices = artifacts.map((_, index) => index).filter(index => !prior[index] && eligibleForStyle(artifacts[index]));
+    const priority = indices.slice().sort((a, b) => (artifacts[b].publication?.score ?? -1) - (artifacts[a].publication?.score ?? -1) || a - b);
+    const precisionIndices = limit === undefined ? null : new Set(priority.slice(0, Math.max(0, limit - used)));
+    const results = artifacts.slice();
+    // Final review has its own concurrency limit. Keep the style workers free
+    // and drain all outstanding reviews before returning or propagating errors.
+    let reviewFailure: unknown;
+    const reviews: Promise<void>[] = [];
+    const finish = (index: number, artifact: T) => {
+        results[index] = artifact;
+        if (io.finalize) reviews.push(io.finalize(artifact).then(final => { results[index] = final; })
+            .catch(error => { reviewFailure ??= error || new Error('Final review failed'); }));
+    };
+    artifacts.forEach((row, index) => {
+        if (io.finalize && !prior[index] && !eligibleForStyle(row)) finish(index, row);
+    });
+    async function processArtifact(index: number) {
+        const baseline = artifacts[index];
         const overLimit = precisionIndices !== null && !precisionIndices.has(index);
         let current = baseline, choice: StyleChoice | undefined;
         try {
@@ -116,7 +137,25 @@ export async function applyEditorialChoices<T extends Record<string, any>>(artif
             }
         }
         await io.save(current);
-        results.push(current);
+        finish(index, current);
     }
+    // One shared media scheduler in the adapter still controls GPU/encoder leases.
+    // Save each finished artifact immediately, but never renumber the review list.
+    const work = concurrency > 1 ? priority : indices;
+    // The ordinary fallback for a candidate outside the quota is already
+    // decided. Save it before occupying all workers with long precision jobs.
+    if (io.finalize && precisionIndices) work.sort((a, b) => Number(precisionIndices.has(a)) - Number(precisionIndices.has(b)));
+    let cursor = 0, stopped = false;
+    async function worker() {
+        while (!stopped && cursor < work.length) {
+            try { await processArtifact(work[cursor++]); }
+            catch (error) { stopped = true; throw error; }
+        }
+    }
+    const done = await Promise.allSettled(Array.from({ length: Math.min(concurrency, work.length) }, worker));
+    await Promise.all(reviews);
+    const failed = done.find(result => result.status === 'rejected');
+    if (failed?.status === 'rejected') throw failed.reason;
+    if (reviewFailure) throw reviewFailure;
     return results;
 }
