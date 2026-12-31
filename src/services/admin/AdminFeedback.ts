@@ -5,13 +5,33 @@ import { AdminError } from './AdminFiles';
 import { AdminFeedbackSession } from './AdminFeedbackSession';
 import { FeedbackAgentRunner } from './AdminFeedbackAgent';
 import { ACTIVITY_TITLE_EVIDENCE_ERROR, directActivityPublicNamePlan, feedbackPrompt, FeedbackPlan, FeedbackPlanner, isUnchangedReview, missingFeedbackFields, parseFeedbackPlan } from './AdminFeedbackPolicy';
-import { PreUploadPeerCoverageGate } from './AdminPreUploadPeerCoverage';
+import { PreUploadPeerCoverageGate, requirePeerClearance } from './AdminPreUploadPeerCoverage';
+import { clipCommand } from './AdminCommandPolicy';
 
 /** One saved operator intent; all media/review/queue mutations remain with the existing CLIs. */
 export class AdminFeedback {
   constructor(private readonly clips: AdminClipStore, private readonly jobs: AdminJobs,
     private readonly run: CommandRunner, private readonly plan: FeedbackPlanner, private readonly agent?: FeedbackAgentRunner,
     private readonly directFeedback = true, private readonly peerCoverageGate?: PreUploadPeerCoverageGate) {}
+
+  submitPrecision(id: string, body: any): AdminJob {
+    const command = clipCommand(id, body);
+    if (command.action !== 'precision') throw new AdminError('只支持精切');
+    const validate = () => {
+      const detail = this.clips.detail(id);
+      if (detail.category !== 'clip' || detail.revision !== body.revision) throw new AdminError('切片已变化，请刷新后再精切', 409);
+      this.assertEditable(id);
+    };
+    validate();
+    const override = body.peerCoverageOverride === true;
+    return this.jobs.submitOperation(command.action, id, { note: body.note, revision: body.revision, peerCoverageOverride: override },
+      async (output, update) => {
+        await requirePeerClearance({ clips: this.clips, gate: this.peerCoverageGate, id, checkpoint: 'precision',
+          output, update, validate, note: body.note, override });
+        update({ phase: '正在精切并检查成片' });
+        return this.run(command, output);
+      }, validate);
+  }
 
   submit(id: string, body: any): AdminJob {
     if (body.publishApproved !== true) throw new AdminError('请明确授权修改完成后投稿');

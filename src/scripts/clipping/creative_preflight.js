@@ -15,7 +15,14 @@ function prepareCreativeDraft(raw, { moments, sourceId, duration, settings, asse
             const checked = validateCreativePlan({ effects: [draft] }, moments, sourceId, duration,
                 { ...settings, variety: false }, assets, evidence, { fillDanmaku: false });
             const spatial = anchorSpatialPlan(checked, resolution, settings, assets);
-            for (const effect of spatial.effects) focusBounds(effect, resolution.width, resolution.height);
+            for (const effect of spatial.effects) {
+                focusBounds(effect, resolution.width, resolution.height);
+                if (effect.danmaku?.style === 'bubble') {
+                    const card = require('./quoteBubble.ts').bubbleGeometry(effect.danmaku, resolution.width, resolution.height);
+                    if (effect.zoom?.framing === 'fill') require('./stickerScene.ts').checkQuotePlacement(
+                        card, resolution, effect.zoom, effect.sticker?.layers);
+                }
+            }
             layoutSubtitleAss(subtitleAss, spatial, subtitleStyle);
             normalized.push(draft);
         } catch (error) {
@@ -35,6 +42,7 @@ function prepareCreativeDraft(raw, { moments, sourceId, duration, settings, asse
 function shouldConvertAvatarZoom(row, settings, profile, resolution) {
     if (row.zoom?.target !== 'avatar') return false;
     if (settings.avatarMode === 'circle') return true;
+    if (row.zoom.framing === 'fill' && row.sticker?.kind === 'composition') return false;
     if (settings.avatarMode !== 'auto' || settings.focusPlacement !== 'source'
         || !['gameplay', 'mixed', 'tutorial'].includes(profile?.kind)) return false;
     const box = row.zoom.targetBox;

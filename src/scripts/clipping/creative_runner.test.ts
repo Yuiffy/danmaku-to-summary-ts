@@ -2,10 +2,11 @@ export {};
 const fs = require('fs'), os = require('os'), path = require('path'), sharp = require('sharp');
 const { runCreativeEnhancement, requestedLaugh } = require('./creative_runner');
 
-test.each(['passed', 'quiet_impact', 'qa_rejected', 'render_failed', 'source_changed', 'sound_plan', 'sound_plan_circle', 'crop_repaired', 'crop_still_unsafe', 'many_moments', 'tutorial', 'performance', 'spatial_repaired', 'spatial_repair_twice', 'cover_protected', 'cover_allowed', 'cover_allowed_qa_rejected', 'visual_qa_repaired', 'visual_qa_inline', 'visual_qa_invalid', 'visual_qa_persistent', 'focus_qa_repaired', 'content_only', 'content_only_forced', 'content_only_discarded_moments', 'content_only_topic_plan', 'context_only'])('creative pipeline %s binds the final artifact or returns the exact ordinary media/copy', async outcome => {
+test.each(['conversation', 'passed', 'quiet_impact', 'qa_rejected', 'render_failed', 'source_changed', 'sound_plan', 'sound_plan_circle', 'crop_repaired', 'crop_still_unsafe', 'many_moments', 'tutorial', 'performance', 'spatial_repaired', 'spatial_repair_twice', 'cover_protected', 'cover_allowed', 'cover_allowed_qa_rejected', 'visual_qa_repaired', 'visual_qa_inline', 'visual_qa_invalid', 'visual_qa_persistent', 'focus_qa_repaired', 'content_only', 'content_only_forced', 'content_only_discarded_moments', 'content_only_topic_plan', 'context_only'])('creative pipeline %s binds the final artifact or returns the exact ordinary media/copy', async outcome => {
     const contentOnly = outcome.startsWith('content_only');
+    const library = outcome === 'conversation';
     const topicPlan = outcome === 'content_only_topic_plan';
-    const profileCase = contentOnly || ['tutorial', 'performance'].includes(outcome);
+    const profileCase = contentOnly || ['tutorial', 'performance', 'conversation'].includes(outcome);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'creative-runner-'));
     const sourcePath = path.join(dir, 'source.mp4'), sourceSrt = path.join(dir, 'source.srt');
     const output = { mediaPath: path.join(dir, 'clip.mp4'), srtPath: path.join(dir, 'clip.srt'),
@@ -28,7 +29,7 @@ test.each(['passed', 'quiet_impact', 'qa_rejected', 'render_failed', 'source_cha
                     const samples = new Float32Array((topicPlan ? 25.34 : contentOnly ? 33 : 60) * 16000 * 2), rendered = args.at(-1).includes('audio-rendered');
                     for (let i = 0; i < samples.length; i++) {
                         const t = Math.floor(i / 2) / 16000;
-                        samples[i] = .1 * Math.sin(2 * Math.PI * 200 * t) + (rendered && !contentOnly && outcome !== 'context_only' && t >= 5.2 && t < 7 ? .015 * Math.sin(2 * Math.PI * 900 * t) : 0);
+                        samples[i] = .1 * Math.sin(2 * Math.PI * 200 * t) + (rendered && !library && !contentOnly && outcome !== 'context_only' && t >= 5.2 && t < 7 ? .015 * Math.sin(2 * Math.PI * 900 * t) : 0);
                     }
                     fs.writeFileSync(args.at(-1), Buffer.from(samples.buffer));
                 }
@@ -54,6 +55,16 @@ test.each(['passed', 'quiet_impact', 'qa_rejected', 'render_failed', 'source_cha
         Object.assign(original, { mode: 'own_stream_fun_review' });
         context.config.automaticPublication = { mode: 'auto', roomIds: ['room'] };
         if (outcome === 'quiet_impact') context.config.enhancements.creative.variety = true;
+    }
+    if (library) {
+        const png = await sharp(jpeg).png().toBuffer(), manifest = path.join(dir, 'catalog.json');
+        const sticker = { id: 'reaction', kind: 'sticker', label: '灵光一现', tags: ['发现重点'], file: 'reaction.png',
+            sha256: require('crypto').createHash('sha256').update(png).digest('hex'), creator: 'test', license: 'test',
+            sourceUrl: 'https://test.invalid/source', downloadUrl: 'https://test.invalid/file', licenseUrl: 'https://test.invalid/license' };
+        fs.writeFileSync(path.join(dir, sticker.file), png);
+        fs.writeFileSync(manifest, JSON.stringify({ version: 1, cacheDirectory: dir, assets: [sticker] }));
+        context.config.enhancements.creative.assetManifest = manifest;
+        Object.assign(context.options, { creativeOriginalPace: true, creativeLibraryStickers: true });
     }
     if (outcome.startsWith('sound_plan')) {
         const bytes = Buffer.from('fixture audio'), assetManifest = path.join(dir, 'assets.json');
@@ -120,7 +131,7 @@ test.each(['passed', 'quiet_impact', 'qa_rejected', 'render_failed', 'source_cha
             if (outcome === 'context_only') expect(prompt).toContain('原观众提问补前情，不重复回答');
             let value;
             if (phase.includes('story-qa')) value = { approved: true, issues: [] };
-            else if (phase.includes('story')) value = { profile: { kind: contentOnly ? 'tutorial' : outcome, tone: 'neutral', density: 'light', preserveContinuity: outcome === 'performance',
+            else if (phase.includes('story')) value = { profile: { kind: contentOnly ? 'tutorial' : outcome, tone: library ? 'comic' : 'neutral', density: 'light', preserveContinuity: outcome === 'performance',
                 music: 'none', laughter: false, reason: '保留完整内容' }, keep: [{ fromCue: 'C1', toCue: 'C1', role: outcome === 'performance' ? 'performance' : 'explanation', reason: '完整说明' },
                     ...(topicPlan ? [{ fromCue: 'C3', toCue: 'C3', role: 'closing', reason: '后续结论' }] : [])] };
             else if (phase.includes('moments')) {
@@ -158,6 +169,13 @@ test.each(['passed', 'quiet_impact', 'qa_rejected', 'render_failed', 'source_cha
                 if (profileCase) value.effects[0] = { momentId: 'M1', frameIds: ['M1F0', 'M1F1', 'M1F2'], visualConfirmed: true, reason: '关键细节保持上下文',
                     focusInset: { target: 'detail', shape: 'rectangle', placement: 'source',
                         sourceBox: { x: .2, y: .2, width: .2, height: .1 }, magnification: 1.5, clearOfAction: true } };
+                if (library) {
+                    expect(prompt).toContain('"momentIds":["M1"]');
+                    expect(prompt).not.toContain('sound 和 sticker 必须为 null');
+                    value.effects[0] = { momentId: 'M1', frameIds: ['M1F0', 'M1F1', 'M1F2'], visualConfirmed: true,
+                        reason: '发现重点的反应', sticker: { id: 'reaction', x: .25, y: .25, width: .2, motion: 'pop', clearOfSubject: true },
+                        sound: { id: 'pop', offsetSeconds: 0, levelDb: -10 } };
+                }
                 if (contentOnly || outcome === 'context_only') value.effects = [];
                 if (spatialCase) {
                     if (repair) {
@@ -176,6 +194,12 @@ test.each(['passed', 'quiet_impact', 'qa_rejected', 'render_failed', 'source_cha
                     value.effects[0].faceInset = { sourceBox: { x: .75, y: .8, width: .1, height: .17 },
                         placement: 'source', diameter: .4, clearOfAction: true };
                 }
+            }
+            else if (phase.includes('retain-face')) {
+                expect(prompt).toContain('portraitBox');
+                value = { faces: Array.from({ length: outcome === 'many_moments' ? 8 : 1 }, (_, i) => ({ momentId: 'M'+(i+1), clearOfAction: true, ...(outcome === 'passed'
+                    ? { sourceBox: { x: .88, y: .68, width: .09, height: .18 }, portraitBox: { x: .8, y: .55, width: .2, height: .45 } }
+                    : { sourceBox: null }) })) };
             }
             else if (phase.includes('sound-plan')) value = { sounds: [{ momentId: 'M1', id: 'audience_laugh', offsetSeconds: 2.2, levelDb: -8 }] };
             else if (phase.includes('qa-repair')) {
@@ -225,14 +249,21 @@ test.each(['passed', 'quiet_impact', 'qa_rejected', 'render_failed', 'source_cha
     };
     try {
         const result = await runCreativeEnhancement(original, context, dependencies);
-        if ((topicPlan || outcome === 'context_only') && result.creativeResult.status !== 'edited') throw new Error(result.creativeResult.reason);
+        if ((library || topicPlan || outcome === 'context_only') && result.creativeResult.status !== 'edited') throw new Error(result.creativeResult.reason);
         if (outcome.startsWith('visual_qa_')) expect(result.creativeResult.history.filter(row => row.stage === 'error')).toEqual([]);
-        if (contentOnly || spatialCase || ['passed', 'quiet_impact', 'sound_plan', 'sound_plan_circle', 'crop_repaired', 'many_moments', 'tutorial', 'performance', 'cover_allowed', 'cover_protected', 'visual_qa_repaired', 'visual_qa_inline', 'visual_qa_invalid', 'focus_qa_repaired', 'context_only'].includes(outcome)) {
+        if (library || contentOnly || spatialCase || ['passed', 'quiet_impact', 'sound_plan', 'sound_plan_circle', 'crop_repaired', 'many_moments', 'tutorial', 'performance', 'cover_allowed', 'cover_protected', 'visual_qa_repaired', 'visual_qa_inline', 'visual_qa_invalid', 'focus_qa_repaired', 'context_only'].includes(outcome)) {
             if (topicPlan) {
                 expect(result.audioQa.seams).toHaveLength(1);
                 expect(context.topic.runFfmpeg.mock.calls.filter(([args]) => /qa-joins-\d+\.jpg$/.test(args.at(-1)))).toHaveLength(3);
             }
             expect(result.creativeResult.status).toBe('edited'); expect(result.qaResult.status).toBe('passed');
+            if (library) {
+                expect(result.creativePlan.effects[0].sticker.id).toBe('reaction');
+                expect(result.creativePlan.assetDigests.reaction).toMatch(/^[a-f0-9]{64}$/);
+                expect(await require('../workflow-runtime').loadWorkflow('clipping/enhancement').hasCurrentCreativeDecode(result)).toBe(true);
+                expect(result.audioQa.status).toBe('passed');
+                expect(require('./assetSourcing.ts').recentUses(dir)).toEqual([['reaction']]);
+            }
             expect(result.qaResult.digests.video).toMatch(/^[a-f0-9]{64}$/);
             if (outcome === 'context_only') {
                 expect(result.creativePlan.contextQuestion).toEqual(context.options.creativeContextQuestion);
@@ -306,7 +337,10 @@ test.each(['passed', 'quiet_impact', 'qa_rejected', 'render_failed', 'source_cha
             expect(context.topic.cutClipMedia.mock.calls[1][4].creativePlan.effects[0].zoom).toBeDefined();
             expect(result.creativeResult.history.filter(row => row.stage === 'qa')).toHaveLength(2);
         }
-        expect(stages).toHaveLength(outcome === 'content_only_forced' ? 3 : outcome === 'content_only' ? 4 : outcome === 'visual_qa_inline' ? 4 : outcome.startsWith('visual_qa_') || outcome === 'focus_qa_repaired' ? 5 : spatialCase ? outcome === 'spatial_repair_twice' ? 5 : 4 : outcome === 'tutorial' ? 4 : profileCase ? 5 : outcome === 'render_failed' ? 2 : ['sound_plan', 'sound_plan_circle', 'crop_repaired', 'crop_still_unsafe'].includes(outcome) ? 4 : 3);
+        if (outcome === 'passed') expect(result.creativePlan.effects[0].faceInset.portraitBox.width).toBe(.2);
+        const expectsFaceCheck = ['passed', 'quiet_impact', 'qa_rejected', 'render_failed', 'source_changed', 'sound_plan', 'many_moments', 'visual_qa_repaired', 'visual_qa_inline', 'visual_qa_invalid', 'visual_qa_persistent'].includes(outcome);
+        expect(stages.filter(stage => stage.includes('retain-face'))).toHaveLength(expectsFaceCheck ? 1 : 0);
+        expect(stages.filter(stage => !stage.includes('retain-face'))).toHaveLength(outcome === 'content_only_forced' ? 3 : outcome === 'content_only' ? 4 : outcome === 'visual_qa_inline' ? 4 : outcome.startsWith('visual_qa_') || outcome === 'focus_qa_repaired' ? 5 : spatialCase ? outcome === 'spatial_repair_twice' ? 5 : 4 : outcome === 'tutorial' ? 4 : profileCase ? 5 : outcome === 'render_failed' ? 2 : ['sound_plan', 'sound_plan_circle', 'crop_repaired', 'crop_still_unsafe'].includes(outcome) ? 4 : 3);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }, 15000);
 

@@ -148,6 +148,69 @@ it('attempts requested precision omitted by planning and holds a failed render b
   expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('精切制作或质检未通过') });
 });
 
+it.each(['covered', 'needs_review', 'platform_unavailable'])('stops %s before either Web precision command starts', async kind => {
+  const gate: PreUploadPeerCoverageGate = { check: jest.fn().mockResolvedValue({
+    status: kind === 'covered' ? 'covered' : 'needs_review', cached: false, reason: '需先核对',
+    decision: { failureKind: kind, support: { status: 'recorded', actions: { like: 'confirmed', repost: 'unknown_no_replay' } } }
+  }) };
+  const f = fixture({ precision: true }, undefined, true, gate);
+  editorialRunner(f);
+  await request(f.app).post('/clips/3354/actions').set(f.headers).send({ ...f.input('只做精切'), action: 'precision' }).expect(202);
+  await f.jobs.flush();
+  const single = f.jobs.latest('precision', '3354');
+  expect(single).toMatchObject({ status: 'failed', output: expect.stringContaining('暂停精切') });
+  if (kind === 'covered') {
+    expect(single?.output).toContain('转发结果未知');
+    expect(single?.output).not.toContain('已执行支持');
+  }
+  expect(f.run).not.toHaveBeenCalled();
+  f.feedback.submit('3354', f.input('精切一下，把无关等待删掉')); await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('暂停精切') });
+  expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review']);
+  expect((gate.check as jest.Mock).mock.calls.map(args => args[4])).toEqual(['precision', 'precision']);
+});
+
+it('checks the source before feedback precision and checks the selected final before enqueue', async () => {
+  const gate: PreUploadPeerCoverageGate = { check: jest.fn().mockResolvedValueOnce({ status: 'original', cached: false })
+    .mockResolvedValueOnce({ status: 'covered', cached: false, reason: '另一个 UP 刚刚发布' }) };
+  const f = fixture({ precision: true }, undefined, true, gate); editorialRunner(f);
+  f.feedback.submit('3354', f.input('精切一下，把无关等待删掉')); await f.jobs.flush();
+  expect((gate.check as jest.Mock).mock.calls.map(args => args[4])).toEqual(['precision', 'upload']);
+  expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review', 'precision', 'select-precision']);
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('另一个 UP') });
+});
+
+it('precision override applies to the peer reviewed on screen and stops if a new peer appears', async () => {
+  const peer = { bvid: 'BV1peer00001' };
+  const approved = { status: 'covered', reason: '已逐条核对', cached: true, decision: { peer, matches: [peer] } };
+  const gate = { check: jest.fn().mockResolvedValueOnce({ ...approved, decision: {
+    peer, matches: [peer, { bvid: 'BV1peer00003', status: 'irrelevant' }, { bvid: 'BV1peer00004', status: 'own_account' }]
+  } }).mockResolvedValueOnce({
+    ...approved, decision: { matches: [peer, { bvid: 'BV1peer00002' }] }
+  }) };
+  const f = fixture({}, undefined, true, gate);
+  f.clips.savePreUploadPeerCoverage('3354', approved);
+  f.run.mockResolvedValue(0);
+  const input = { ...f.input('只制作一个本地精切版本'), action: 'precision', peerCoverageOverride: true };
+  f.feedback.submitPrecision('3354', input); await f.jobs.flush();
+  expect(f.run).toHaveBeenCalledTimes(1);
+  expect(f.clips.latestPeerCoverageOverride('3354')).toMatchObject({ bvids: [peer.bvid], checkpoint: 'precision' });
+  f.feedback.submitPrecision('3354', input); await f.jobs.flush();
+  expect(f.jobs.latest('precision', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('同题证据已变化') });
+  expect(f.run).toHaveBeenCalledTimes(1);
+});
+
+it('Web precision revalidates the revision after peer lookup before paying for the edit', async () => {
+  const gate: PreUploadPeerCoverageGate = { check: jest.fn(async () => {
+    fs.appendFileSync(f.srt, '\nchanged');
+    return { status: 'original' as const, cached: false, reason: '已查' };
+  }) };
+  const f = fixture({}, undefined, true, gate);
+  f.feedback.submitPrecision('3354', { ...f.input('仅精切'), action: 'precision' }); await f.jobs.flush();
+  expect(f.jobs.latest('precision', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('已变化') });
+  expect(f.run).not.toHaveBeenCalled();
+});
+
 it('renders and selects passed precision under the same ID before enqueueing feedback', async () => {
   const f = fixture({ precision: true }, undefined, true); editorialRunner(f);
   f.feedback.submit('3354', f.input('精切一下，把无关等待删掉')); await f.jobs.flush();
@@ -407,16 +470,19 @@ it('continues direct feedback publication when the Bilibili coverage call is una
 });
 
 it('pauses a direct feedback publication for covered peer content, then allows a reviewed override', async () => {
+  const evidence = { status: 'covered' as const, reason: '已确认同题：BV1peer00001',
+    decision: { peer: { bvid: 'BV1peer00001' } } };
   const peerCoverageGate: PreUploadPeerCoverageGate = {
     check: jest.fn()
-      .mockResolvedValueOnce({ status: 'covered' as const, reason: '已确认同题：BV1peer00001', cached: false })
-      .mockResolvedValueOnce({ status: 'covered' as const, reason: '已确认同题：BV1peer00001', cached: true })
+      .mockResolvedValueOnce({ ...evidence, cached: false })
+      .mockResolvedValueOnce({ ...evidence, cached: true })
   };
   const f = fixture({}, undefined, true, peerCoverageGate);
   f.feedback.submit('3354', f.input('投')); await f.jobs.flush();
   expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('已确认同题') });
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review']);
 
+  f.clips.savePreUploadPeerCoverage('3354', evidence);
   f.feedback.submit('3354', { ...f.input('投'), peerCoverageOverride: true }); await f.jobs.flush();
   expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded' });
   expect(peerCoverageGate.check).toHaveBeenCalledTimes(2);
@@ -435,10 +501,21 @@ it('allows a reviewed override when pre-upload peer evidence is only pending hum
   expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('待人工核查') });
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review']);
 
+  f.clips.savePreUploadPeerCoverage('3354', await (peerCoverageGate.check as jest.Mock).mock.results[0].value);
   f.feedback.submit('3354', { ...f.input('投'), peerCoverageOverride: true }); await f.jobs.flush();
   expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'succeeded', output: expect.stringContaining('人工已复核同题待核证据') });
   expect(f.run.mock.calls.map(([command]) => command.action)).toEqual(['approve-review', 'enqueue']);
   expect(f.clips.detail('3354').evidence.peerCoverageOverride).toMatchObject({ id: '3354', bvids: ['BV1peer00002'] });
+});
+
+it('does not treat a raw override as review of a previously unseen peer at upload', async () => {
+  const f = fixture({}, undefined, true, { check: jest.fn().mockResolvedValue({
+    status: 'covered', reason: '另一个 UP 刚刚发布', cached: false, decision: { peer: { bvid: 'BV1peer00001' } }
+  }) });
+  f.feedback.submit('3354', { ...f.input('投'), peerCoverageOverride: true }); await f.jobs.flush();
+  expect(f.jobs.latest('feedback-publish', '3354')).toMatchObject({ status: 'failed', output: expect.stringContaining('同题证据已变化') });
+  expect(f.clips.latestPeerCoverageOverride('3354')).toBeUndefined();
+  expect(f.run.mock.calls.map(([command]) => command.action)).not.toContain('enqueue');
 });
 
 it('refuses a reviewed override when the coverage lookup itself was unavailable', async () => {

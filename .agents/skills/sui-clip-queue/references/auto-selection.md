@@ -15,7 +15,7 @@
    修订先通过新边界、人物和原文复核，才启动渲染；不能默认先裁成片再用最终审核重裁。
 6. **自动 REVIEW 与最终发布审核**：生成 MP4、SRT、封面、逐片 metadata JSON、`UPLOAD_MANIFEST.json` 和 `REVIEW.md`；默认只登记短 ID。已明确启用 `automaticPublication.mode=auto` 的 allowlist 房间（当前生产岁己）可对 `activatedAt` 之后的新自动成片执行最终审核，通过后将既有 ID 自动入队。审核绑定来源、实际视频、字幕、封面与文案，worker 投稿前再次验证；`uploadReady`、选材高分或人物审核单独通过均不足以放行。机器上传读取 JSON，`plan-only` 只生成 `PLAN.json` 和 `REVIEW.md`。
 7. **可选残余召回**：仅在离线回归、漏选调查或模型故障排查时启用 `own_stream_residual_audit.js`；它排除已选窗口并输出 `RESIDUAL_REVIEW.md`，不进入日常最终清单，也不是自动投稿器。
-8. **剩余疑点与人工选材**：自动复核仍不确定的项保留原编号，走对应复核/重建命令。只有手动选材且尚无编号的素材才调用 `manual_clip_queue.js add`，选择 `small_sui` 或 `old_sui`。历史 ID 刷新、导入、旧计划重放不触发自动投稿，已投稿 ID 不重复上传。企微使用原有最终完整清单，汇总已投稿、已排队、重复跳过与待核状态；精切与普通片合并展示，不逐条补发成功消息或 BV 号。详见[自动投稿合同](../../../../docs/clip-publication-policy.md#审核通过后自动投稿)。
+8. **剩余疑点与人工选材**。自动复核仍不确定的项保留原编号，走对应复核/重建命令。只有手动选材且尚无编号的素材才调用 `manual_clip_queue.js add`，选择 `small_sui` 或 `old_sui`。历史 ID 刷新、导入、旧计划重放不触发自动投稿，已投稿 ID 不重复上传。企微全场梗概按录播起点串列短题，混排 R、P 和成片 ID，优先列出需要处理的异常。完整理由见 `REVIEW.md`，不逐条补发成功消息或 BV 号。详见[自动投稿合同](../../../../docs/clip-publication-policy.md#审核通过后自动投稿)。
 
 关键词流程使用独立的 `clipTopics.automaticPublication`：`scope=configured_keywords`、
 `policyVersion=topic-v1`、`mode=auto` 覆盖现有关键词来源房间并保留忽略名单。
@@ -54,7 +54,7 @@
 ## 防漏选和防重复
 
 - 自动 `maxClips` 是细编的硬上限，候选池上限独立维护，残余审计的 `maxCandidates` 只在审计启用时生效。
-- 岁己在边界去重后由 `publicationPolicy` 限制每场最多 5 条优先独立稿，全场分需至少 90，并通过独立价值与同题复核。已完成的底版按编辑分尝试最多 3 条精切，其余保留供人工选择。离线比较、恢复及合辑制作见[发布取舍](../../../../docs/clip-publication-policy.md)。
+- 岁己在边界去重后由 `publicationPolicy` 限制每场最多 5 条优先独立稿，全场分需至少 90，并通过独立价值与同题复核。保留有具体字幕证据的冷门看点参与全场排序。已完成的合格底版按编辑分尝试最多 5 条精切。精切前复核同题报告，扩窗重查。确认他人已覆盖后按配置赞藏转并记录，搜索失败或字幕不足时待核。离线比较、恢复及合辑制作见[发布取舍](../../../../docs/clip-publication-policy.md)。
 - 不强制时间覆盖；如果本次任务要求覆盖不同时间段，通过 `selectionPolicy.requireTimeCoverage` 打开。
 - 已选窗口及其直接相邻覆盖范围只有在残余审计启用时才排除，防止同一句话进入两个队列。
 - 需要排除特定内容时，通过 `selectionPolicy.excludedCategories` 指定，而不是把规则硬编码进通用 prompt。

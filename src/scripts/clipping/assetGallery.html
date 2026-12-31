@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>岁己 · 精切素材库</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f2ef;color:#1b3034;font:15px/1.6 system-ui;margin:4vw auto;width:min(1160px,92vw)}
+h1{letter-spacing:.05em;margin:0}header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}
+nav{display:flex;flex-wrap:wrap;gap:10px;margin:24px 0}input,select,button{border:1px solid #ccd7d5;border-radius:9px;background:white;padding:11px;color:inherit;font:inherit}
+#query{flex:1;min-width:200px}#seconds{width:130px}button{background:#14695c;color:white;border:none;cursor:pointer}
+main{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))}
+article{background:white;border-radius:14px;padding:21px;display:flex;flex-direction:column;gap:10px}
+small,a,code{color:#526e73}strong{color:#14695c}h3,p{margin:0}img,video{object-fit:contain;height:96px;max-width:100%}article div{margin-top:auto}
+</style>
+<header><h1>岁己 · 精切素材库</h1><strong id="count"></strong></header>
+<nav><input type="search" id="query" placeholder="搜索名称、标签、用途或 ID"><select id="kind"><option value="">全部类型</option><option value="laughter">罐头笑声</option><option value="sfx">其他音效</option><option value="sticker">透明贴纸</option><option value="official">岁己官方表情</option><option value="candidate">QQ 收藏候选</option></select><input id="seconds" type="number" min="0" step=".1" placeholder="最长秒数"><select id="state"><option value="">全部状态</option><option value="ready">可用</option><option value="disabled">已禁用</option><option value="review">有复审建议</option></select></nav>
+<main></main>
+<script>
+const rows=/*CATALOG*/;
+const get=id=>document.getElementById(id);
+let playing;
+function draw(){
+    playing?.pause();
+    const grid=document.querySelector('main');
+    grid.replaceChildren();
+    for(const a of rows){
+        const type=a.family==='laughter'?'laughter':a.kind==='sound'?'sfx':a.kind;
+        if(get('kind').value && type!==get('kind').value)continue;
+        if(get('seconds').value && !(a.sampleSeconds<=Number(get('seconds').value)))continue;
+        const state=get('state').value;
+        if(state==='review'?!a.suggestion:state && state!==a.status)continue;
+        const text=[a.label,a.id,a.usage,a.creator,a.note,a.suggestion,...(a.tags||[])].join(' ').toLowerCase();
+        if(!get('query').value.toLowerCase().trim().split(/\s+/).every(t=>text.includes(t)))continue;
+        const card=document.createElement('article');
+        grid.append(card);
+        function add(tag,value){const el=document.createElement(tag);el.textContent=value;card.append(el);return el}
+        add('small',(a.tags||[]).join(' · ')+'   /   '+(a.sampleSeconds?a.sampleSeconds+' s':'静态'));
+        add('h3',a.label);
+        add('code',a.id);
+        if(a.status==='disabled')add('strong','已禁用 · 仅供复核');
+        if(a.status==='candidate')add('strong','本机候选 · 未投入精切');
+        if(a.status==='official')add('strong',a.qqShare===false?'B站官方预览 · 仅本机':'B站官方预览 · QQ 可领取');
+        if(!['ready','disabled','candidate','official'].includes(a.status))add('strong','文件不可用');
+        else if(a.animation==='green_hand'){
+            const video=add('video','');video.muted=true;video.controls=true;video.preload='metadata';
+            video.src=a.file+'#t='+a.sampleStart+','+(a.sampleStart+a.sampleSeconds)
+        }
+        else if(a.kind!=='sound'){const img=add('img','');img.loading='lazy';img.src=a.file}
+        else add('button','▷  原声试听  ·  混音调整 '+(a.trimDb||0)+' dB').onclick=event=>{
+            const button=event.currentTarget;
+            const stop=playing && !playing.paused && playing.button===button;
+            playing?.pause();
+            if(stop)return;
+            const sound=new Audio(a.file+'#t='+a.sampleStart+','+(a.sampleStart+a.sampleSeconds));
+            playing=sound;sound.button=button;
+            const label=button.textContent;
+            sound.onplay=()=>button.textContent='停止试听';
+            sound.onpause=()=>button.textContent=label;
+            sound.play().catch(()=>button.textContent='播放失败');
+        };
+        add('p',a.usage);
+        if(a.note)add('p','备注 · '+a.note);
+        if(a.suggestion)add('p','待复核 · '+a.suggestion);
+        add('div','');
+        const link=add(a.sourceUrl?'a':'small',a.creator+' · '+a.license);
+        if(a.sourceUrl)link.href=a.sourceUrl;link.target='_blank';link.rel='noopener';
+    }
+    get('count').textContent=grid.childElementCount+' / '+rows.length+' 条素材';
+}
+document.querySelector('nav').oninput=draw;
+draw();
+</script></html>

@@ -21,7 +21,49 @@ function clip(index, start, pending = false) {
 }
 
 describe('one numbered own-stream review with durable IDs', () => {
+  test('a late peer replaces the old decision in the timeline without asking to review the duplicate', () => {
+    const binding = { sourceMediaPath: 'room.mp4', sourceSrtSha256: 'source' };
+    const first = { index: 7, selected: true, start: 70, end: 80, curation: { ...binding, status: 'original' } };
+    const result = { ...clip(1, 70), automaticPublicationRequired: true, publication: { ...first, selected: false, reason: 'curation_covered' },
+      curation: { ...binding, status: 'covered', support: { actions: { like: 'confirmed', favorite: 'already_done', repost: 'confirmed' } } } };
+    const text = own.buildNotifyMarkdown([result], { publication: { decisions: [first] }, uploadRegistry: { clipIdsByReviewIndex: { 1: 88 } } });
+    expect(text).toContain('同题跳过 1 · 赞藏转已确认 1');
+    expect(text).toContain('1:10 ID88 Clip 1〔同题〕');
+    expect(text).not.toContain('需要处理');
+    expect(text).not.toContain('最终复核不可用');
+  });
   afterEach(() => jest.restoreAllMocks());
+
+  test('ranked sends never append a second list of public precision titles', async () => {
+    const made = { ...clip(1, 125), style: 'precision', publication: { candidateIndex: 2 },
+      precisionExperiment: { selected: true, reason: '不在通知里重复展示的精切理由' }, qaResult: { status: 'passed' } };
+    const metadata = { uploadRegistry: { clipIds: [74] },
+      aiStatus: { ranking: { selected: [{ candidateIndex: 2, topic: '忘开对讲机' }] } } };
+    const send = jest.fn();
+    await require('./own_notify').sendReviewList([made], metadata, 'mock', send, own.buildNotifyMarkdown);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][1]).toContain('2:05 ID74 忘开对讲机〔精切〕');
+    expect(send.mock.calls[0][1]).not.toMatch(/精切实验模式详情|重复展示的精切理由|Clip 1/u);
+  });
+
+  test('ranked notifications put real blockers first and show optional IDs once without reading source excerpts', async () => {
+    const held = clip(2, 80, true);
+    const rejected = { ...clip(1, 30), selectionRejection: { reason: 'editorial_deferred' }, publication: { index: 4 } };
+    const metadata = { uploadRegistry: { clipIds: [25, 72] }, aiStatus: { ranking: {
+      selected: [{ candidateIndex: 6, topic: '投篮反转' }],
+      skipped: [{ candidateIndex: 3, start: 10, topic: '锤子飞走了' }] } },
+      publication: { decisions: [{ index: 4, start: 30, end: 40, candidateIndex: 6, selected: false, title: '正文长标题' }] } };
+    const digest = require('../workflow-runtime').loadWorkflow('clipping/reviewDigest');
+    const read = jest.spyOn(digest, 'withReviewExcerpts');
+    const send = jest.fn();
+    await require('./own_notify').sendReviewList([rejected, held], metadata, 'mock', send, own.buildNotifyMarkdown);
+    const message = send.mock.calls[0][1];
+    expect(message).toContain('ID72 复核不可用');
+    expect(message).toContain('0:10 R3 锤子飞走了 · 0:30 P4/ID25 投篮反转 · 1:20 ID72');
+    expect(message.match(/ID25/gu)).toHaveLength(1);
+    expect(message).not.toMatch(/正文长标题|SRT:|弹幕:|分 \|/u);
+    expect(read).not.toHaveBeenCalled();
+  });
 
   test('new held candidates retain AI game tags and safe defaults through later review', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'own-held-tags-'));

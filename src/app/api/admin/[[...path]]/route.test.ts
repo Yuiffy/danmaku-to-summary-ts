@@ -221,3 +221,11 @@ it('forwards read-only ASR history pagination and rejects writes before reaching
   expect((await forwardAdmin(request('/queues/asr/history', { method: 'POST', body: '{}' }))).status).toBe(405);
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it('allows only reads on the exact AI usage endpoint', async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({ rows: [] }));
+  expect((await forwardAdmin(request('/ai-usage'))).status).toBe(200);
+  expect((await forwardAdmin(request('/ai-usage', { method: 'POST' }))).status).toBe(405);
+  expect((await forwardAdmin(request('/ai-usage/raw'))).status).toBe(404);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});

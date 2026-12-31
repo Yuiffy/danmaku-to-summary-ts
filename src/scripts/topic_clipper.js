@@ -765,20 +765,14 @@ async function cutClipMedia(source, window, srtPath, outputPath, config = {}) {
                     // rough clips), causing subtitle misalignment. trim+setpts is sample-accurate.
                     const trimStart = String(offsetInRoughClip);
                     const trimEnd = String(Number(offsetInRoughClip) + Number(duration));
-                    await runFfmpeg([
-                        '-y',
-                        ...buildSubtitleBurnInputArgs(config, { forceCpu: config.editCpuFallbackAttempted === true }),
-                        '-i', tempPath,
-                        ...(creativeInputs?.args || []),
-                        '-filter_complex', creative ? creative.buildCreativeFilter(config.creativePlan, videoRes, Number(trimStart), Number(trimEnd), burnAssPath, stickerPath, creativeInputs.bindings, overlay)
+                    await require('./clipping/creativeRender.ts').renderFilterGraph(runFfmpeg,
+                        buildSubtitleBurnInputArgs(config, { forceCpu: config.editCpuFallbackAttempted === true }),
+                        tempPath, creativeInputs?.args || [],
+                        creative ? creative.buildCreativeParts(config.creativePlan, videoRes, Number(trimStart), Number(trimEnd), burnAssPath, stickerPath, creativeInputs.bindings, overlay)
                             : edit ? edit.buildEditFilter(config.editPlan, actualRoughStart, escapeSubtitlePathForFfmpegFilter(burnAssPath), overlay)
                             : `[0:v]trim=start=${trimStart}:end=${trimEnd},setpts=PTS-STARTPTS[sub_v];[0:a]atrim=start=${trimStart}:end=${trimEnd},asetpts=PTS-STARTPTS[sub_a];[sub_v]${burnFilter}[vout]`,
-                        '-map', '[vout]',
-                        '-map', '[sub_a]',
-                        ...buildSubtitleBurnVideoArgs(config, { forceCpu: config.editCpuFallbackAttempted === true }),
-                        '-movflags', '+faststart',
-                        outputPath
-                    ], { ...ffmpegOptions, progressSeconds: creative ? config.creativePlan.duration : edit ? config.editPlan.duration : window.duration });
+                        buildSubtitleBurnVideoArgs(config, { forceCpu: config.editCpuFallbackAttempted === true }),
+                        outputPath, { ...ffmpegOptions, progressSeconds: creative ? config.creativePlan.duration : edit ? config.editPlan.duration : window.duration });
                     if (config.preserveCoverSource === true) {
                         keepTempForCover = true;
                         coverSourcePath = tempPath;

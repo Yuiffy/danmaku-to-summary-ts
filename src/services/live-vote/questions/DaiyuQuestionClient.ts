@@ -1,3 +1,4 @@
+import { modelTransport } from '../../../core/config/ModelTransport';
 import { MODEL_CALL_TIMEOUT_MS } from './QueryTiming';
 import { investigationModel } from './RecordingStats';
 import fetch from 'node-fetch';
@@ -51,7 +52,7 @@ export function createDaiyuQuestionCompletion(settings: DaiyuSettings, transport
   return async (request, signal) => {
     if (signal.aborted) throw new Error('Question cancelled');
     try {
-      const response = await transport(settings.url, {
+      const response = await modelTransport(transport, 'live-qa')(settings.url, {
         method: 'POST', redirect: 'error', signal: signal as any, timeout: MODEL_CALL_TIMEOUT_MS, size: 128 * 1024, agent,
         headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({

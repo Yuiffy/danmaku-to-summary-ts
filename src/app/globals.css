@@ -275,3 +275,5 @@ body {
   .progress-heading > .upload-state { font-size: 11px; }
 }
 @media (max-width: 850px) { .clip-progress-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+@media (min-width:851px) { .admin-sidebar nav { min-height:0; overflow-y:auto; } }

@@ -1,8 +1,10 @@
+import { modelTransport } from '../../core/config/ModelTransport';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import fetch, { Response } from 'node-fetch';
 import FormData = require('form-data');
 import sharp from 'sharp';
+import { qqCanvasSize, qqRequestedCanvas } from './QQImageSize';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { questionProviderSettings } from '../live-vote/questions/DaiyuQuestionClient';
 import { shanghaiDay } from '../bilibili/comment-replies/CommentPolicy';
@@ -76,7 +78,14 @@ export function createQQImageGenerator(root: string, appId: string, config: QQIm
       const format = qqImageOutputFormat(request.text), model = qqImageModel(request, config);
       const sources = preparedSources ?? (request.imageInput ? await inputs.loadForGeneration(request, signal, format === 'gif') : []);
       const { prompt, references, packing } = command ? qqImageCommandPlan(request, command, options, sources.length) : qqImagePlan(request, options, sources.length);
-      const fields = { model, prompt, n: '1', size: format === 'gif' ? '512x512' : qqImageLongComicRequested(request.text) || sources.length > 8 ? '1024x1536' : '1024x1024', quality: config.quality, output_format: format };
+      const editing = command ? command.mode === 'edit' : !!request.imageInput;
+      let size = format === 'gif' ? '512x512' : qqRequestedCanvas(request.text);
+      if (!size && (qqImageLongComicRequested(request.text) || (editing && sources.length > 8))) size = '1024x1536';
+      if (!size && editing && sources.length === 1) {
+        const { width, height } = await sharp(sources[0], { limitInputPixels: 25_000_000 }).metadata();
+        if (width && height) size = qqCanvasSize(width, height);
+      }
+      const fields = { model, prompt, n: '1', size: size ?? 'auto', quality: config.quality, output_format: format };
       let body: FormData | string, headers: Record<string, string>;
       if (references.length || sources.length) {
         const form = new FormData();
@@ -107,7 +116,7 @@ export function createQQImageGenerator(root: string, appId: string, config: QQIm
       signal.throwIfAborted();
       const endpoint = settings.url.replace(/\/chat\/completions$/u, references.length || sources.length ? '/images/edits' : '/images/generations');
       stage = 'image_http';
-      const response = await transport(endpoint, { method: 'POST', redirect: 'error', body, signal: signal as any,
+      const response = await modelTransport(transport, 'qq-image', model)(endpoint, { method: 'POST', redirect: 'error', body, signal: signal as any,
         timeout: config.timeoutMs, size: 24 * 1024 * 1024, headers: { ...headers, Authorization: `Bearer ${settings.apiKey}` },
         agent: settings.proxy ? new HttpsProxyAgent(settings.proxy) : undefined });
       if (Number.isInteger(response.status)) detail.httpStatus = response.status;

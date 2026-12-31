@@ -1,3 +1,4 @@
+import { modelTransport } from '../../core/config/ModelTransport';
 import fetch from 'node-fetch';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { ConfigObject } from '../../core/config/ConfigLayers';
@@ -73,7 +74,7 @@ export function createFeedbackCompletion(config: ConfigObject, transport = fetch
           if (remaining <= 0 || controller.signal.aborted) { failures.push('请求总时限已到'); throw fail(); }
           let stage = 'request', retryAfter: string | null = null;
           try {
-            const response = await transport(provider.endpoint, { method: 'POST', redirect: 'error', timeout: remaining,
+            const response = await modelTransport(transport, 'admin-feedback')(provider.endpoint, { method: 'POST', redirect: 'error', timeout: remaining,
               signal: controller.signal as unknown as fetch.RequestInit['signal'], size: 256 * 1024, agent: provider.agent,
               headers: { Authorization: `Bearer ${provider.key}`, 'Content-Type': 'application/json' }, body });
             if (!response.ok) {

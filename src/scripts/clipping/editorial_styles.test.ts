@@ -142,6 +142,20 @@ test('a peer who posted during a long baseline wait is recorded and no creative 
     expect(creative).not.toHaveBeenCalled();
 });
 
+test.each([false, true])('fresh Sui precision respects sticker opt-out %s while keeping original pace and sound', async noSticker => {
+    const f = fixture('own');
+    f.context.config.editorialStyles.mode = 'precision';
+    f.context.config['enhancements'] = { creative: { assetManifest: 'test.json' } };
+    f.context.options['creativeNoSticker'] = noSticker;
+    const creative = jest.spyOn(require('./creative_runner'), 'runCreativeEnhancement')
+        .mockImplementation(async (row: any) => ({ ...row, creativeResult: { status: 'edited' } }));
+    await applyStyles([f.baseline], f.context);
+    expect(creative).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        options: expect.objectContaining({ creativeOriginalPace: true, creativeNoMusic: true, creativeNoStorySpeed: true,
+            creativeNoSticker: noSticker, creativeLibraryStickers: !noSticker })
+    }), expect.anything());
+});
+
 test('own precision keeps the reviewed factual copy separate from the source-prefixed publication copy', async () => {
     const f = fixture('own'); f.context.config.editorialStyles.mode = 'precision';
     const { copyDigest } = require('./actor_review');

@@ -1,6 +1,6 @@
 import { compactReviewLines, shortReviewReasons, withReviewExcerpts, deferredReviewLines, compactDiagnosticLines, reviewAttentionLines } from './reviewDigest';
 
-test('notification and local review retain all optional topics in numeric order including low scores and restored entries', () => {
+test('WeCom interleaves optional topics on a single timeline and the local index retains its numeric lookup order', () => {
     const decisions = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, start: i * 100, end: i * 100 + 30,
         selected: false, score: 60 + i, title: `备选话题${i + 1}`, reason: 'below_score' }));
     const metadata = { source: { mediaPath: 'stream', srtPath: 'source' }, reviewPath: 'D:/review/REVIEW.md',
@@ -9,14 +9,15 @@ test('notification and local review retain all optional topics in numeric order 
         deferredResolutions: [{ selectionKey: 'P:stream:source:20:1900:1930', clipId: 900 }] };
     const before = JSON.stringify(metadata);
     const compact = deferredReviewLines(metadata, [], { compact: true }).join('\n');
-    expect(compact.match(/^- P\d+ /gmu)).toHaveLength(20);
-    expect(compact).toContain('共23条，按编号排列');
-    expect(compact).toContain('- P20 |');
-    expect(compact).toContain('- P1 |');
-    const labels = [...compact.matchAll(/^- ([PR]\d+) \|/gmu)].map(match => match[1]);
-    expect(labels).toEqual([...decisions.map(row => `P${row.index}`), 'R1', 'R2', 'R12']);
+    expect(compact).toContain('共23条，按录播时间');
+    const labels = [...compact.matchAll(/\d+:\d\d ([PR]\d+) /gu)].map(match => match[1]);
+    expect(labels).toEqual(['P1', 'R12', 'R2', 'R1', ...decisions.slice(1).map(row => `P${row.index}`)]);
+    expect(compact.split('\n').filter(line => /\d+:\d\d [PR]\d+/u.test(line))).toHaveLength(1);
+    expect(compact).not.toMatch(/分 \||低于分数线/u);
     expect(compact).toContain('D:/review/REVIEW.md');
     const full = deferredReviewLines(metadata).join('\n');
+    expect([...full.matchAll(/^- ([PR]\d+) \|/gmu)].map(match => match[1]))
+        .toEqual([...decisions.map(row => `P${row.index}`), 'R1', 'R2', 'R12']);
     expect(full.match(/^- P\d+ /gmu)).toHaveLength(20);
     expect(full).toContain('已补切ID900');
     expect(compact).toContain('已补切ID900');
@@ -32,6 +33,35 @@ test('attention index distinguishes active review, transport failures and option
     expect(text).toContain('ID7：已投稿资料有变动');
     for (const id of [1, 2, 4, 6]) expect(text).not.toContain(`ID${id}：`);
     expect(reviewAttentionLines([{ status: '待人工复核' }]).join('\n')).toContain('编号待登记');
+});
+
+test('timeline collapses only the matching pending P artifact, preserving ID, context, ties and uncertain support', () => {
+    const source = { srtPath: 'recording.srt', mediaPath: 'recording.mp4' };
+    const row = { index: 2, candidateIndex: 44, start: 240, end: 280, title: '长标题与完整分析仅留在本地材料中',
+        selected: false, curation: { status: 'covered', support: { actions: { like: 'confirmed', favorite: 'confirmed', repost: 'unknown_no_replay' } } } };
+    const metadata = { source, publication: { decisions: [row] }, uploadRegistry: { clipIdsByReviewIndex: { 55: 411 } },
+        aiStatus: { ranking: { selected: [{ candidateIndex: 44, topic: '闪灯三次同步按键' }], skipped: [
+            { candidateIndex: 9, title: '时间待查的事' }, { candidateIndex: 1, start: 240, title: '一起\n按键' },
+            { candidateIndex: 2, start: 70, title: '【小岁】问路' }] } } };
+    const { reviewTimeline } = require('./reviewTimeline');
+    const message = reviewTimeline(metadata, [{ reviewIndex: 55, window: { start: 240, end: 280 }, publication: row,
+        source, selectionRejection: { reason: 'editorial_deferred' } }]).join('\n');
+    expect(message).toContain('1:10 R2 问路 · 4:00 P2/ID411 闪灯三次同步按键〔同题〕 · 4:00 R1 一起 按键 · 时间待查 R9 时间待查的事');
+    expect(message).toContain('互动未全部确认 1');
+    expect(message).not.toContain('赞藏转已确认');
+    expect(message).not.toContain('长标题');
+    expect(message.match(/ID411/gu)).toHaveLength(1);
+});
+
+test('hundreds of optional topics split only between entries, retaining emoji and every source label', () => {
+    const skipped = Array.from({ length: 201 }, (_, index) => ({ candidateIndex: 201 - index,
+        start: index * 204, title: '测试💡互动细节喵喵喵喵喵喵喵喵喵' }));
+    const lines = deferredReviewLines({ aiStatus: { ranking: { skipped } } }, [], { compact: true });
+    const parts = require('../../scripts/wechat_work_markdown').splitWeChatMarkdown(lines.join('\n'));
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((part: string) => Buffer.byteLength(part) <= 4096)).toBe(true);
+    const entries = parts.flatMap((part: string) => [...part.matchAll(/\d+:\d\d R(\d+) 测试💡互动细节喵喵…/gu)].map(match => Number(match[1])));
+    expect(entries).toEqual(skipped.map(row => row.candidateIndex));
 });
 
 test('fatal batch errors never report an empty or fully queued list as requiring no action', () => {

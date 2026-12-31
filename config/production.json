@@ -2559,7 +2559,16 @@
           "sitcom_laugh",
           "sitcom_laugh_chuckle",
           "sitcom_laugh_warm",
-          "sitcom_laugh_applause"
+          "sitcom_laugh_applause",
+          "laugh_small",
+          "laugh_awkward",
+          "laugh_bright",
+          "laugh_hall",
+          "laugh_vintage",
+          "laugh_theater",
+          "laugh_burst",
+          "laugh_ripple",
+          "laugh_soft"
         ],
         "maxMoments": 24,
         "maxZoom": 5,
@@ -2660,7 +2669,8 @@
       "25788785": {
         "maxClips": 8,
         "longRecordingSelection": true,
-        "precisionMaxClips": 3,
+        "preferQuietAngles": true,
+        "precisionMaxClips": 5,
         "ai": {
           "maxCandidateLines": 28,
           "recallMaxClipsPerChunk": 8,

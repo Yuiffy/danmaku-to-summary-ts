@@ -477,7 +477,11 @@ function buildRecallCandidatePool(localCandidates = [], modelCandidates = [], co
     const longRecording = longRecordingBudget
         ? require('../workflow-runtime').loadWorkflow('clipping/longRecordingSelection').selectLongRecordingCandidates(ranked, longRecordingBudget)
         : null;
-    const pool = (longRecording?.candidates ?? ranked.slice(0, limit))
+    const selected = longRecording?.candidates ?? ranked.slice(0, limit);
+    const quiet = config.preferQuietAngles === true && config.ai?.rankThenEdit?.enabled && !config.campaignContentGate
+        ? require('../workflow-runtime').loadWorkflow('clipping/longRecordingSelection').preferQuietAngles?.(ranked, selected, longRecordingBudget)
+        : null;
+    const pool = (quiet?.candidates ?? selected)
         .map((candidate, index) => ({
             ...candidate,
             index: index + 1,
@@ -494,6 +498,7 @@ function buildRecallCandidatePool(localCandidates = [], modelCandidates = [], co
             }
         }));
     if (diagnostics) diagnostics.recallPool = { version: 1, limit, beforeMerge: normalized.length, afterMerge: ranked.length,
+        ...(quiet ? { quietAngleSwaps: quiet.swaps } : {}),
         ...(longRecording ? { timeCoverage: { ...longRecordingBudget, segments: longRecording.segments } } : {}),
         candidates: normalized.map(candidate => {
             const merged = ranked.find(row => candidate.sourceCandidateIndices.some(id => row.sourceCandidateIndices.includes(id)));

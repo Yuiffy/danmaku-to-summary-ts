@@ -7,6 +7,7 @@ tuZi Image Generations API 封装模块
 
 import os
 import requests
+from openai_first import model_post
 import json
 import base64
 import time
@@ -127,7 +128,7 @@ def call_tuzi_image_generations(
                     payload["model"] = "gemini-3-pro-image-preview/nano-banana-2"  # 含泪用2毛钱一次的超贵模型
                     print(f"[RETRY] 第 {attempt + 1} 次重试...模型替换为{payload['model']}，含泪用3毛钱一次的超贵模型")
                 print(f"[DEBUG] 发起请求，内容：{json.dumps(payload)[:100]}..., 代理: {proxies}, 超时: {timeout}s")
-                response = requests.post(api_url, headers=headers, json=payload, timeout=timeout, proxies=proxies)
+                response = model_post(api_url, headers=headers, json=payload, timeout=timeout, proxies=proxies)
                 print(f"[DEBUG] 收到响应，状态码: {response.status_code}, 用时: {response.elapsed.total_seconds()}s")
 
                 if response.status_code == 200:

@@ -159,6 +159,7 @@ test('a quoted skin alias with a preservation request reaches the normal edit to
   await expect(answer(original, new AbortController().signal)).resolves.toBe('图片任务已接收。');
   const organizer = JSON.parse(transport.mock.calls[0][1].body);
   expect(organizer.response_format.json_schema.name).toBe('qq_image_intent');
+  expect(organizer.max_tokens).toBe(3072);
   expect(JSON.parse(organizer.messages[1].content).catalogueReplacement).toBe('岁己·地雷双马尾黑外套');
   expect(render).toHaveBeenCalledTimes(1);
 });

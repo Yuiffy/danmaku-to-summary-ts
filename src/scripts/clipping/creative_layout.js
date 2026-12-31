@@ -8,17 +8,18 @@ function focusBounds(row, width, height) {
     const b = row.sticker?.anchorBox;
     if (b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.x >= 0 && b.y >= 0 && b.width > 0 && b.height > 0
         && b.x + b.width <= 1 && b.y + b.height <= 1) return { left: b.x * width, top: b.y * height, outputWidth: b.width * width, outputHeight: b.height * height };
-    if (row.faceInset) { const g = insetGeometry(row.faceInset, width, height); return { ...g, outputWidth: g.size, outputHeight: g.size }; }
+    if (row.faceInset) { const g = insetGeometry(row.faceInset, width, height); return { ...g, outputWidth: g.outputWidth ?? g.size, outputHeight: g.outputHeight ?? g.size }; }
     if (row.focusInset) return focusGeometry(row.focusInset, width, height);
     return null;
 }
 
-function groupSticker(sticker, box, width, height, assets) {
-    if (!sticker || !box) return sticker;
-    const png = assets[sticker.id]?.kind === 'sticker';
-    // 漫符类贴图的尺寸按画面宽度定，跟主体框大小无关；框小时按比例缩会小到看不清。
-    const boundedWidth = png ? Math.max(.08, Math.min(sticker.width || .2, .14)) : sticker.width;
-    const w = png ? boundedWidth * width : height * .12, h = png ? height * .22 : height * .14;
+function groupSticker(sticker, box, width, height, assets, quote) {
+    if (!sticker || !box || sticker.kind === 'composition') return sticker;
+    if (assets[sticker.id]?.kind === 'sticker') {
+        const avoid = quote?.style === 'bubble' ? require('./quoteBubble.ts').bubbleGeometry(quote, width, height) : undefined;
+        return require('./stickerMotion.ts').placeSticker(sticker, box, width, height, assets[sticker.id].animation === 'green_hand', avoid);
+    }
+    const w = height * .12, h = height * .14;
     const gap = height * .025;
     const locations = [
         { side: 'above', x: box.left + box.outputWidth / 2, y: box.top - h / 2 - gap },
@@ -36,7 +37,7 @@ function groupSticker(sticker, box, width, height, assets) {
             return { side: 'above', x, y };
         })();
     if (!(w < width * .96)) return null; // A sticker wider than the safe area has no honest placement.
-    return { ...sticker, x: p.x / width, y: p.y / height, ...(png ? { width: boundedWidth, heightLimit: .22 } : {}),
+    return { ...sticker, x: p.x / width, y: p.y / height,
         anchor: 'subject', anchorSide: p.side };
 }
 
@@ -79,9 +80,9 @@ function anchorSpatialPlan(plan, resolution, settings, assets = {}) {
             ...(row.focusInset.shape === 'circle' && ['avatar', 'person'].includes(row.focusInset.target) && settings.faceInsetDiameter
                 ? { edgeOverflow: true, diameter: Math.max(row.focusInset.diameter, settings.faceInsetDiameter) } : {}) };
         const face = next.faceInset && row.sticker ? checkedFaceGeometry(next, resolution) : null;
-        const bounds = face ? { ...face, outputWidth: face.size, outputHeight: face.size }
+        const bounds = face ? { ...face, outputWidth: face.outputWidth ?? face.size, outputHeight: face.outputHeight ?? face.size }
             : row.sticker ? focusBounds(next, width, height) : null;
-        if (row.sticker && bounds) next.sticker = groupSticker(row.sticker, bounds, width, height, assets);
+        if (row.sticker && bounds) next.sticker = groupSticker(row.sticker, bounds, width, height, assets, row.danmaku);
         return next;
     });
     return { ...plan, effects, spatialLayout: { version: 1, focusPlacement: 'source', stickers: 'near_subject', subtitles: 'avoid_focus' } };

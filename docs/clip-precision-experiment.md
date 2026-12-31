@@ -1,5 +1,29 @@
 # 精剪流程与实验模式
 
+## 富素材精切
+
+用户从 Web 切片列表选一条普通片，直接告诉 Codex「把 123 号做成富素材精切」。
+Codex 负责逐句看原画和听原音，依剧情选表情、制作组合贴图、编排镜头和音效，再交独立预览。
+参考成片为[《我妈手机里怎么有七个抖音？！》](https://www.bilibili.com/video/BV1WU2Sz2Eq5/)。
+制作步骤与验收要点见[富素材精切操作指南](../.agents/skills/sui-clip-queue/references/rich-asset-editing.md)。
+
+这个名称用于手工精切。生产的三种 `editorialStyles`、选片策略、普通片编号和投稿状态均保持原样。
+`clips:style` 识别中文名称和 `rich_assets`，两个用法都只读现有素材，默认向终端输出 JSON。
+可给 `--output` 指定一个新 JSON 文件，父目录须已存在，已有文件不会覆盖。
+
+```powershell
+npm run clips:style -- --mode 富素材精切 --id 123
+npm run clips:style -- --mode 富素材精切 --inspect "成片目录/edit.json"
+```
+
+- `--id` 读取 Web 短 ID 的现有普通底版、原录播、已烧字幕修订和 XML。输出
+  `speech` 用普通版片内秒，`context` 和 `audience` 用原录播秒。前后文只用于核实指代和边界。
+  对已精切 ID 仅在原录播、已审成片及保留的连续普通底版匹配时取回底版。缺失或不匹配就报告原因。
+- `--inspect` 从 `edit.json`、`creative-plan.json`、带 `creativePlan` 的成片元数据或计划本身
+  整理各层实际进出秒数、手势、引用、音效和素材清单。它只解读计划。最终仍要检查导出画面并试听。
+- 命令不请求模型、生成视频、写入队列、审定或投稿。执行到这里后，由 Codex 按照操作指南继续制作。
+  数据结构沿用[手工精切的组合贴图](#手工精切的组合贴图)和[单源成片登记](#已完成精切的-web-登记)。
+
 ## 已完成精切的 Web 登记
 
 `npm run clips:register -- --input "待审文件或成片目录" --apply` 只登记待审编号。
@@ -25,6 +49,10 @@
 省略标签时自动使用已有主播名（如有）和“直播切片”，可在 Web 核对时调整。
 原录播为 DDTV 标准文件名时自动读取房间号，其他命名请在顶层提供 `roomId`。
 缺少原始证据时不能凭现有视频补签，已在 Web 登记的候选仍使用原编号处理反馈。
+
+单源精切删掉停顿后，成片时长通常短于原录播取材范围。通过核验并获准投稿的
+`verified_editorial` 稿件使用已绑定的 `verifiedEditPlan.sourceWindow` 起止时间生成简介中的
+切片时间，秒数取整。登记时长、播放时长仍用成片时长。此规则只应用于新投稿。
 
 ## 视频图版辅助取证
 
@@ -367,8 +395,12 @@ python src/scripts/clip_upload_registry.py precision --id 123 --avatar-mode circ
 不能为塞进完整圆圈而在底部露出黑色补边。眼睛、嘴和下巴仍须在可见范围；字幕和关联贴图按新边界避让。
 实际放大限制为 1.2–4.5 倍，不允许只做大圆而没有表情放大；旧自由摆放模式保留原有边界限制。
 
-全屏放大游戏/画面细节时，另检查原三帧的人脸位置：若放大裁掉了人脸，可附带
-`faceInset.mode: "retain"`，用原始视频独立分支、1:1 像素比例、原位置保留一个小圆窗。
+普通和紧凑创意精切在全屏放大游戏细节前，另查节点首、中、尾三帧的边缘立绘。
+放大会裁掉主播时，用 `faceInset.mode: "retain"` 从同一时间轴分出同步原画。保留脸框
+`sourceBox`，另可提供包含脸框的归一化头肩框 `portraitBox`（宽≤36%、高≤65%），
+按原位置、原像素大小合成矩形画中画，字幕避开实际窗口。头肩框不合适时退回脸部圆窗。
+定位不确定（`uncertain: true`）或保留窗会遮挡关键目标时撤销该处放大。
+复审若要撤掉保留窗或对应放大，二者一起撤掉，恢复原构图。
 它不会套用大特写直径，也不会从已经放大的游戏画面再次裁脸；滤镜只作用于当前放大的细节，
 保留人脸维持原色。源画面没有人脸或脸仍完整可见时不重复叠窗。最终 QA 分别检查主细节、保留人脸和字幕。
 如果细节取景边缘残留半张放大的人脸，程序尝试最小幅度平移取景；只有原来确认的关键目标仍完整
@@ -379,8 +411,12 @@ python src/scripts/clip_upload_registry.py precision --id 123 --avatar-mode circ
 文字和矩形区域按源像素比例放大，不截断所强调的文字；周围画面继续保留。
 `target=chat` 默认关闭：一次框住三条弹幕看不出重点，战斗中还会挡住游戏画面，校验会直接拒绝。
 只有运营明确点名「放大弹幕」时（`chatInset: true` 或编辑反馈里点名）才允许。
-聊天一律改用 `danmaku` 逐条呈现：`{text, style: scroll|bubble, y, size}`，
-`scroll` 是弹幕横穿画面、`bubble` 是带圆角深色底的对话气泡，一次只讲一条。
+聊天用 `danmaku` 逐条呈现。`scroll` 横穿画面，`bubble` 使用浅色圆角气泡、深色描边、
+对话尾巴和三点标识。可选 `side` 取 `left`、`center`（默认）或 `right`，仅气泡支持。
+气泡默认字号约为画高的 9%，入场时底板、文字、标识一起上浮。侧边优先使用短句，长句
+按实际画幅换行。区域不足时改用居中或完整的滚动弹幕。画面预检会拒绝放不下的气泡。
+开启 `soundEffects` 且没有指定别的声音、相邻音效也不冲突时，气泡自动带一次
+`bubble_pop`。入场声会进入计划和导出后的音频检查。`creativeOriginalPace` 保持原声。
 `text` 必须逐字取自输入的观众聊天证据，改写或自造会被拒绝。
 需要精确校准时，可用 `--inset-plan <JSON>` 传入编辑布局；文件包含 `version: 1`、`clipId`、
 原 metadata 文件的 `sourceMetadataSha256`、保留时间轴 JSON 的 `timelineSha256`，以及按 `momentId`
@@ -560,16 +596,115 @@ GIF 及持续运动跟踪尚未实现。未来转场用于确实的场景/章节
 
 ## 素材库与声音处理
 
-`config/clip-creative-assets.json` 只维护素材 ID、语义用途、来源、作者、许可链接、下载地址和 SHA-256。
+### 岁己官方表情
+
+在本机素材目录维护 `sui-official.json` 数组。核对岁己 UID 1954091502、
+直播间 25788785 的 UP 主和房间专属表情，以及动态中可核实的收藏集包
+（飞鸟羽集包 ID 7923）。充电表情需有明确的官方归属依据，不能从 UP 主标识推断。
+只收录公开预览，按来源和 SHA-256 去重，保留已有编号。每项填写
+`id, kind, label, tags, creator, license, usage, sourceUrl, previewUrl, sha256, file`。
+`kind` 为 `official`，文件名使用 `sui_up_01.png`、`sui_room_01.png` 或
+`sui_collection_01.png` 的格式。标签包括岁己、官方表情、表情包、所属系列和反应词。
+逐张查看动作和神态，保留官方名称，补充群友常说的近义词和梗。例如飞鸟羽集的
+「哈哈」应能通过「捂脸」「笑哭」「搞了个大笑」检索。刷新时合并已有标签。
+用 `node src/scripts/clipping/creative_assets.js search 官方表情` 检查，再运行
+`gallery` 刷新本机浏览页。岁己直播间和收藏集官方表情可通过 QQ 群指令领取，
+单项设置 `qqShare: false` 可关闭分享。官方预览不进入自动精切。
+私人 QQ 收藏独立保留为本机候选。群聊分享范围见 [QQ 机器人说明](qqbot.md)。
+
+新产生的岁己日常自动精切保留原速和原声。配置可用素材清单时，只为喜剧调性的适合节点选贴纸。
+按保留的对白、节点理由与素材标签匹配，结合近期使用情况筛至最多 8 张，校验文件摘要后交给已有画面规划步骤。
+整片最多采用 1 张。严肃讲解、表演、没有匹配、素材不可用、装扮证据不足或显式禁贴纸时均可留空。
+不附加笑声、音乐或变速。手工精切仍遵循本次指定的素材和各自限制。实际采用的素材保留摘要和使用记录。
+
+`config/clip-creative-assets.json` 维护素材 ID、类型、中文名称、标签、语义用途、来源、作者、许可链接、下载地址和 SHA-256。
+音效按秒登记 sampleStart 和 sampleSeconds，静态贴纸没有固定时长。真人手势
+`mixkit_hand_one` 是目录里经核对的绿幕视频选段，`animation=green_hand` 只适用于
+这一构图和底色。预览索引从选段中间取一帧，成片按固定范围抠像，手腕贴底，短镜头
+压缩一次完整手势，长镜头收手后留空。普通图像仍使用透明 PNG。笑声标记 family=laughter
+和 intensity，试听后再加入配置的 laughAssets 轮换池。选中同强度、同等使用次数时优先保留模型选中的 ID。
 素材文件下载到被忽略的 `data/runtime/clip-creative-assets`，不随仓库再分发。新机器运行：
 
 ```powershell
 node src/scripts/clipping/creative_assets.js fetch
+node src/scripts/clipping/creative_assets.js gallery
 ```
 
+本地打开 `data/runtime/clip-creative-assets/index.html` 筛选或试听，更新目录或收到新复审建议后重跑 gallery。
+页面播放原始选段，成片响度另受归一化、音量调整和对白侧链影响。下列命令在仓库根目录使用，写操作示例仅在复核后执行。
+
+```powershell
+$library = 'src/scripts/clipping/creative_assets.js'
+node $library search 罐头笑声 轻笑 max=3
+node $library search sticker 解谜
+node $library history laugh_soft
+node $library note laugh_soft "短留白优先，避免紧接下一句"
+node $library volume laugh_soft -3 "实听多条样片后确认偏响"
+node $library disable laugh_soft "有杂音，等待复听"
+node $library enable laugh_soft "复听通过"
+```
+
+search 多条件取交集，支持 min= 和 max= 秒数，只有 ready 可供精切。禁用不删除源文件。
+volume 设置相对节点增益的额外调整（-12 到 +12 dB，0 复原，同项后写覆盖），不改原片音轨。
+本机反馈追加到缓存目录 feedback.jsonl，按 ID、文件摘要、选段起点和长度隔离。每次新精切加载最新状态。
+样片 AI 复审可在 assetFeedback 中返回实际使用 ID 和 note，核验成片与源身份后只登记建议。
+画面复审看不到声音细节，不能凭静帧猜响度。先复听、对照音轨检测数据，区分单片位置问题与素材本身的问题。
+复核后的操作清除当前待复核提示，历史仍可查询。新增素材不覆盖旧选段。共享清单最多 1000 项。
+
+### 精切时按需补图
+
+先按剧情、角色、动作查库。未命中或近期反复使用时，在本次创意方案生成前直接补图，不必等待周更。
+从いらすとや官方搜索找到作品页，先列出该页原图，再按从 0 开始的序号选图。需要角色版时用内置
+ImageGen 参考项目中对应角色的立绘和场景含义生成透明 PNG。复核人物、画面边缘和小尺寸辨识度。
+其他角色不要套用岁己的外观。用下列命令登记，示例中的路径、名称、标签和用途按实际素材替换。
+
+```powershell
+$library = 'src/scripts/clipping/creative_assets.js'
+$page = 'https://www.irasutoya.com/2017/10/blog-post_56.html'
+node $library irasutoya $page
+node $library irasutoya $page '积极乐观' '乐观,鼓励,加油' '失误后重新振作或鼓励队友' 0
+node $library imagegen $pngPath 'JK岁己心虚偷瞄' '岁己,装扮:JK,心虚,偷瞄' '岁己本人露馅时使用'
+node $library soundgen $wavPath '纸卡落下' '纸卡,贴上,道具' '配合道具贴上的瞬间使用'
+node $library gallery
+```
+
+岁己专属贴纸同时标记“岁己”和唯一装扮标签（装扮:JK、装扮:地雷系、装扮:小猫帽等）。预览为不同装扮预留候选。视觉模型逐节点查看直播原帧，在 sticker.outfit 填装扮名，sticker.outfitEvidence 写明原帧和可见特征。缺少依据或标签不符时省略该贴纸，成片复审再核对。换装后重新判断，不能用发布日期或常用立绘猜测。
+
+本机导入按文件摘要去重，返回可用于本次编辑反馈的 ID。`soundgen` 接受 0.3–4 秒的
+Sound 原始 48 kHz、双声道、PCM16 WAV，校验头部和采样时长。只导入音效，不导入续写文件。写到缓存目录的
+`library.local.json`，仅本机使用。已生成初稿时用返回的 ID 补充编辑反馈，重跑方案和样片复审。
+QQ 个人收藏的本机索引 `qq-candidates.json` 只供搜索和预览，不向模型发送、不自动发布。
+需要该类表情时先核实来源与使用范围，或仅按反应含义独立生成角色版。
+
+精切按编辑反馈点名的 ID、字幕与标签命中、最近 8 条通过复审且使用素材的成片记录，选出最多
+16 张贴纸组成 4 列预览。笑声同等适配时优先选近期少用的选段。使用记录保存在本机 recent.jsonl。
+未命中时允许不用素材。无人值守的渲染进程不调用 ImageGen，不执行模型提供的链接。
+
 自动任务只读取已缓存且摘要匹配的素材，缺失或内容变化会记录为不可用，不临时抓取未知网址。
-模型只能选择目录里的 ID，不能指定任意文件、URL 或 FFmpeg 表达式。实际贴图在字幕前合成，
-最大高度为画面 35%，底部限制在 80% 高度以上，给大字幕留空间；还须视觉核对没有挡住脸或操作。
+模型只能选择目录里的 ID，不能指定任意文件、URL 或 FFmpeg 表达式。普通贴图在字幕前合成，
+默认宽度为画面 25%，高不超过 35%，底部留出 19% 给字幕。`pop` 使用缩放、回弹和淡出，
+`slide` 从侧边进入。主体旁的贴图会尝试上方和两侧，避开气泡，空间不足时缩小或省略。
+
+### 手工精切的组合贴图
+
+先判断故事里哪件东西发生了变化。按口播安排原物出现、指认、数量变化、表情反应，
+最后用同一件东西回扣。缺角色表情或道具时先按上述方式补图，核对原帧后再排镜头。
+说完笑点后的表情有信息时，要留出没有贴图遮挡的时间。单独检查转场间隙，避免短暂闪回全景。
+
+- `compact` 对话镜头可在有 `safeToCrop` 和 `targetBox` 的 `avatar` 推近中选 `zoom.framing="fill"`。
+  核实裁切保留整个脸，再用另一侧的空位。默认留边构图不变。游戏过程优先保留关键操作。
+- `sticker.kind="composition"` 且 `clearOfSubject=true` 时，`layers` 按从后到前排列。
+  每层填 `id, x, y, width, heightLimit, motion, delay, duration`。坐标相对裁切后画面，
+  宽高为入场最大值，时间是相对节点起点的秒数，每层至少 0.25 秒且须在节点内完成。
+  普通层用中心坐标和 `pop/slide/static`，贴底手势用 `rise`、`y=1`。每个节点最多 10 层、
+  一个真人视频手势，整片最多 48 层。角色层逐个提供 `outfit` 与 `outfitEvidence`。
+  允许道具之间叠放。预检按裁切后的脸部位置和气泡入场范围检查遮挡，给弹幕文字和气泡尾巴留出空间。
+  撤销取景时一并移除依赖该取景的组合，移除弹幕时一并移除对应的气泡音。
+- 多个同类物件先后出现可用 `pop_triple` 或 `pop_run`，按 `bubbleSounds.ts` 的 `beats`
+  对齐各层入场。听感复核以成片为准。气泡音和手工指定音效不叠加。
+- 含额外声音的合成先按相同时间轴渲染无损 PCM，再与画面一同编码。超长滤镜图写入
+  同目录临时文件。成功或失败都清理临时文件。最后对 MP4 完整解码、测每个音效，
+  逐个回听剪接点，并以手机显示大小检查字、表情、手指落点和图层进出。
 
 | 素材/操作 | 当前用途 | 时机 |
 | --- | --- | --- |

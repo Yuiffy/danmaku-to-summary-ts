@@ -405,6 +405,7 @@ const ConfigSchema = Joi.object({
         roomOverrides: Joi.object().pattern(Joi.string().pattern(/^\d+$/), Joi.object({
             maxClips: Joi.number().integer().min(1),
             precisionMaxClips: Joi.number().integer().min(1).max(100),
+            preferQuietAngles: Joi.boolean(),
             ai: Joi.object({
                 maxCandidateLines: Joi.number().integer().min(1),
                 recallMaxClipsPerChunk: Joi.number().integer().min(1).max(24),

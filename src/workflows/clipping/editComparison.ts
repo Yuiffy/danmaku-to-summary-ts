@@ -135,34 +135,37 @@ export function precisionCitationFilter(clip: Span & { topicEditPlan?: {
 
 /** Scope the automatic edit to the fresh own-stream producer. Manual versions keep their own instructions. */
 export function ownPrecisionOptions(room: unknown, baseline: { mode?: string; publicationKind?: string; roomId?: string | number },
-    options: Record<string, unknown>) {
+    options: Record<string, unknown>, hasLibrary = false) {
     if (String(room) !== '25788785' || String(baseline.roomId ?? room) !== String(room)
         || baseline.mode !== 'own_stream_fun_review' || baseline.publicationKind
         || options.planPath || options.planOnly || options.creativeResumeDirectory || options.creativeSpeedWindows
         || options.creativeCutAfter || options.creativeKeepTailFrom || options.creativeKeepBeats || options.creativeLaughId
         || options.creativeSoundLevelOverrides || options.creativeRadioDanmaku || options.creativeNoDanmaku || options.note
         || options.creativeEditorialFeedback || options.repairTiming || options.creativeOriginalPace === false) return {};
-    return { creativeOriginalPace: true, creativeNoMusic: true, creativeNoSticker: true, creativeNoStorySpeed: true };
+    const libraryStickers = hasLibrary && !options.creativeNoSticker && !options.creativeContentOnly;
+    return { creativeOriginalPace: true, creativeNoMusic: true, creativeNoSticker: !libraryStickers,
+        creativeLibraryStickers: libraryStickers, creativeNoStorySpeed: true };
 }
 
 export const suiStoryGuidance = '从保留下来的原话识别最早的起因和最后一次有效回应。先找问题的答案，再找最初的问题后来怎样了。'
     + '同一设定换人、换场景或反过来成立时，保留能听懂这种变化的过渡。多次强调有升级或观众接梗时不能当作口水删掉。'
     + '短问答已经完整就连续保留。笑、吸气、改口、读弹幕和等待揭晓的停顿属于表演，保留原声到反应落地。'
-    + '保留原速，music=none，laughter=false；不添加音效、笑声、定格或贴纸。跨时段不能伪装成即时对答。证据不足保留原边界。';
+    + '保留原速，music=none，laughter=false。不添加音效、笑声或定格。跨时段不能伪装成即时对答。证据不足保留原边界。';
 
 export const suiTitleGuidance = '标题要让没看直播的人一眼读懂笑点。优先把片中具体事物和出乎意料的用途、主客互换或结果写成一句自然的话。'
     + '自造名词能用片中原话解释时，紧跟一句它到底做什么；有鲜明细节就说出谁做了什么。'
     + '不要只写“聊到某事”“没想到”“怎么回事”，不要把玩笑当新闻或把观众的事写成主播经历。标题、封面和简介的事实都必须由保留字幕支持。';
 
 /** Avoid partly visible scrolling text. Never extend an edit just to fit a quote. */
-export function suiQuotedComment(draft: { text?: unknown; y?: number } | null, nearby: string[], seconds: number) {
+export function suiQuotedComment(draft: { text?: unknown; y?: number; side?: string } | null, nearby: string[], seconds: number) {
     const text = typeof draft?.text === 'string' ? draft.text.trim() : '';
     const y = draft?.y ?? .16;
     if (!text || text.length > 16 || /[\p{Cc}\p{Cf}{}\\]|^\[.*\]$/u.test(text)
         || !nearby.some(line => line.trim() === text)
         || !Number.isFinite(seconds) || seconds < Math.max(1.5, .25 + text.length / 6)
         || !Number.isFinite(y) || y < .06 || y > .45) return undefined;
-    return { text, style: 'bubble', y, size: 1 };
+    return { text, style: 'bubble', y, size: 1,
+        ...(draft?.side === 'left' || draft?.side === 'right' ? { side: draft.side } : {}) };
 }
 
 interface CallbackCandidate extends Span { index: number; title?: string; globalSelection?: { topic?: string } }

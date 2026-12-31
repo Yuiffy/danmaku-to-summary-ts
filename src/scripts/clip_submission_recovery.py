@@ -62,7 +62,7 @@ def validate_queue_submission(clip, job_id, api=None):
     if any(clip.get(key) is not None and clip.get(key) != matches[0].get(key)
             for key in ("title", "prefix", "source", "tags", "tid")):
         raise SubmissionRecoveryConflict("submission recovery authorization invalid: public copy changed")
-    errors = api.validate_groups([matches])
+    errors = api.validate_groups([matches], job=job)
     if errors:
         raise SubmissionRecoveryConflict("submission recovery authorization invalid: " + "; ".join(errors))
     if job.get("automaticPublication"):

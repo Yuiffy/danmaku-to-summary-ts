@@ -7,6 +7,16 @@ function buildNotifyMarkdown(results, metadata, hooks) {
     metadata = ownReview.withRegistryIndices(results, metadata);
     results = require('../workflow-runtime').loadWorkflow('clipping/reviewSelectionHistory').reviewDisplayRows(results);
     results = ownReview.numberedResults(results, metadata);
+    const digest = require('../workflow-runtime').loadWorkflow('clipping/reviewDigest');
+    if (digest.useRankedBrief?.(metadata)) {
+        return digest.rankedReviewBrief(metadata, results, results.map(result => {
+            const status = ownReview.reviewStatus(result, metadata);
+            return { id: ownReview.clipId(result, metadata), status, title: result.copy?.title || result.title,
+                rejected: !result.clipIntent?.needsHumanReview && Boolean(result.selectionRejection
+                    || result.sourceReview?.status === 'rejected' || result.publicationDecision?.action === 'rejected'),
+                issues: ownReview.reviewIssues(result, metadata) };
+        }));
+    }
     const aiStatusLine = hooks.buildAiStatusLine(metadata.aiStatus);
     const uploadIds = !metadata.planOnly && Array.isArray(metadata.uploadRegistry?.clipIds) ? [...metadata.uploadRegistry.clipIds].sort((a, b) => a - b) : [];
     const streamerName = String(metadata.streamerName || '岁己').trim() || '岁己';
@@ -44,17 +54,28 @@ function buildNotifyMarkdown(results, metadata, hooks) {
     if (diagnostics.length) lines.push('', '批次告警:', ...diagnostics);
     return lines.join('\n');
 }
-async function withNotifyExcerpts(results) {
+async function withNotifyExcerpts(results, metadata = {}) {
     const brief = require('../workflow-runtime').loadWorkflow('clipping/reviewDigest');
-    return brief.withReviewExcerpts(require('../workflow-runtime').loadWorkflow('clipping/reviewSelectionHistory').reviewDisplayRows(results), {
+    const rows = require('../workflow-runtime').loadWorkflow('clipping/reviewSelectionHistory').reviewDisplayRows(results);
+    if (brief.useRankedBrief?.(metadata)) return rows;
+    return brief.withReviewExcerpts(rows, {
         exists: file => require('fs').existsSync(file),
         subtitles: file => require('../asr/asr_backends').parseSrt(file).segments,
         audience: brief.readReviewAudience
     });
 }
 async function sendReviewList(results, metadata, webhook, sendMarkdown, buildMarkdown) {
-    const enriched = await withNotifyExcerpts(results);
+    const enriched = await withNotifyExcerpts(results, metadata);
+    if (require('../workflow-runtime').loadWorkflow('clipping/reviewDigest').useRankedBrief?.(metadata)) {
+        return sendMarkdown(webhook, buildMarkdown(enriched, metadata));
+    }
     const detail = require('../workflow-runtime').loadWorkflow('clipping/experiment').experimentDetailMarkdown(enriched, metadata, { compact: true });
     return sendMarkdown(webhook, [buildMarkdown(enriched, metadata), detail].filter(Boolean).join('\n\n'));
 }
-module.exports = { buildNotifyMarkdown, sendReviewList, withNotifyExcerpts };
+function shouldNotify(results, metadata, rootConfig) {
+    const enabled = rootConfig.ownStreamClips?.notify?.enabled;
+    return (enabled === undefined || Boolean(enabled)) && Boolean(results.length || ownReview.diagnosticLines(metadata).length
+        || metadata.precisionExperiment || metadata.aiStatus?.ranking?.skipped?.length
+        || metadata.deferredSelectionHistory?.rows?.length || metadata.publication?.deferredCount);
+}
+module.exports = { buildNotifyMarkdown, sendReviewList, withNotifyExcerpts, shouldNotify };

@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'node:crypto';
 import { ClipDetail, ClipSummary } from '../../core/admin/contracts';
+import { peerMatchPriority } from '../../core/admin/peerSupportSummary';
 import { AdminError, atomicJson, digest, readJson, readText, redact } from './AdminFiles';
 import { sourceWindowSubtitles, subtitleRows, timeSeconds, formatSubtitleTime } from '../../core/admin/subtitles';
 import { keywordTriggers, keywordTriggerSummary } from '../../core/admin/keywordTriggers';
@@ -266,9 +267,9 @@ export class AdminClipStore {
     return value && typeof value === 'object' ? value : undefined;
   }
   /** Append-only audit trail for a human deciding to publish despite pending peer-coverage evidence. */
-  recordPeerCoverageOverride(id: string, record: { status: string; reason: string; note: string; bvids?: string[] }): any {
+  recordPeerCoverageOverride(id: string, record: { status: string; reason: string; note: string; bvids?: string[]; checkpoint?: string }): any {
     const saved = { at: new Date().toISOString(), id, status: record.status, reason: record.reason.slice(0, 500),
-      note: record.note.slice(0, 1000), bvids: (record.bvids || []).slice(0, 10) };
+      checkpoint: record.checkpoint, note: record.note.slice(0, 1000), bvids: (record.bvids || []).slice(0, 10) };
     const directory = path.join(this.root, 'data/runtime/admin');
     fs.mkdirSync(directory, { recursive: true });
     fs.appendFileSync(path.join(directory, 'peer-coverage-overrides.jsonl'), JSON.stringify(saved) + '\n');
@@ -317,18 +318,22 @@ export class AdminClipStore {
         const saved = this.preUploadPeerCoverage(id);
         const selected = saved?.evidencePath === entry.file ? saved : undefined;
         const source = selected?.decision || decision;
-        const matches = Array.isArray(source.matches) ? source.matches.map(compactMatch).filter(Boolean) : [];
+        const matches = Array.isArray(source.matches) ? source.matches.map(compactMatch).filter(Boolean)
+          .sort((a: any, b: any) => peerMatchPriority(a) - peerMatchPriority(b)) : [];
         const searches = Array.isArray(source.searches) ? source.searches.map((search: any) => ({
           query: typeof search?.query === 'string' ? search.query.slice(0, 80) : '',
           bvids: Array.isArray(search?.bvids) ? search.bvids.filter((bvid: any) => typeof bvid === 'string').slice(0, 100) : [],
+          previousBvids: Array.isArray(search?.previousBvids) ? search.previousBvids.filter((bvid: any) =>
+            typeof bvid === 'string' && /^BV[a-zA-Z0-9]{10}$/u.test(bvid)).slice(0, 5) : [],
           results: Array.isArray(search?.results) ? search.results.map(compactMatch).filter(Boolean) : []
         })).filter((search: any) => search.query) : [];
         items.push({
           id, checkedAt: typeof evidence.checkedAt === 'string' ? evidence.checkedAt : new Date(entry.mtime || 0).toISOString(),
           status: selected?.status || source.status || 'needs_review',
+          checkpoint: evidence.checkpoint || 'upload', support: source.support,
           reason: String(selected?.reason || source.reason || '未记录原因').slice(0, 500),
-          cached: !!selected?.cached,
-          searchIndexCheckedAt: selected?.searchIndexCheckedAt,
+          cached: evidence.cached === true || (!evidence.checkpoint && !!selected?.cached),
+          searchIndexCheckedAt: evidence.searchIndexCheckedAt || selected?.searchIndexCheckedAt,
           title: typeof candidate.title === 'string' ? candidate.title.slice(0, 240) : '',
           host: typeof candidate.host === 'string' ? candidate.host.slice(0, 80) : '',
           sourceWindow: Number.isFinite(Number(candidate.start)) && Number.isFinite(Number(candidate.end))
@@ -336,7 +341,7 @@ export class AdminClipStore {
           searches, matches,
           matchCount: matches.length,
           searchCount: searches.length,
-          evidenceSha256: selected?.evidenceSha256
+          evidenceSha256: evidence.evidenceSha256 || selected?.evidenceSha256
         });
       }
     }

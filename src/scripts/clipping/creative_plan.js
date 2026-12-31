@@ -19,7 +19,10 @@ function pickDanmaku(pool, used = new Set()) {
         + (/[[\]]/.test(text) ? -3 : 0) + (text.length >= 4 && text.length <= 14 ? 1 : 0);
     return clean.sort((a, b) => score(b) - score(a))[0];
 }
-const SOUNDS = Object.freeze({ pop: { frequency: 420, duration: .12 }, ding: { frequency: 880, duration: .25 } });
+const { bubbleAss, sides: bubbleSides } = require('./quoteBubble.ts');
+const { subjectAfterCrop, stickerScene } = require('./stickerScene.ts');
+const { drops, dropSource } = require('./bubbleSounds.ts');
+const SOUNDS = Object.freeze({ ...drops, pop: { frequency: 420, duration: .12 }, ding: { frequency: 880, duration: .25 } });
 const { soundId } = require('./creative_assets');
 const FILTERS = Object.freeze({ monochrome: 'hue=s=0', cold: 'colorbalance=rs=-0.10:bs=0.16:bm=0.08',
     warm: 'eq=saturation=1.25:contrast=1.06:brightness=0.015', vignette: 'vignette=angle=PI/4' });
@@ -133,12 +136,14 @@ function validateCreativePlan(raw, moments, sourceId, duration, settings, assets
         }
         if (row.faceInset != null) {
             if (row.zoom != null && (row.faceInset.mode !== 'retain' || row.zoom.target !== 'detail')) throw new Error('Only an unscaled retained face can accompany a detail zoom');
+            if (row.faceInset.portraitBox && !row.zoom) throw new Error('Retained portrait requires a detail zoom');
             effect.faceInset = require('./face_inset').validateFaceInset(row.faceInset);
             // The clock in the bottom-right corner looks like a small bright object and the
             // model keeps framing it as a face; a face box that reaches into that corner is
             // almost always the timestamp, which would blow the clock up instead of 岁己.
             const stamp = effect.faceInset.sourceBox;
-            if (stamp.x + stamp.width > .86 && stamp.y + stamp.height > .86) throw new Error(
+            if (stamp.x + stamp.width > .86 && stamp.y + stamp.height > .86
+                && !(effect.faceInset.mode === 'retain' && effect.faceInset.portraitBox && stamp.height >= .08)) throw new Error(
                 `${moment.id}.faceInset.sourceBox ${JSON.stringify(stamp)} covers the bottom-right clock/timestamp overlay. `
                 + 'That is the stream clock, not a face. Frame the avatar face itself (eyes, mouth, chin) and keep the box '
                 + 'clear of the bottom-right corner.');
@@ -150,6 +155,10 @@ function validateCreativePlan(raw, moments, sourceId, duration, settings, assets
             if (!['avatar', 'detail'].includes(row.zoom.target)) invalid('target', 'must be avatar or detail');
             if (row.zoom.safeToCrop !== true) invalid('safeToCrop', 'must be true; remove an unsafe/unconfirmed crop with zoom=null, preserving other valid effects; never change the safety flag just to pass validation');
             effect.zoom = { scale: row.zoom.scale, x: row.zoom.x, y: row.zoom.y, target: row.zoom.target };
+            if (row.zoom.framing != null) {
+                if (row.zoom.framing !== 'fill' || settings.style !== 'compact' || row.zoom.target !== 'avatar') invalid('framing', 'fill is for compact avatar shots');
+                else effect.zoom.framing = 'fill';
+            }
             if (settings.style === 'compact') {
                 const box = row.zoom.targetBox;
                 if (!box || !finite(box.x, 0, 1) || !finite(box.y, 0, 1) || !finite(box.width, .025, .8)
@@ -161,7 +170,9 @@ function validateCreativePlan(raw, moments, sourceId, duration, settings, assets
                 }
             }
         }
-        if (row.sticker != null) {
+        if (row.sticker?.kind === 'composition') {
+            effect.sticker = stickerScene(row.sticker, effect.zoom, moment.end - moment.start, assets, require('./assetSourcing.ts').matchesOutfit);
+        } else if (row.sticker != null && require('./assetSourcing.ts').matchesOutfit(assets[row.sticker.id]?.tags, row.sticker)) {
             const s = row.sticker, anchored = s.anchorBox != null;
             // 贴纸挂在主体上时主体可能就贴边（右下角头像），x/y 都要放宽：汗滴必须落在头像头顶，
             // 而岁己的头像本来就在 y≈.75 一带。未锚定的贴纸仍收在中间区域。
@@ -173,7 +184,11 @@ function validateCreativePlan(raw, moments, sourceId, duration, settings, assets
                 || !['static', 'pop', 'slide'].includes(s.motion) || s.clearOfSubject !== true) throw new Error(
                 `Invalid sticker/safe area: ${s.id} needs x ${xMin}–${xMax}${anchored ? ' (anchored to a subject)' : ''}, `
                 + `y ${yMin}–${yMax}, width .08–.30, motion static/pop/slide, clearOfSubject true; got x=${s.x} y=${s.y} width=${s.width}`);
-            effect.sticker = { id: s.id, x: s.x, y: s.y, width: s.width ?? .2, motion: s.motion };
+            effect.sticker = { id: s.id, x: s.x, y: s.y, width: s.width ?? .25, motion: s.motion };
+            if (s.outfit && assets[s.id]?.tags?.includes('岁己')) {
+                effect.sticker.outfit = s.outfit;
+                effect.sticker.outfitEvidence = s.outfitEvidence.slice(0, 160);
+            }
             if (row.sticker.anchorBox) {
                 const b = row.sticker.anchorBox;
                 if (![b.x, b.y, b.width, b.height].every(Number.isFinite) || b.x < 0 || b.y < 0 || b.width <= 0 || b.height <= 0
@@ -198,7 +213,8 @@ function validateCreativePlan(raw, moments, sourceId, duration, settings, assets
             if (pool.length && !pool.some(line => line.includes(chatKey(text)))) throw new Error(
                 `${moment.id}.danmaku.text must be copied from the provided audience chat, not written: ${JSON.stringify(text)}. `
                 + `Real lines near this moment: ${JSON.stringify(pool.slice(0, 6))}`);
-            effect.danmaku = { text, style, y, size: d.size ?? 1 };
+            if (d.side != null && (style !== 'bubble' || !bubbleSides.includes(d.side))) throw new Error('Invalid bubble side');
+            effect.danmaku = { text, style, y, size: d.size ?? 1, ...(d.side ? { side: d.side } : {}) };
             usedChat.add(text);
         } else if (settings.danmakuRequired) {
             // The model keeps dropping the quoted chat even when the pool is right there.
@@ -218,7 +234,8 @@ function validateCreativePlan(raw, moments, sourceId, duration, settings, assets
             const remaining = duration - moment.start - offset;
             const truncatedEnding = settings.style === 'compact' && Number.isFinite(offset)
                 && offset >= 0 && remaining < Math.min(soundSeconds, 1.2) - .001;
-            const enabled = Boolean(settings.soundEffects) && (Object.hasOwn(SOUNDS, id) || assets[id]?.kind === 'sound');
+            const enabled = Boolean(settings.soundEffects) && (Object.hasOwn(SOUNDS, id) || assets[id]?.kind === 'sound')
+                && (id !== 'bubble_pop' || (effect.danmaku?.style === 'bubble' && offset === 0));
             // The reuse pass aims straight at the printed upper bound, so a sub-millisecond
             // float overshoot must not fail the whole plan; real outliers still do.
             const offsetOk = truncatedEnding || finite(offset, 0, maxOffset + 1e-6);
@@ -288,6 +305,20 @@ function validateCreativePlan(raw, moments, sourceId, duration, settings, assets
         }
         plan.effects = effects.filter(row => row.zoom || row.faceInset || row.focusInset || row.sticker || row.danmaku || row.sound || row.filter);
     }
+    // Treat a quote cue as a real, audited sound. Never stack it on a reaction or
+    // shift a requested sound. Silent/original-mix workflows stay silent.
+    if (settings.soundEffects) {
+        for (const row of plan.effects) {
+            if (row.danmaku?.style !== 'bubble' || row.sound) continue;
+            const busy = plan.effects.some(other => {
+                if (!other.sound) return false;
+                const id = soundId(other.sound), start = other.start + (other.sound.offsetSeconds ?? 0);
+                const seconds = other.sound.durationSeconds ?? assets[id]?.sampleSeconds ?? SOUNDS[id]?.duration;
+                return start < row.start + .35 && start + seconds > row.start - .25;
+            });
+            if (!busy) row.sound = { id: 'bubble_pop', offsetSeconds: 0, levelDb: -6 };
+        }
+    }
     assertRenderPlan(plan, duration, settings, assets, true);
     return plan;
 }
@@ -301,18 +332,8 @@ function assTime(time) {
 // blocks or drawing commands.
 const assText = text => String(text).replace(/\\/g, '＼').replace(/[{}]/g, '').replace(/[\r\n]+/g, ' ').trim();
 
-// A rounded box for a speech bubble. libass paints BorderStyle=3 very faintly through
-// ffmpeg's filter, so the box is drawn with \p1 where colour and alpha are explicit.
-function roundedRect(w, h, r) {
-    const p = (x, y) => `${Math.round(x)} ${Math.round(y)}`, k = r / 3;
-    return `m ${p(r, 0)} l ${p(w - r, 0)} b ${p(w - r + k, 0)} ${p(w, 0)} ${p(w, k)} ${p(w, r)}`
-        + ` l ${p(w, h - r)} b ${p(w, h - r + k)} ${p(w, h)} ${p(w - r + k, h)} ${p(w - r, h)}`
-        + ` l ${p(r, h)} b ${p(r - k, h)} ${p(0, h)} ${p(0, h - r + k)} ${p(0, h - r)}`
-        + ` l ${p(0, r)} b ${p(0, k)} ${p(r - k, 0)} ${p(r, 0)}`;
-}
-
 function stickerAss(plan, width, height, font = 'Arial') {
-    const rollSize = Math.round(height * .044), bubbleSize = Math.round(height * .040);
+    const rollSize = Math.round(height * .068), bubbleSize = Math.round(height * .09);
     const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Accent,Arial,${Math.round(height * .12)},&H007BEEFF,&H007BEEFF,&H00252335,&H70000000,-1,0,0,0,100,100,0,0,1,${Math.max(2, Math.round(height * .006))},2,5,0,0,0,1\nStyle: Danmaku,${font},${rollSize},&H00FFFFFF,&H00FFFFFF,&H00101010,&H00000000,-1,0,0,0,100,100,.6,0,1,${Math.max(2, Math.round(height * .0045))},1,7,0,0,0,1\nStyle: Bubble,${font},${bubbleSize},&H00FFFFFF,&H00FFFFFF,&H00141010,&H00000000,-1,0,0,0,100,100,.4,0,1,2,1,7,0,0,0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
     const symbols = plan.effects.filter(row => row.sticker && isSticker(row.sticker.id)).map(row => {
         const s = row.sticker;
@@ -325,23 +346,7 @@ function stickerAss(plan, width, height, font = 'Arial') {
     const danmakuLines = plan.effects.filter(row => row.danmaku).map(row => {
         const d = row.danmaku, text = assText(d.text), size = Math.round((d.style === 'bubble' ? bubbleSize : rollSize) * (d.size ?? 1));
         const top = Math.round(d.y * height);
-        if (d.style === 'bubble') {
-            const pop = '\\fscx70\\fscy70\\t(0,130,\\fscx104\\fscy104)\\t(130,250,\\fscx100\\fscy100)';
-            // One quoted line per bubble, but a quote longer than the frame gets squeezed
-            // into a hair-thin banner nobody can read, so wrap it and grow the box instead.
-            const rawText = String(d.text).trim();
-            const budget = Math.max(6, Math.floor(width * .44 / size));
-            const count = Math.min(3, Math.ceil(rawText.length / budget)), per = Math.ceil(rawText.length / count);
-            const lines = Array.from({ length: count }, (_, index) => rawText.slice(index * per, (index + 1) * per)).filter(Boolean);
-            const longest = Math.max(...lines.map(line => line.length));
-            const padX = Math.round(size * .72), boxW = Math.round(longest * size * 1.04 + padX * 2);
-            const boxH = Math.round(size * 1.78 + (lines.length - 1) * size * 1.3), left = Math.round((width - boxW) / 2), radius = Math.round(size * .42);
-            const bg = `Dialogue: 1,${assTime(row.start)},${assTime(row.end)},Accent,,0,0,0,,`
-                + `{\\an7\\pos(${left},${top})\\p1\\bord0\\shad0\\1c&H0E0A07&\\1a&H34&\\fad(120,180)}${roundedRect(boxW, boxH, radius)}`;
-            return bg + `\nDialogue: 2,${assTime(row.start)},${assTime(row.end)},Bubble,,0,0,0,,`
-                + `{\\an7\\pos(${left + padX},${Math.round(top + (boxH - size * 1.18 - (lines.length - 1) * size * 1.3) / 2)})\\fs${size}\\fad(120,180)${pop}}`
-                + lines.map(assText).join('\\N');
-        }
+        if (d.style === 'bubble') return bubbleAss(d, width, height, assTime(row.start) + ',' + assTime(row.end));
         // Constant reading speed across resolutions; the line enters fully out of frame and
         // leaves it, so a short moment never turns into a streak.
         const travel = width + text.length * size, seconds = Math.max(2.4, Math.min(5.2, travel / (width * .34)));
@@ -378,10 +383,18 @@ function assertRenderPlan(plan, duration, rawSettings, assets = {}, allowEmpty =
         if (row.focusInset) { if (row.zoom) throw new Error('Conflicting full-frame zoom and inset operations'); require('./focus_inset').validateFocusInset(row.focusInset); }
         if (row.faceInset) { if (row.zoom && (row.faceInset.mode !== 'retain' || row.zoom.target !== 'detail')) throw new Error('Inset conflicts with full-frame zoom'); require('./face_inset').validateFaceInset(row.faceInset); }
         if (row.zoom && (!finite(row.zoom.scale, 1.15, limits.maxZoom) || !finite(row.zoom.x, 0, 1) || !finite(row.zoom.y, 0, 1))) throw new Error('Invalid render zoom');
-        if (row.sticker && ((!isSticker(row.sticker.id) && assets[row.sticker.id]?.kind !== 'sticker') || !finite(row.sticker.x, row.sticker.anchorBox != null ? .02 : .1, row.sticker.anchorBox != null ? .98 : .9)
+        if (row.zoom?.framing != null) {
+            if (limits.style !== 'compact') throw new Error('Full-frame avatar crop requires compact mode');
+            subjectAfterCrop(row.zoom);
+        }
+        const scene = row.sticker?.kind === 'composition';
+        if (scene) stickerScene(row.sticker, row.zoom, row.end - row.start, assets, require('./assetSourcing.ts').matchesOutfit);
+        if (row.sticker && !scene && !require('./assetSourcing.ts').matchesOutfit(assets[row.sticker.id]?.tags, row.sticker)) throw new Error('Unconfirmed Sui outfit');
+        if (row.sticker && !scene && ((!isSticker(row.sticker.id) && assets[row.sticker.id]?.kind !== 'sticker') || !finite(row.sticker.x, row.sticker.anchorBox != null ? .02 : .1, row.sticker.anchorBox != null ? .98 : .9)
             || !finite(row.sticker.y, row.sticker.anchorBox != null ? .02 : .12, row.sticker.anchorBox != null ? .85 : .65) || !finite(row.sticker.width ?? .2, .08, .30)
-            || !finite(row.sticker.heightLimit ?? .35, .08, .35)
+            || !finite(row.sticker.heightLimit ?? .35, .08, assets[row.sticker.id]?.animation === 'green_hand' ? .72 : .35)
             || !['static', 'pop', 'slide'].includes(row.sticker.motion))) throw new Error('Invalid render sticker');
+        if (soundId(row.sound) === 'bubble_pop' && (row.danmaku?.style !== 'bubble' || (row.sound.offsetSeconds ?? 0) !== 0)) throw new Error('Bubble sound requires a matching entrance');
         if (row.sound && (!limits.soundEffects || (!Object.hasOwn(SOUNDS, soundId(row.sound)) && assets[soundId(row.sound)]?.kind !== 'sound')
             || !finite(row.sound.offsetSeconds ?? 0, 0, row.sound.followCueEnd !== undefined
                 ? duration - row.start - .3 : Math.min(row.end - row.start + 1.5, duration - row.start - .3)) || !finite(row.sound.levelDb ?? -10, limits.style === 'compact' ? -12 : -20, limits.style === 'compact' ? 0 : -6))) throw new Error('Invalid render sound');
@@ -389,9 +402,11 @@ function assertRenderPlan(plan, duration, rawSettings, assets = {}, allowEmpty =
         if (row.filter && (!limits.filters || !Object.hasOwn(FILTERS, row.filter))) throw new Error('Invalid render filter');
         if (row.danmaku && (!DANMAKU_STYLES.includes(row.danmaku.style) || typeof row.danmaku.text !== 'string' || !row.danmaku.text.trim()
             || row.danmaku.text.length > 40 || !finite(row.danmaku.y, .06, row.danmaku.style === 'bubble' ? .45 : .60)
+            || (row.danmaku.side != null && (row.danmaku.style !== 'bubble' || !bubbleSides.includes(row.danmaku.side)))
             || !finite(row.danmaku.size ?? 1, .8, 1.6))) throw new Error('Invalid render danmaku');
     }
     if (plan.effects.reduce((n, row) => n + row.end - row.start, 0) > Math.min(limits.maxTotalEffectSeconds, duration * limits.maxCoverage)) throw new Error('Excess creative render coverage');
+    if (plan.effects.reduce((n, row) => n + (row.sticker?.kind === 'composition' ? row.sticker.layers.length : Number(!!row.sticker)), 0) > 48) throw new Error('Too many sticker layers');
     const families = ['zoom', 'faceInset', 'focusInset', 'sticker', 'danmaku', 'sound', 'filter'].filter(key => plan.effects.some(row => row[key]));
     if (limits.variety && plan.effects.length >= 2 && families.length < 2) throw new Error('Variety edit needs at least two suitable effect families; avoid zoom-only output');
     if (plan.music && (limits.style !== 'compact' || limits.music === false || assets[plan.music.id]?.kind !== 'music'
@@ -424,14 +439,14 @@ function speedBadgeFilter(plan, height, font = speedBadgeFont()) {
 }
 
 /** Effects precede the normal subtitle burn. Audio keeps its full original timeline. */
-function buildCreativeFilter(plan, resolution, trimStart, trimEnd, subtitlePath, stickerPath, bindings = {}, videoOverlay = '') {
+function buildCreativeParts(plan, resolution, trimStart, trimEnd, subtitlePath, stickerPath, bindings = {}, videoOverlay = '') {
     const { width, height } = resolution;
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 2
         || !finite(trimStart, 0, 1e9) || !finite(trimEnd, trimStart, 1e9)) throw new Error('Invalid creative render dimensions/window');
     const graph = [];
     if (plan.timeline) {
         require('./creative_timeline').assertTimeline(plan.timeline, trimEnd - trimStart);
-        const { audioPieceFilter, speedOf, pieceSeconds } = require('./creative_timeline');
+        const { speedOf, pieceSeconds } = require('./creative_timeline');
         const pieces = plan.timeline.holds?.length ? require('../workflow-runtime').loadWorkflow('clipping/enhancement').reactionPieces(plan.timeline)
             : plan.timeline.keep.map(s => ({ ...s, hold: 0 }));
         // Mixed playback rates need one constant rate before concat, otherwise the
@@ -445,14 +460,11 @@ function buildCreativeFilter(plan, resolution, trimStart, trimEnd, subtitlePath,
             graph.push(
                 `[0:v:0]trim=start=${trimStart + s.start}:end=${trimStart + s.end},`
                     + (speed > 1 ? `setpts=(PTS-STARTPTS)/${round(speed)}` : 'setpts=PTS-STARTPTS') + normalise + ',setsar=1'
-                    + (s.hold ? `,tpad=stop_mode=clone:stop_duration=${s.hold},trim=duration=${round(seconds + s.hold)}` : '') + `[tv${i}]`,
-                audioPieceFilter('0:a:0', trimStart + s.start, trimStart + s.end, s.hold, `ta${i}`, speed));
+                    + (s.hold ? `,tpad=stop_mode=clone:stop_duration=${s.hold},trim=duration=${round(seconds + s.hold)}` : '') + `[tv${i}]`);
         });
-        // Joint A/V concat pads each audio section to the last video frame, accumulating dialogue drift.
-        graph.push(`${pieces.map((_, i) => `[tv${i}]`).join('')}concat=n=${pieces.length}:v=1:a=0[cv0]`,
-            `${pieces.map((_, i) => `[ta${i}]`).join('')}concat=n=${pieces.length}:v=0:a=1[ca0]`);
-    } else graph.push(`[0:v:0]trim=start=${trimStart}:end=${trimEnd},setpts=PTS-STARTPTS,setsar=1[cv0]`,
-        `[0:a:0]atrim=start=${trimStart}:end=${trimEnd},asetpts=PTS-STARTPTS[ca0]`);
+        // Keep the audio concat independent of the last video frame of each piece.
+        graph.push(`${pieces.map((_, i) => `[tv${i}]`).join('')}concat=n=${pieces.length}:v=1:a=0[cv0]`);
+    } else graph.push(`[0:v:0]trim=start=${trimStart}:end=${trimEnd},setpts=PTS-STARTPTS,setsar=1[cv0]`);
     let video = 'cv0';
     plan.effects.forEach((row, index) => {
         const gate = `gte(t,${row.start})*lt(t,${row.end})`;
@@ -470,7 +482,7 @@ function buildCreativeFilter(plan, resolution, trimStart, trimEnd, subtitlePath,
             const z = row.zoom, w = Math.floor(width / z.scale / 2) * 2, h = Math.floor(height / z.scale / 2) * 2;
             const x = Math.round(Math.max(0, Math.min(width - w, z.x * width - w / 2)) / 2) * 2;
             let top = Math.max(0, Math.min(height - h, z.y * height - h / 2));
-            const face = plan.style === 'compact' && z.target === 'avatar' && z.targetBox;
+            const face = plan.style === 'compact' && z.target === 'avatar' && z.targetBox && z.framing !== 'fill';
             if (face) top = Math.max(0, Math.min(height - h, z.targetBox.y * height,
                 Math.max(top, (z.targetBox.y + z.targetBox.height + .08) * height - h)));
             const y = Math.round(top / 2) * 2;
@@ -488,21 +500,30 @@ function buildCreativeFilter(plan, resolution, trimStart, trimEnd, subtitlePath,
             graph.push(...inset.lines); video = inset.output;
         }
         const picture = bindings[`${index}:sticker`];
-        if (picture) {
-            const s = row.sticker, duration = row.end - row.start;
-            const w = Math.round(width * (s.width ?? .2) / 2) * 2, h = Math.round(height * (s.heightLimit ?? .35) / 2) * 2;
-            graph.push(`[${picture.inputIndex}:v:0]loop=loop=-1:size=1:start=0,setpts=N/(25*TB),trim=duration=${duration},`
-                + `scale=${w}:${h}:force_original_aspect_ratio=decrease,setsar=1,format=rgba,fade=t=in:st=0:d=0.10:alpha=1,`
-                + `fade=t=out:st=${Math.max(0, duration - .16)}:d=0.16:alpha=1,setpts=PTS-STARTPTS+${row.start}/TB[png${index}]`);
-            const x = `max(0,min(W-w,${s.x}*W-w/2))` + (s.motion === 'slide' ? `-W*0.12*max(0,1-(t-${row.start})/0.25)` : '');
-            const y = `max(0,min(H*0.8-h,${s.y}*H-h/2))` + (s.motion === 'pop' ? `+H*0.025*exp(-12*(t-${row.start}))*cos(18*(t-${row.start}))` : '');
-            graph.push(`[${video}][png${index}]overlay=x='${x}':y='${y}':enable='${gate}':eof_action=pass:repeatlast=0[pv${index}]`);
+        if (row.sticker?.kind === 'composition') {
+            for (const [i, layer] of row.sticker.layers.entries()) {
+                const binding = bindings[index + ':layer' + i], key = index + '_' + i;
+                if (!binding || binding.asset.id !== layer.id) throw new Error('Missing composition input for ' + layer.id);
+                const start = round(row.start + layer.delay), end = Math.min(row.end, round(start + layer.duration));
+                graph.push(...require('./stickerMotion.ts').stickerFilters(video, binding, key, { start, end, sticker: layer }, width, height));
+                video = 'pv' + key;
+            }
+        } else if (picture) {
+            graph.push(...require('./stickerMotion.ts').stickerFilters(video, picture, index, row, width, height));
             video = `pv${index}`;
         }
     });
     const badges = speedBadgeFilter(plan, height);
     const overlays = stickerPath ? `ass='${escapePath(stickerPath)}',` : '';
     graph.push(`[${video}]${videoOverlay}${badges}${overlays}subtitles='${escapePath(subtitlePath)}'[vout]`);
+    const audio = plan.timeline ? require('./creative_timeline').audioTimelineFilter(plan.timeline, trimStart, '0:a:0', 'ca0')
+        : `[0:a:0]atrim=start=${trimStart}:end=${trimEnd},asetpts=PTS-STARTPTS[ca0]`;
+    return { video: graph.join(';'), audio: mixCreativeAudio(plan, bindings, audio),
+        separateMix: !!plan.music || plan.effects.some(row => row.sound) };
+}
+
+function mixCreativeAudio(plan, bindings, source) {
+    const graph = [source];
     const sounds = plan.effects.map((row, index) => ({ row, index })).filter(({ row }) => row.sound);
     sounds.forEach(({ row, index }, soundIndex) => {
         const asset = bindings[`${index}:sound`], sound = SOUNDS[soundId(row.sound)];
@@ -511,9 +532,14 @@ function buildCreativeFilter(plan, resolution, trimStart, trimEnd, subtitlePath,
         const compact = plan.style === 'compact';
         const input = asset ? `[${asset.inputIndex}:a:0]atrim=start=${asset.asset.sampleStart}:duration=${duration},asetpts=PTS-STARTPTS,`
             + (compact ? `loudnorm=I=-16:TP=-2:LRA=7,volume=${row.sound.levelDb ?? -3}dB` : `volume=${row.sound.levelDb ?? -10}dB`)
+            : Object.hasOwn(drops, soundId(row.sound))
+                ? dropSource(soundId(row.sound), duration, row.sound.levelDb ?? -6)
             : `sine=frequency=${sound.frequency}:sample_rate=48000:duration=${duration},` + (compact ? `volume=4,volume=${row.sound.levelDb ?? -8}dB` : 'volume=0.35');
-        const fadeOut = compact ? Math.min(.2, duration / 3) : .2;
-        graph.push(`${input},aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,afade=t=in:st=0:d=${compact ? Math.min(.025, duration / 10) : .025},`
+        const bubble = Object.hasOwn(drops, soundId(row.sound));
+        const fadeOut = bubble ? .065 : compact ? Math.min(.2, duration / 3) : .2;
+        const trim = asset?.asset.trimDb;
+        const adjustment = Number.isFinite(trim) && Math.abs(trim) <= 12 && trim ? `,volume=${trim}dB` : '';
+        graph.push(`${input}${adjustment},aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,afade=t=in:st=0:d=${bubble ? .006 : compact ? Math.min(.025, duration / 10) : .025},`
             + `afade=t=out:st=${Math.max(0, duration - fadeOut)}:d=${fadeOut},adelay=${Math.round((row.start + offset) * 1000)}:all=1[sfx${soundIndex}]`);
     });
     const music = plan.music && bindings.music;
@@ -531,4 +557,10 @@ function buildCreativeFilter(plan, resolution, trimStart, trimEnd, subtitlePath,
     return graph.join(';');
 }
 
-module.exports = { STICKERS, isSticker, DANMAKU_STYLES, SOUNDS, FILTERS, creativeSettings, speechForCreative, validateMoments, sanitizeMoments, validateCreativePlan, assertRenderPlan, stickerAss, buildCreativeFilter, speedBadgeFilter, speedBadgeFont };
+// Preserve the single-graph API for existing diagnostics and small previews.
+function buildCreativeFilter(...args) {
+    const { video, audio } = buildCreativeParts(...args);
+    return video + ';' + audio;
+}
+
+module.exports = { STICKERS, isSticker, DANMAKU_STYLES, SOUNDS, FILTERS, creativeSettings, speechForCreative, validateMoments, sanitizeMoments, validateCreativePlan, assertRenderPlan, stickerAss, buildCreativeFilter, buildCreativeParts, speedBadgeFilter, speedBadgeFont };

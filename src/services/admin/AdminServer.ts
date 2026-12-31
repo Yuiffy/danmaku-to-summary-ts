@@ -31,6 +31,7 @@ import { AdminSuiButton } from './AdminSuiButton';
 import { AdminSuiButtonCatalog } from './AdminSuiButtonCatalog';
 
 export interface AdminAdapters {
+  aiUsage?: () => import("./AIUsageReport").AIUsageReport;
   configs: AdminConfigStore;
   clips: AdminClipStore;
   jobs: AdminJobs;
@@ -67,6 +68,10 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   });
   app.use(express.json({ limit: '1mb' }));
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
+  app.get('/ai-usage', (_req, res) => {
+    if (!adapters.aiUsage) throw new AdminError('AI 用量统计未配置', 503);
+    res.json(adapters.aiUsage());
+  });
   app.get('/queues/ai-video', (req, res) => {
     if (!adapters.aiVideoQueue) throw new AdminError('AI 视频队列未配置', 503);
     res.json(adapters.aiVideoQueue.view(req.query));
@@ -278,6 +283,10 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
     const validate = () => { if (adapters.clips.detail(id).revision !== revision) throw new AdminError('视频或审核内容已变化，请刷新后再操作', 409); };
     validate();
     const detail = adapters.clips.detail(id);
+    if (req.body.action === 'precision' && detail.category === 'clip') {
+      if (!adapters.feedback) throw new AdminError('精切前同题核查流程未配置', 503);
+      res.status(202).json(adapters.feedback.submitPrecision(id, req.body)); return;
+    }
     if (req.body.action === 'peer-coverage') {
       if (detail.category !== 'clip') throw new AdminError('只有普通切片支持手工同题核查', 400);
       if (['uploaded', 'queued', 'uploading', 'processing', 'cancelling', 'excluded', 'cancelled'].includes(detail.clip.status)) {

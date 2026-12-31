@@ -34,7 +34,7 @@ it('deduplicates account and registry receipts, keeping the later timestamp, exc
     2: { id: 2, status: 'uploading', updatedAt: at(0) },
     3: { id: 3, status: 'uploaded', uploadedAt: at(-25 * hour), title: '旧投稿' }
   }, now);
-  expect(result.rolling).toMatchObject({ count: 1, remaining: 44, nextDecreaseAt: at(23.5 * hour) });
+  expect(result.rolling).toMatchObject({ count: 1, remaining: 47, nextDecreaseAt: at(23.5 * hour) });
   expect(result.lastSubmission).toMatchObject({ at: at(-hour / 2), title: '最终标题', bvid: 'BV1' });
   expect(result.rolling.events).toHaveLength(1);
 });
@@ -52,13 +52,13 @@ it('requires enough events to expire when history exceeds 25 and retains the wor
 it('uses the worker cap and releases local quota waits while retaining independent cooldowns', () => {
   const local = job('1', { status: 'retry_wait', retryKind: 'account_rolling_upload_limit', retryAt: at(2 * hour) });
   const queue = { jobs: [local, job('2', { status: 'retry_wait', retryKind: 'network', retryAt: at(hour) })],
-    accountRollingUploadGuard: { limit: 45, events: Array.from({ length: 42 }, (_, i) => event(i, -hour)) } };
+    accountRollingUploadGuard: { limit: 48, events: Array.from({ length: 45 }, (_, i) => event(i, -hour)) } };
   expect(uploadQueueStatus(queue, {}, now)).toMatchObject({ state: 'ready', nextJobId: '1', nextAttemptAt: at(0),
-    rolling: { limit: 45, count: 42, remaining: 3, blockedUntil: undefined } });
+    rolling: { limit: 48, count: 45, remaining: 3, blockedUntil: undefined } });
   expect(uploadQueueStatus({ ...queue, submissionRateLimit: { cooldownUntil: at(hour / 2) } }, {}, now))
     .toMatchObject({ state: 'waiting', nextAttemptAt: at(hour / 2) });
   for (const limit of [0, -1, 1.5, '38', null]) {
-    expect(uploadQueueStatus({ accountRollingUploadGuard: { limit } }, {}, now).rolling.limit).toBe(45);
+    expect(uploadQueueStatus({ accountRollingUploadGuard: { limit } }, {}, now).rolling.limit).toBe(48);
   }
 });
 

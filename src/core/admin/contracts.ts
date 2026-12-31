@@ -89,6 +89,8 @@ export interface ClipDetail {
 export interface PeerCoverageHistoryItem {
   id: string;
   checkedAt: string;
+  checkpoint?: 'precision' | 'upload';
+  support?: unknown;
   status: string;
   reason: string;
   cached: boolean;
@@ -96,7 +98,7 @@ export interface PeerCoverageHistoryItem {
   title: string;
   host: string;
   sourceWindow?: { start: number; end: number };
-  searches: { query: string; bvids: string[]; results: Record<string, any>[] }[];
+  searches: { query: string; bvids: string[]; previousBvids?: string[]; results: Record<string, any>[] }[];
   matches: Record<string, any>[];
   matchCount: number;
   searchCount: number;

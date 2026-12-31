@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { Response } from 'node-fetch';
 import { Readable } from 'stream';
 import { createQQImageGenerator } from './QQImage';
+import { qqCanvasSize, qqRequestedCanvas } from './QQImageSize';
 import { createQQImageTools } from './QQImageTools';
 import { QQImageConfig, QQ_IMAGE_CONFIRM_PREFIX, QQ_IMAGE_SOURCE_REPLY, qqImageCommandForRequest, qqImageCommandPlan, qqImageCommandReply, qqImageConfirmationReply, qqImagePlan, qqImageReferenceCreationRequested, qqImageReferenceRequested, qqImageRecoveryRequested, qqImageRequested, validateQQImageConfig } from './QQImagePolicy';
 import { qqImageCharacters } from './QQImageCatalog';
@@ -290,6 +291,7 @@ test('sends real multipart reference bytes to dedicated provider once and archiv
   const [endpoint, init] = transport.mock.calls[0] as unknown as [string, any];
   expect(endpoint).toBe('http://127.0.0.1:8080/v1/images/edits');
   expect(init.headers.Authorization).toBe('Bearer fake-qq-key'); expect(init.body.getBuffer().toString()).toContain('name="image[]"');
+  expect(init.body.getBuffer().toString()).toContain('name="size"\r\n\r\nauto');
   expect(init.body.getBuffer().toString()).toContain('Content-Type: image/png'); expect(transport).toHaveBeenCalledTimes(1);
   expect(qqDigest(fs.readFileSync(result.file))).toBe(result.sha256);
   await new QQRecords(root, '900000001').write(message, { status: 'sent', model: result.model, image: { sha256: result.sha256, prompt: result.prompt } });
@@ -337,11 +339,42 @@ test('crowded multi-image edits request a portrait canvas and complete contact-s
   expect(result.prompt).toContain('完整容纳全部原图对应的结果');
   expect(result.prompt).toContain('禁止裁掉最后一行');
 });
+test.each([
+  ['宽高比９：１６', '864x1536'], ['16:9 横屏', '1536x864'], ['1920×1080', '1536x864'],
+  ['正方形', '1024x1024'], ['不要横图，改成竖图', '1024x1536'], ['时钟显示12:30', undefined],
+  ['画一片森林', undefined], ['画幅比例为1:5', '512x1536']
+] as const)('canvas request %s', (text, size) => expect(qqRequestedCanvas(text)).toBe(size));
+
+test('landscape, square and extreme originals use bounded canvas sizes', () => {
+  expect(qqCanvasSize(1400, 1048)).toBe('1536x1152');
+  expect(qqCanvasSize(800, 800)).toBe('1024x1024');
+  expect(qqCanvasSize(100, 900)).toBe('512x1536');
+});
+
+test.each([
+  ['edit', '变岁己', 1, '1152x1536'], ['edit', '变岁己，画幅16:9', 1, '1536x864'],
+  ['create', '参考构图重新创作一张岁己的图片', 1, 'auto'],
+  ['create', '参考构图融合成一张岁己的图片', 2, 'auto']
+] as const)('frames %s %s using only the original when editing', async (mode, text, count, size) => {
+  const source = await sharp({ create: { width: 1048, height: 1400, channels: 3, background: 'white' } }).png().toBuffer();
+  fs.writeFileSync(path.join(root, options.characters![0].referenceImage), await sharp(source).resize(64, 32).png().toBuffer());
+  const message = { ...request(text), mediaIntent: mode === 'create' ? 'image_create' as const : 'image_edit' as const,
+    imageInput: { urls: Array.from({ length: count }, (_, i) => 'https://gchat.qpic.cn/' + i) } };
+  const transport = jest.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: source.toString('base64') }] })));
+  const result = await createQQImageGenerator(root, '900000001', options, { url: 'http://127.0.0.1:8080/v1/chat/completions', apiKey: 'fake' }, transport as any)
+    (message, new AbortController().signal, { mode, instruction: text, characters: ['岁己'] }, Array(count).fill(source));
+  const form = (transport.mock.calls[0] as unknown as [string, any])[1].body.getBuffer();
+  expect(form.includes('name="size"\r\n\r\n' + size)).toBe(true);
+  expect(form.includes(source)).toBe(true);
+  expect(result.prompt.includes('保留原图完整取景范围')).toBe(mode === 'edit');
+});
+
 test('generic requests use generations and never download provider-supplied URLs or retry', async () => {
   const transport = jest.fn(async () => new Response(JSON.stringify({ data: [{ url: 'http://127.0.0.1/private' }] }), { status: 200 }));
   const generate = createQQImageGenerator(root, '900000001', options, { url: 'http://127.0.0.1:8080/v1/chat/completions', apiKey: 'fake' }, transport as any);
   await expect(generate(confirmedRequest('生成星空的图片'), new AbortController().signal)).rejects.toMatchObject({ diagnostic: { stage: 'image_decode', code: 'image_bytes', httpStatus: 200 } });
   expect(transport).toHaveBeenCalledTimes(1); expect((transport.mock.calls[0] as unknown as [string])[0]).toContain('/images/generations');
+  expect(JSON.parse((transport.mock.calls[0] as unknown as [string, any])[1].body).size).toBe('auto');
 });
 
 test('GIF requests route to 2.6, ask for GIF output, and reject a static GIF response', async () => {

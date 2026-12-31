@@ -741,6 +741,12 @@ python src/scripts/clip_upload_registry.py cut --ids 123 --automatic-review --re
 python src/scripts/clip_upload_registry.py replace-media --id 123 --expected-bvid BVexample --note "用户要求修复原稿音画字幕错配"
 ```
 
+说话人复核 SRT 中的身份与分数只作证据。成片用浅色字和黑边区分已确认的人，
+无法确认时用白字。投稿检查会拦截含未识别说话人标签的输出 SRT，需重新烧录。
+已授权编辑单源自播原稿时，可在上述命令追加 `--manifest <新审核元数据>`，
+用 `speakerPresentationRevision` 绑定原 ID、BV、元数据、视频及字幕摘要和逐句说话人。
+新旧两版需通过审核，保留字幕时间、剪辑窗口、封面及线上文案，确认换源后再切换本地指向。
+
 除时间轴修复外，同 ID 的已完成改词修订也可使用该入口：要求修订号大于零、
 存在逐字修订记录、压制版本一致，且修订字幕与输出 SRT 哈希均未变化；仍须独立最终审核通过。
 已投稿稿件按反馈调整起止后也可使用同一入口：从不可变修订历史中按原投稿媒体回执找到

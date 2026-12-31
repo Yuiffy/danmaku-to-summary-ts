@@ -369,7 +369,7 @@ async function cutTask(task, rootConfig, resourceSchedulerOverride = null) {
             throw new Error('Approved subtitles fall outside the clip window');
         }
         fs.writeFileSync(outputSrt, bytes);
-        return { segmentCount: cues.length };
+        return { segmentCount: cues.length, segments: require('./clipping/speakerPresentation.ts').projectSpeakers(cues, sourceSrt.segments, window.start) };
     })() : topicClipper.writeClipSrt(task.subtitleSegments || sourceSrt.segments, window, outputSrt, {
         maxCharsPerLine: clipTopicsConfig.subtitleMaxCharsPerLine
             ?? subtitleConfig.max_chars_per_line
@@ -386,6 +386,7 @@ async function cutTask(task, rootConfig, resourceSchedulerOverride = null) {
     const resourceProfile = resourceLease?.profile || resourceScheduler.getProfile();
     const cutConfig = buildQueueMediaConfig(rootConfig, resourceProfile);
     cutConfig.reviewPreview = task.sourceMetadata?.reviewPreview;
+    cutConfig.subtitleSegments = srtResult.segments;
     let mediaResult;
     try {
         mediaResult = await topicClipper.cutClipMedia(

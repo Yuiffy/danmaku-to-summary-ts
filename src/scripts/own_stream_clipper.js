@@ -1088,11 +1088,8 @@ const { buildOwnUploadSettings, isOwnClipUploadEligible, writeOwnUploadManifest,
 
 async function notifyResults(results, metadata, rootConfig) {
     if (metadata.precisionDelivery) return require('./clipping/precision_delivery').notifyPrecisionDelivery(results, metadata, rootConfig, buildNotifyMarkdown);
-    if (!rootConfig.ownStreamClips?.notify?.enabled && rootConfig.ownStreamClips?.notify?.enabled !== undefined) {
-        return false;
-    }
     const webhookUrl = String(rootConfig.wechatWork?.webhookUrl || '').trim();
-    if (!webhookUrl || (results.length === 0 && !ownReview.diagnosticLines(metadata).length && !metadata.precisionExperiment)) return false;
+    if (!webhookUrl || !require('./clipping/own_notify').shouldNotify(results, metadata, rootConfig)) return false;
     metadata = ownReview.withRegistryIndices(results, metadata);
     results = ownReview.numberedResults(results, metadata);
     return require('./clipping/own_notify').sendReviewList(results, metadata, webhookUrl, sendWeChatMarkdown, buildNotifyMarkdown);
@@ -1137,7 +1134,7 @@ async function generateOwnStreamClipJob(context) {
     const mediaPath = path.join(mediaDirectory, `${baseName}.mp4`);
     const srtPath = path.join(mediaDirectory, `${baseName}.srt`);
     const metadataPath = clip.timingRecovery?.metadataPath || path.join(outputRoot, `${baseName}.json`);
-    const srtResult = topicClipper.writeClipSrt(parsed.segments, window, srtPath);
+    const srtResult = topicClipper.writeClipSrt(parsed.segments, window, srtPath, { speakerReview: /\.speaker\.srt$/iu.test(options.srtPath) });
     const rawCopy = {
         title: clip.title,
         coverText: topicClipper.normalizeCoverText(clip.coverText),
@@ -1162,7 +1159,7 @@ async function generateOwnStreamClipJob(context) {
     let mediaError = null;
     try {
         if (!preRenderHold) mediaResult = await topicClipper.cutClipMedia(source, window, srtPath, mediaPath, {
-            ...buildCutClipMediaConfig(config, options),
+            ...buildCutClipMediaConfig(config, options), subtitleSegments: srtResult.segments,
             resourcePeaks
         });
         if (Array.isArray(mediaResult?.resourcePeaks) && mediaResult.resourcePeaks !== resourcePeaks) {

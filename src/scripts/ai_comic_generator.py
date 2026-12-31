@@ -2527,6 +2527,8 @@ def generate_comic_content_with_ai(
                     contents=content_prompt
                 )
 
+                from usage_journal import gemini_receipt
+                gemini_receipt(model_name, response)
                 if response and response.text:
                     comic_content = response.text.strip()
                     

@@ -1,3 +1,4 @@
+import { modelTransport } from '../../../core/config/ModelTransport';
 import fetch from 'node-fetch';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 
@@ -33,7 +34,7 @@ export function createRemoteEmbedder(config: EmbeddingConfig,
     signal.throwIfAborted();
     if (!texts.length || texts.length > 32 || texts.some(text => !text || text.length > 2000)) throw new Error('Invalid embedding batch');
     try {
-      const response = await transport(url, {
+      const response = await modelTransport(transport, 'embeddings')(url, {
         method: 'POST', redirect: 'error', signal: signal as any, timeout: 30000, size: 8 * 1024 * 1024, agent,
         headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: config.model, input: texts, dimensions: config.dimensions, encoding_format: 'float' })

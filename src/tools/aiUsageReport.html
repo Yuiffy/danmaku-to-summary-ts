@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 用量日报</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:38px 4%;max-width:1680px;background:#f4f6f8;color:#182b3b;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+header,nav,section{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}h1{margin:0;font-size:28px;letter-spacing:1px}h2{margin:24px 0 10px;font-size:18px}
+p,small{color:#56697a}select,button{font:inherit;color:inherit;background:white;border:1px solid #cfdae0;border-radius:7px;padding:8px 12px}button{cursor:pointer}
+section{margin-top:20px}article,.box{border:1px solid #dee5e9;border-radius:12px;background:white;overflow:auto}article{padding:18px;flex:1;min-width:180px}article:first-child{background:#113a43;color:white}article:first-child small{color:#c6e6e6}strong{display:block;font-size:26px;margin:4px 0}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;padding:12px 13px;border-bottom:1px solid #e9eef2}th{color:#536676;font-weight:500;background:#f9fbfc}td:first-child,th:first-child{text-align:left}td:last-child{color:#006c61;font-weight:600}tr:hover{background:#f4fbfa}a{color:#096f69}#bar{display:flex;align-items:end;height:142px;padding:12px;gap:5px;min-width:610px}#bar button{flex:1;border:none;padding:0;background:transparent;font-size:11px}i{display:block;border-radius:4px 4px 0 0;background:#90c8c4;margin-bottom:5px}button.active i{background:#087e73}button:hover i{background:#225474}.empty{padding:28px;text-align:center;color:#56697a}
+</style>
+<header><div><h1>AI 用量日报</h1><small id="stamp"></small></div><nav><select aria-label="日期" id="day"></select><select aria-label="服务商" id="provider"></select><select aria-label="流程" id="flow"></select><button id="download">导出 CSV</button></nav></header>
+<section id="cards"></section>
+<h2>近 30 天用量 <small>· 已知 Token，点击日期查看明细</small></h2><div class="box"><div id="bar"></div></div>
+<h2>流程与模型</h2><div class="box" id="table"></div>
+<p>输入已包含缓存命中，输出中的推理量不重复相加。缺失字段不计入已知合计。一次回退会记录两次尝试，失败或未返回用量不代表免费。</p>
+<p id="note"></p><a href="https://platform.openai.com/usage">核对 OpenAI 官方用量 ↗</a>　<a href="https://platform.openai.com/settings/organization/billing/overview">查看余额 ↗</a>
+<script>
+const report=/*REPORT*/;
+const el=id=>document.getElementById(id),fmt=n=>n.toLocaleString('zh-CN'),usd=n=>'$'+n.toFixed(6);
+const labels={'astra-activity-boundaries-audio':'Astra 活动音频','astra-publication-native':'Astra 发布前复核','clip-recall':'切片召回','clip-rank':'切片排序','clip-boundary':'边界复核','clip-repair':'切片修复','clip-detail':'切片细化','clip-coverage':'覆盖检查','clip-source':'素材复核','clip-actor':'人物复核','clip-story':'剧情规划','clip-effects':'视觉效果','clip-quality':'质量检查','clip-publication':'发布文案','clip-precision':'精剪','clip-analysis':'切片分析','qq-chat':'QQ 对话','qq-image':'QQ 生图','live-qa':'直播问答','admin-feedback':'管理反馈','bili-comments':'B站评论','service-text':'服务端文本','activity-review':'活动复核','comic-image':'漫画生图','comic-text':'漫画脚本','embeddings':'向量检索','summary':'自动总结','live-summary':'直播总结','text':'文本生成','replies':'回复','clip-enhancement':'切片增强','clip-selection':'切片选题','clip-verification':'切片复核','own-clips':'自播切片','clips':'其他切片','speaker-vision':'说话人识别','connection-test':'接入验证'};
+const label=x=>labels[x]||x,off=report.officialName;
+el('stamp').textContent='北京时间 · '+report.generated+' 生成 · 重新运行日报可更新';
+el('note').textContent='仅估算官方渠道有定价和用量的请求，按项目价格表 '+report.basis+' 计算。图片等未定价请求不计入金额，缺失缓存按未命中处理。以平台账单为准。'+(report.malformed?' 已跳过 '+report.malformed+' 条损坏记录。':'');
+report.dates.forEach((x,i)=>el('day').add(new Option((i===0?'今天 · ':i===1?'昨天 · ':'')+x,x)));
+for(const key of ['provider','flow']){el(key).add(new Option(key==='flow'?'所有流程':'所有服务商',''));for(const x of new Set(report.rows.map(r=>r[key])))el(key).add(new Option(label(x),x))}
+const headers=['流程','服务商','模型','调用','失败','回退','输入','缓存命中','输出','推理','已知 Token','用量缺失','官方估算 USD'];
+let csv;
+function render(){
+const rows=report.rows.filter(r=>['provider','flow'].every(k=>!el(k).value||el(k).value===r[k])),day=el('day').value;
+const selected=rows.filter(r=>r.day===day).sort((a,b)=>b.usd-a.usd||b.tokens-a.tokens);
+const sum=(arr,k)=>arr.reduce((s,r)=>s+r[k],0),total=k=>sum(selected,k),official=selected.filter(r=>r.provider===off);
+el('cards').innerHTML=[['官方已估费用',total('priced')?usd(total('usd')):'—',sum(official,'calls')-total('priced')+' 次未估价'],['官方已知 Token',fmt(sum(official,'tokens')),sum(official,'calls')+' 次官方尝试'],['已知 Token 合计',fmt(total('tokens')),'输入 '+fmt(total('input'))+' · 输出 '+fmt(total('output'))],['请求尝试',fmt(total('calls')),'失败 '+total('failed')+' · 回退 '+total('fallback')],['用量缺失',fmt(total('missing')),'含未返回用量的失败请求']].map(([a,b,c])=>'<article>'+a+'<strong>'+b+'</strong><small>'+c+'</small></article>').join('');
+const trend=report.dates.slice().reverse().map(d=>[d,sum(rows.filter(r=>r.day===d),'tokens')]),max=Math.max(1,...trend.map(x=>x[1]));
+el('bar').replaceChildren();for(const [d,n] of trend){let b=document.createElement('button');b.title=d+' · '+fmt(n);b.className=d===day?'active':'';b.innerHTML='<i style="height:'+Math.max(2,n/max*93)+'px"></i>'+d.slice(-2);b.onclick=()=>{el('day').value=d;render()};el('bar').append(b)}
+const values=selected.map(r=>[label(r.flow),r.provider,r.model,r.calls,r.failed,r.fallback,r.input,r.cached,r.output,r.reasoning,r.tokens,r.missing,r.priced?r.usd.toFixed(6):'—']);
+el('table').innerHTML=values.length?'<table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+values.map(row=>'<tr>'+row.map(x=>'<td>'+(typeof x==='number'?fmt(x):x)+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<div class="empty">当天没有符合条件的记录。统计从接入时开始。</div>';
+csv=[['日期',...headers],...values.map(row=>[day,...row])].map(row=>row.map(x=>String(x).replace(/^[-+=@]/,"'$&")).join(',')).join('\r\n');
+}
+document.querySelectorAll('select').forEach(x=>x.onchange=render);render();
+el('download').onclick=()=>{const a=document.createElement('a');a.download='ai-usage-'+el('day').value+'.csv';a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.click();URL.revokeObjectURL(a.href)};
+</script></html>

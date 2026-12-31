@@ -2,7 +2,7 @@ import { QUESTION_TIMEOUT_MS } from '../live-vote/questions/QueryTiming';
 import { RECORDING_QUESTION_MODELS } from '../../core/recordingQuestionModels';
 import { investigationModel } from '../live-vote/questions/RecordingStats';
 import { createHash } from 'crypto';
-import { QQ_AGENT_LIMITS } from '../../core/admin/qqDiagnostics';
+import { QQ_AGENT_LIMITS, type QQDiagnostic } from '../../core/admin/qqDiagnostics';
 import { QQ_RECORD_ANSWER_CHARS } from '../../core/admin/qqRecords';
 import { CommentReplyConfig, LIMITS, unsafeComment } from '../bilibili/comment-replies/CommentPolicy';
 import { QQImageConfig, qqGroupImageRequested, qqImageReferenceRequested, qqMissingImageQuoteReply, validateQQImageConfig } from './QQImagePolicy';
@@ -21,6 +21,23 @@ export const qqAnswerModel = (request: Pick<QQRequest, 'text' | 'imageInput' | '
 export const QQ_PRIVATE_REPLY = '鹿饼现在只在群聊里回答问题，请把我邀请进群，再艾特我来聊天吧～';
 export const QQ_IMAGE_REPLY = '生图功能还在准备中，现在可以先在群里艾特我聊天、提问哦～';
 export const QQ_FAILURE_REPLY = '鹿饼这次没能顺利回答，请稍后再来问我吧。';
+// Only fixed public phrases may cross into chat, including for unknown or sensitive failures.
+export function qqFailureReply(code: QQDiagnostic['code']): string {
+  switch (code) {
+    case 'truncated': return QQ_FAILURE_REPLY + '（生成内容过长，已被截断）';
+    case 'timeout': return QQ_FAILURE_REPLY + '（查询超时，可以缩短时间范围再试）';
+    case 'network': return QQ_FAILURE_REPLY + '（网络连接失败）';
+    case 'http_error': return QQ_FAILURE_REPLY + '（服务暂时无法完成请求）';
+    case 'empty_output': return QQ_FAILURE_REPLY + '（未收到有效内容）';
+    case 'invalid_json': case 'invalid_output': case 'invalid_schema':
+      return QQ_FAILURE_REPLY + '（返回内容格式异常）';
+    case 'budget_exceeded': case 'turn_limit': case 'tool_limit':
+      return QQ_FAILURE_REPLY + '（本次处理达到上限，请拆分请求）';
+    case 'image_bytes': return QQ_FAILURE_REPLY + '（无法读取图片）';
+    case 'image_size': case 'image_download_size': return QQ_FAILURE_REPLY + '（图片过大）';
+    default: return QQ_FAILURE_REPLY + '（处理请求时出错）';
+  }
+}
 export const QQ_QUOTA_REPLY = '鹿饼今天有点困困了，歇一会儿再来叫我吧～';
 export const QQ_LIMITS = { outputChars: 1500, answerTokens: 3072, maxAgeMs: 240000, retentionMs: 86400000, maxReceipts: 10000,
   startsPerMinute: 5, userWindowMs: 18000000, userWindowReplies: 100, sendIntervalMs: 5000,

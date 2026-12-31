@@ -69,6 +69,7 @@ class SubmissionRecoveryTests(unittest.TestCase):
         api.find_queue_job.return_value = job
         api.validate_groups.return_value = []
         self.assertEqual(validate_queue_submission(clip, "job", api), 42)
+        api.validate_groups.assert_called_once_with([[row]], job=job)
         api.clip_auto_publication.validate_submission_authorization.assert_not_called()
         job["automaticPublication"] = True
         self.assertEqual(validate_queue_submission(clip, "job", api), 42)

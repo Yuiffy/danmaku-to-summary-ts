@@ -13,12 +13,17 @@ function validateFaceInset(value) {
         || (retain && !anchored) || (!retain && !finite(value.diameter, .28, overflow ? .72 : .46))
         || (value.mode !== undefined && !['retain', 'enlarge'].includes(value.mode))
         || value.clearOfAction !== true) throw new Error('Invalid circular face inset or safe area');
-    return { sourceBox: { ...box }, ...(anchored ? { placement: 'source' } : { x: value.x, y: value.y }), diameter: value.diameter,
+    if (value.portraitBox && (!retain || !require('./retainedPortrait.ts').validPortrait(value.portraitBox, box))) {
+        throw new Error('Retained portrait must contain the face within the source frame');
+    }
+    return { sourceBox: { ...box }, ...(value.portraitBox ? { portraitBox: { ...value.portraitBox } } : {}),
+        ...(anchored ? { placement: 'source' } : { x: value.x, y: value.y }), diameter: value.diameter,
         ...(overflow ? { edgeOverflow: true } : {}), ...(retain ? { mode: 'retain' } : {}), clearOfAction: true };
 }
 
 function insetGeometry(value, width, height) {
     const inset = validateFaceInset(value), box = inset.sourceBox;
+    if (inset.portraitBox) return require('./retainedPortrait.ts').portraitGeometry(inset.portraitBox, width, height);
     const anchored = inset.placement === 'source';
     const overflow = inset.edgeOverflow === true, retain = inset.mode === 'retain';
     // A square in source pixels (not normalized coordinates) preserves facial proportions.
@@ -53,6 +58,13 @@ function insetGeometry(value, width, height) {
 function faceInsetFilters(input, row, index, width, height, filter, sourceInput = null) {
     const g = insetGeometry(row.faceInset, width, height), radius = (g.size - 1) / 2;
     const gate = `gte(t,${row.start})*lt(t,${row.end})`;
+    if (row.faceInset.portraitBox) {
+        if (!sourceInput) throw new Error('Retained portrait requires the original detail feed');
+        return { output: `iv${index}`, lines: [
+            `[${sourceInput}]trim=start=${row.start}:end=${row.end},crop=${g.cropW}:${g.cropH}:${g.cropX}:${g.cropY},setsar=1[ic${index}]`,
+            `[${input}][ic${index}]overlay=${g.left}:${g.top}:enable='${gate}':eof_action=pass:repeatlast=0[iv${index}]`
+        ] };
+    }
     const lines = [...(sourceInput ? [] : [`[${input}]split=2[ib${index}][is${index}]`]),
         `[${sourceInput || `is${index}`}]trim=start=${row.start}:end=${row.end},crop=${g.cropW}:${g.cropH}:${g.cropX}:${g.cropY},`
             + `pad=${g.side}:${g.side}:${g.padX}:${g.padY}:color=0x16161b,scale=${g.size}:${g.size},setsar=1`
@@ -67,6 +79,8 @@ function faceInsetFilters(input, row, index, width, height, filter, sourceInput 
 function insetBorderDrawing(inset, width, height) {
     const g = insetGeometry(inset, width, height), r = g.size / 2, k = r * .55228475, d = g.size;
     const n = x => Number(x.toFixed(2));
+    if (inset.portraitBox) return { x: g.left, y: g.top, border: Math.max(2, Math.round(height * .002)),
+        path: `m 0 0 l ${g.cropW} 0 ${g.cropW} ${g.cropH} 0 ${g.cropH} 0 0` };
     return { x: g.left, y: g.top, border: Math.max(2, Math.round(height * .003)),
         path: `m ${r} 0 b ${n(r + k)} 0 ${d} ${n(r - k)} ${d} ${r} b ${d} ${n(r + k)} ${n(r + k)} ${d} ${r} ${d} b ${n(r - k)} ${d} 0 ${n(r + k)} 0 ${r} b 0 ${n(r - k)} ${n(r - k)} 0 ${r} 0` };
 }
@@ -111,12 +125,23 @@ function applyFaceRetention(raw, response, resolution) {
         || response.faces.some(row => !ids.includes(row.momentId))) throw new Error(`Retained face observations must cover exactly: ${ids.join(',')}`);
     return { ...raw, effects: raw.effects.map(row => {
         const observation = response.faces.find(face => face.momentId === row.momentId);
-        if (!observation || observation.sourceBox === null) return row;
+        if (!observation) return row;
+        const keepWide = { ...row, zoom: null };
+        if (observation.uncertain === true) return keepWide;
+        if (observation.sourceBox === null) return row;
         const faceInset = validateFaceInset({ sourceBox: observation.sourceBox, mode: 'retain', placement: 'source', edgeOverflow: true,
-            clearOfAction: observation.clearOfAction });
+            clearOfAction: true });
         if (!zoomHidesFace(row.zoom, faceInset.sourceBox)) return row;
-        insetGeometry(faceInset, resolution.width, resolution.height);
-        return { ...row, zoom: avoidPartialFaceInDetail(row.zoom, faceInset.sourceBox), faceInset };
+        if (observation.clearOfAction !== true) return keepWide;
+        const { validPortrait, overlapsDetail } = require('./retainedPortrait.ts');
+        const zoom = avoidPartialFaceInDetail(row.zoom, faceInset.sourceBox);
+        if (validPortrait(observation.portraitBox, faceInset.sourceBox) && !overlapsDetail(zoom, observation.portraitBox)) {
+            return { ...row, zoom, faceInset: { ...faceInset, portraitBox: observation.portraitBox } };
+        }
+        const { width, height } = resolution;
+        const g = insetGeometry(faceInset, width, height);
+        if (overlapsDetail(zoom, { x: g.left / width, y: g.top / height, width: g.size / width, height: g.size / height })) return keepWide;
+        return { ...row, zoom, faceInset };
     }) };
 }
 

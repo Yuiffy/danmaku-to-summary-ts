@@ -27,7 +27,7 @@ function fixture(api: any, now: number | (() => number) = 1_800_000_000_000,
     try { rows = resultsLine ? JSON.parse(resultsLine.slice('RESULTS '.length)) : []; } catch { rows = []; }
     return JSON.stringify({ items: rows.map(row => ({ bvid: row.bvid, relevant: true, score: 90, reason: '测试候选，继续字幕核验' })) });
   }, { apiFactory: () => api, now: typeof now === 'function' ? now : () => now });
-  return { root, clips, gate, detail: clips.detail('3354') };
+  return { root, clips, gate, config, detail: clips.detail('3354') };
 }
 afterEach(() => roots.splice(0).forEach(root => fs.rmSync(root, { recursive: true, force: true })));
 
@@ -35,6 +35,28 @@ function apiWithSearch(result: any[] = []) {
   return { accountId: jest.fn(async () => '99'), search: jest.fn(async () => result), read: jest.fn(), has: jest.fn(async () => false),
     act: jest.fn(async () => ({ ok: true })), defaultFolder: jest.fn(async () => '1') };
 }
+
+it('checks the bound montage transcript instead of hours of deleted source dialogue', async () => {
+  const api = apiWithSearch(), f = fixture(api);
+  const record = f.clips.record('3354'), m = f.clips.metadata(record);
+  const srt = m.output.srtPath, original = path.join(path.dirname(srt), 'full.srt');
+  fs.writeFileSync(original, '1\n01:00:00,000 --> 01:00:01,000\n' + '删除的内容'.repeat(16000));
+  m.source.srtPath = original;
+  m.mode = 'local_review';
+  m.window = { start: 1200, end: 13000, duration: 3 };
+  Object.assign(m.output, { duration: 3, srtSegmentCount: 3, burnedSubtitles: true });
+  m.manualRevisionSource = { version: 1, kind: 'verified_editorial',
+    subtitles: require('node:crypto').createHash('sha256').update(fs.readFileSync(srt)).digest('hex') };
+  atomicJson(record.metadataPath, m);
+  const check = () => f.gate.check('3354', f.clips.detail('3354'), jest.fn(), jest.fn());
+  expect((await check()).status).toBe('original');
+  expect(api.search).toHaveBeenCalledTimes(1);
+  m.output.srtSegmentCount = 4;
+  atomicJson(record.metadataPath, m);
+  await expect(check()).rejects.toThrow(/条数/u);
+  fs.appendFileSync(srt, 'edited');
+  await expect(check()).rejects.toThrow(/已变更/u);
+});
 
 it('checks the entire composed transcript for a collab with no single source recording', async () => {
   const api = apiWithSearch(), f = fixture(api);
@@ -62,6 +84,50 @@ it('uses the persistent original cache without searching again', async () => {
   expect(api.search).toHaveBeenCalledTimes(1);
   expect(api.search).toHaveBeenCalledWith('岁己', 20, { order: 'pubdate', page: 1 });
   expect(f.clips.detail('3354').evidence.preUploadPeerCoverage.status).toBe('original');
+});
+
+it('reuses intact precision evidence at upload only for the current recording and index generation', async () => {
+  let now = 1_800_000_000_000;
+  const api = apiWithSearch(), f = fixture(api, () => now);
+  const check = (detail: any = f.detail) => f.gate.check('3354', detail, jest.fn(), jest.fn());
+  const first = await f.gate.check('3354', f.detail, jest.fn(), jest.fn(), 'precision');
+  expect(first).toMatchObject({ status: 'original', cached: false, checkpoint: 'precision' });
+  expect(f.clips.detail('3354').evidence.preUploadPeerCoverage.checkpoint).toBe('precision');
+  expect(await check()).toMatchObject({ status: 'original', cached: true, checkpoint: 'upload', evidencePath: first.evidencePath });
+  const history = f.clips.peerCoverageHistory();
+  expect(history.total).toBe(2);
+  expect(history.items).toEqual(expect.arrayContaining([
+    expect.objectContaining({ checkpoint: 'precision', cached: false }),
+    expect.objectContaining({ checkpoint: 'upload', cached: true, evidenceSha256: first.evidenceSha256 })
+  ]));
+  const receipt = fs.readdirSync(path.dirname(first.evidencePath!)).find(file => file.includes('-receipt-'))!;
+  const audit = fs.readFileSync(path.join(path.dirname(first.evidencePath!), receipt), 'utf8');
+  expect(audit).not.toContain('起因突然出现');
+  expect(audit).not.toContain('source.mp4');
+  const bytes = fs.readFileSync(first.evidencePath!, 'utf8');
+  now += 15 * 60 * 1000 + 1;
+  await check({ ...f.detail, title: '另一件事' });
+  const renewed = await check();
+  expect(renewed.cached).toBe(false);
+  expect(renewed.evidencePath).not.toBe(first.evidencePath);
+  expect(fs.readFileSync(first.evidencePath!, 'utf8')).toBe(bytes);
+  expect(api.search).toHaveBeenCalledTimes(2);
+  fs.appendFileSync(renewed.evidencePath!, ' ');
+  expect((await check()).cached).toBe(false);
+  const record = f.clips.record('3354'), metadata = f.clips.metadata(record);
+  const newMedia = path.join(path.dirname(record.metadataPath), 'another.mp4');
+  fs.writeFileSync(newMedia, 'new recording');
+  atomicJson(record.metadataPath, { ...metadata, source: { ...metadata.source, mediaPath: newMedia } });
+  expect((await check()).cached).toBe(false);
+  expect(api.search).toHaveBeenCalledTimes(2);
+});
+
+it('records the blocked precision checkpoint even if no login was available for a comparison', async () => {
+  const api = apiWithSearch(), f = fixture(api);
+  f.config.bilibili.cookie = '';
+  expect(await f.gate.check('3354', f.detail, jest.fn(), jest.fn(), 'precision')).toMatchObject({ status: 'needs_review' });
+  expect(f.clips.peerCoverageHistory().items).toMatchObject([{ checkpoint: 'precision', status: 'needs_review', cached: false }]);
+  expect(api.search).not.toHaveBeenCalled();
 });
 
 it('queries the current room host and retains a same-day eight-hour-old hit', async () => {
@@ -126,6 +192,31 @@ it('reuses peer subtitle details across clips while the rolling index is fresh',
   expect(api.read).toHaveBeenCalledTimes(1);
 });
 
+it('a same-window historical hit outside the recent page is rechecked as a lead, never as an automatic receipt', async () => {
+  const api = apiWithSearch();
+  const f = fixture(api), record = f.clips.record('3354'), m = f.clips.metadata(record);
+  const hash = require('node:crypto').createHash('sha256').update(fs.readFileSync(m.source.srtPath)).digest('hex');
+  const peer = { bvid: 'BV1abcdefgh1', aid: '123', ownerId: '88', title: '旧标题', description: '旧简介', publishedAt: 1,
+    duration: 30, complete: true, cues: [{ id: 'P1', start: 0, end: 1, text: '过时的字幕' }] };
+  const previous = { status: 'covered', sourceSrtSha256: hash, sourceMediaPath: m.source.mediaPath, sourceWindow: m.window, peer };
+  api.read.mockResolvedValue({ ...peer, complete: false, cues: [] });
+  const check = () => f.gate.check('3354', f.clips.detail('3354'), jest.fn(), jest.fn(), 'precision');
+  for (const patch of [{ sourceWindow: { ...m.window, end: 5 } }, { sourceSrtSha256: 'different' }, { sourceMediaPath: 'elsewhere.mp4' }]) {
+    atomicJson(record.metadataPath, { ...m, curation: { ...previous, ...patch } });
+    expect((await check()).status).toBe('original');
+  }
+  expect(api.read).not.toHaveBeenCalled();
+  atomicJson(record.metadataPath, { ...m, curation: previous });
+  const result = await check();
+  expect(result).toMatchObject({ status: 'needs_review', cached: false });
+  expect(result.decision?.searches?.[0]).toMatchObject({ bvids: [], previousBvids: [peer.bvid] });
+  expect(f.clips.peerCoverageHistory().items.find(row => row.status === 'needs_review')?.searches[0])
+    .toMatchObject({ bvids: [], previousBvids: [peer.bvid] });
+  expect(api.read).toHaveBeenCalledWith(expect.objectContaining({ bvid: peer.bvid, cues: [], complete: false }));
+  expect(api.search).toHaveBeenCalledTimes(1);
+  expect(api.act).not.toHaveBeenCalled();
+});
+
 it('supports and blocks a confirmed duplicate', async () => {
   const peer = { bvid: 'BV1abcdefgh1', aid: '123', ownerId: '88', title: '同题成片', description: '', publishedAt: 1_800_000_000,
     duration: 3, complete: true, cues: [
@@ -140,6 +231,10 @@ it('supports and blocks a confirmed duplicate', async () => {
   expect(result.status).toBe('covered');
   expect(api.has).toHaveBeenCalled();
   expect(f.clips.detail('3354').evidence.preUploadPeerCoverage.status).toBe('covered');
+  expect(f.clips.peerCoverageHistory().items[0].support).toEqual(result.decision?.support);
+  const calls = api.act.mock.calls.length;
+  expect(await f.gate.check('3354', f.detail, jest.fn(), jest.fn(), 'precision')).toMatchObject({ status: 'covered', cached: true });
+  expect(api.act).toHaveBeenCalledTimes(calls);
 });
 
 it('recovers a missing room from the checked DDTV source before searching', async () => {

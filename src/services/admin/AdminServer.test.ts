@@ -552,3 +552,12 @@ it('reports cleanup quota failures without leaking paths or credentials', async 
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-path|a{64}/u);
   } finally { log.mockRestore(); }
 });
+
+it('only serves the read-only usage report with local credentials', async () => {
+  const f = fixture();
+  const aiUsage = jest.fn(() => ({ dates: [], rows: [], generated: '', malformed: 0, officialName: '', basis: '' }));
+  const app = createAdminServer({ configs: f.configs, clips: f.clips, jobs: f.jobs, aiUsage }, token);
+  await request(app).get('/ai-usage').expect(403);
+  await request(app).get('/ai-usage').set(headers).expect('Cache-Control', 'no-store').expect(200);
+  expect(aiUsage).toHaveBeenCalledTimes(1);
+});

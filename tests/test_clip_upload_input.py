@@ -99,6 +99,12 @@ class QueuedUploadInputTests(unittest.TestCase):
         self.assertEqual(clips[0]["cover"], str(self.root / "cover.jpg"))
         self.assertEqual(clips[0]["metadataPath"], str(self.metadata))
 
+    def test_uploader_revalidates_overlap_approval_from_running_job(self):
+        self.job.update(clipIds=[4002], sourceOverlapReview={"acceptedAt": "invalid"})
+        self.save()
+        with self.assertRaisesRegex(ValueError, "人工重合放行校验失败"):
+            self.load("4002")
+
     def test_removed_manifest_is_not_required(self):
         self.manifest.unlink()
         self.assertEqual(len(self.load()), 2)

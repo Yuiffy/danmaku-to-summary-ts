@@ -94,11 +94,13 @@ def _ranges(clip, metadata):
     plan = metadata.get('editPlan') or {}
     # Reviewed precision media contains only these absolute recording intervals.
     # Its enclosing window may include a long deleted topic already published.
-    if (_purpose(clip, metadata) == ('ordinary',) and metadata.get('creativeResult', {}).get('status') == 'edited'
-            and isinstance(plan, dict) and plan.get('version') == 1
-            and (metadata.get('qaResult', {}).get('status') == 'passed' or _bound_editorial(clip, metadata, plan))
+    # Local EDL exports carry an independently verified edit plan, even when
+    # they never went through the creative renderer.
+    if (_purpose(clip, metadata) == ('ordinary',) and isinstance(plan, dict) and plan.get('version') == 1
             and plan.get('mode') == 'editorial' and plan.get('sourceId')
             and plan.get('sourceWindow') == {key: window.get(key) for key in ('start', 'end')}):
+        precision = ((metadata.get('creativeResult') or {}).get('status') == 'edited'
+                     and (metadata.get('qaResult') or {}).get('status') == 'passed')
         kept = plan.get('keep')
         cursor = _seconds(window.get('start'))
         horizon = _seconds(window.get('end'))
@@ -112,8 +114,8 @@ def _ranges(clip, metadata):
             result.append((start, end))
             cursor = end
         duration = _seconds(window.get('duration'))
-        if result and (metadata.get('qaResult', {}).get('status') == 'passed' or
-                       duration is not None and abs(sum(b - a for a, b in result) - duration) < .002):
+        if result and (precision or (_bound_editorial(clip, metadata, plan) and duration is not None
+                                     and abs(sum(b - a for a, b in result) - duration) < .002)):
             return result
     items = (metadata.get('parts') or clip.get('parts')) if _purpose(clip, metadata) != ('ordinary',) else None
     items = items or [window if window else clip]

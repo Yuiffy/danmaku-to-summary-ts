@@ -1,3 +1,4 @@
+import { modelTransport } from '../../../core/config/ModelTransport';
 import { MODEL_CALL_TIMEOUT_MS } from '../../live-vote/questions/QueryTiming';
 import fetch from 'node-fetch';
 import { HttpsProxyAgent } from 'https-proxy-agent';
@@ -90,7 +91,7 @@ export async function runCommentModel(settings: ReturnType<typeof questionProvid
     const charge = cost(tools.length ? body : messages);
     if (charged + charge > reservation) throw new Error('Comment tool budget exceeded');
     charged += charge;
-    const response = await transport(settings.url, { method: 'POST',
+    const response = await modelTransport(transport, 'bili-comments')(settings.url, { method: 'POST',
       headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body), agent, signal: signal as any, redirect: 'error',
       timeout: sources ? MODEL_CALL_TIMEOUT_MS : LIMITS.timeoutMs, size: 32 * 1024 });

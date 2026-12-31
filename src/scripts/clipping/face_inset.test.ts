@@ -91,3 +91,27 @@ test('detail framing can exclude a partial enlarged face without losing the appr
     expect(top).toBeLessThanOrEqual(zoom.targetBox.y);
     expect(top + extent).toBeGreaterThanOrEqual(zoom.targetBox.y + zoom.targetBox.height);
 });
+
+test.each([0, .8])('detail zoom restores the original moving edge portrait at x=%s', x => {
+    const { applyFaceRetention } = require('./face_inset');
+    const { applyVisualQaRepair } = require('./creative_qa_repair');
+    const portraitBox = { x, y: .55, width: .2, height: .45 };
+    const sourceBox = { x: x + .06, y: .69, width: .095, height: .18 };
+    const raw = { effects: [{ momentId: 'M1', frameIds: ['M1F0', 'M1F1', 'M1F2'], visualConfirmed: true,
+        reason: 'detail', filter: 'cold', zoom: { target: 'detail', scale: 2, x: .5, y: .45, safeToCrop: true,
+            targetBox: { x: .46, y: .41, width: .08, height: .08 } } }] };
+    const resolution = { width: 1920, height: 1080 };
+    const apply = (changes = {}) => applyFaceRetention(raw, { faces: [{ momentId: 'M1', sourceBox, portraitBox, clearOfAction: true, ...changes }] }, resolution);
+    const converted = apply();
+    const plan = validateCreativePlan(converted, [{ id: 'M1', start: 2, end: 5 }], 'source', 60, creativeSettings({ style: 'compact', filters: true }));
+    const graph = buildCreativeFilter(plan, resolution, 0, 60, 'sub.ass', 'effects.ass');
+    expect(graph).toContain('[originalface0]trim=start=2:end=5,crop=384:486:' + x * 1920 + ':594,setsar=1[ic0]');
+    expect(graph).toContain('[fv0][ic0]overlay=' + x * 1920 + ':594');
+    expect(apply({ clearOfAction: false }).effects[0].zoom).toBeNull();
+    expect(apply({ uncertain: true, sourceBox: null }).effects[0].zoom).toBeNull();
+    expect(apply({ portraitBox: { ...portraitBox, width: .05 } }).effects[0].faceInset.portraitBox).toBeUndefined();
+    for (const key of ['faceInset', 'zoom']) {
+        const fixed = applyVisualQaRepair(converted, { repairs: [{ momentId: 'M1', remove: [key] }] });
+        expect(fixed.effects[0]).toMatchObject({ zoom: null, faceInset: null, filter: 'cold' });
+    }
+});

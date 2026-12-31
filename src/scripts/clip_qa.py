@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 try:
     from .clip_auto_publication import validate_publication_review, validate_saved_authorization
@@ -201,6 +202,15 @@ def validate_human_review(metadata):
         raise ValueError("source changed after human review")
 
 
+def validate_visible_subtitles(output):
+    for item in [output, *(output.get("parts") or [])]:
+        path = item.get("srtPath")
+        if path and Path(path).is_file():
+            text = Path(path).read_text(encoding="utf-8-sig")
+            if re.search(r'\[\s*(?:UNKNOWN|SPEAKER[_ -]?\d+|未知说话人)(?:\s+[+-]?[\d.\s]+)?\s*\]', text, re.I):
+                raise ValueError("成片字幕含未识别说话人标签，请移除标签并重新烧录")
+
+
 def validate_registry_qa(groups):
     errors = []
     for group in groups:
@@ -217,6 +227,7 @@ def validate_registry_qa(groups):
                 continue
             try:
                 metadata = json.loads(Path(metadata_path).read_text(encoding="utf-8-sig"))
+                validate_visible_subtitles(metadata.get("output") or {})
                 if clip.get("socialReviewRequired") or metadata.get("type") == "social_post_video":
                     try:
                         from .social_post_review import social_registry_errors

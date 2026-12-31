@@ -154,9 +154,9 @@ class ClipUploadRegistryTests(unittest.TestCase):
             {"id": kind, "status": "retry_wait", "retryKind": kind, "retryAt": retry_at}
             for kind in ("network", "bilibili_http_406", "bilibili_upload_paused", "bilibili_submission_rate_limit")
         ] + [local]}
-        with patch.object(registry, "ACCOUNT_ROLLING_UPLOAD_LIMIT", 42):
+        with patch.object(registry, "ACCOUNT_ROLLING_UPLOAD_LIMIT", 45):
             state = registry.ensure_account_upload_guard(queue, "fixture-account")
-            state["events"] = [{"at": (now - dt.timedelta(hours=1)).isoformat(), "bvid": f"BV{i}"} for i in range(42)]
+            state["events"] = [{"at": (now - dt.timedelta(hours=1)).isoformat(), "bvid": f"BV{i}"} for i in range(45)]
             registry.recalculate_account_upload_guard(state, now)
             self.assertIsNone(registry.next_pending_job(queue))
 
@@ -165,7 +165,7 @@ class ClipUploadRegistryTests(unittest.TestCase):
         ):
             state, changed = registry.refresh_account_upload_guard(queue, {"clips": {}}, now)
         self.assertTrue(changed)
-        self.assertEqual(state["limit"], 45)
+        self.assertEqual(state["limit"], 48)
         self.assertEqual(registry.account_upload_available_slots(state), 3)
         self.assertNotIn("blockedUntil", state)
         self.assertIs(registry.next_pending_job(queue), local)

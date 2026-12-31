@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { qqClipAssets } from '../../services/qqbot/QQClipAssets';
 import { archiveQQLearning } from '../../services/qqbot/QQLearningArchive';
 import { setTimeout as sleep } from 'timers/promises';
 import { readJsonObject } from '../../core/config/ConfigLayers';
@@ -72,8 +73,15 @@ export async function sendQQReply(bot: Pick<QQBot, 'send' | 'uploadMedia'>, requ
   };
   if (image || video) {
     let upload: Awaited<ReturnType<QQBot['uploadMedia']>>;
-    try { upload = await bot.uploadMedia({ target, fileType: (video ? 2 : 1) as MediaFileType, localPath: (video || image)!.file, srvSendMsg: false }); }
-    catch (error) { notify(qqSendFailureDiagnostic(error, 'upload')); throw error; }
+    const clip = image?.clipAsset;
+    try {
+      upload = await bot.uploadMedia({ target, fileType: (video ? 2 : clip?.sound ? 4 : 1) as MediaFileType,
+        ...(clip ? { buffer: clip.buffer, fileName: image!.file } : { localPath: (video || image)!.file }), srvSendMsg: false });
+    } catch (error) {
+      notify(qqSendFailureDiagnostic(error, 'upload'));
+      if (clip) return send({ target, msgType: 0, content: '找到了素材，但本次 QQ 文件上传失败，请稍后再试。', messageReference: reference });
+      throw error;
+    }
     const options: SendMessageOptions = { target, msgType: 7, media: { file_info: upload.file_info }, content: answer,
       messageReference: reference };
     return send(options);
@@ -245,6 +253,8 @@ export async function runQQBot(args: string[]): Promise<void> {
           event: 'qq_send_receipt', requestId: request.key, scope: request.scope, sendReceipt })),
         report: event => report({ event, requestId: request.key, scope: request.scope }) }),
       answer: async (request, signal, executeImage, imageTasks, mediaReady, queryProgress) => {
+        const clip = await qqClipAssets(root, request, signal);
+        if (clip) return { text: clip.text, tokens: 1, reference: clip };
         const archived = await archiveQQLearning(root, appId, request, () => imageInputs.load(request, signal));
         if (archived) {
           request.learningArchive = archived;
@@ -328,13 +338,13 @@ export async function runQQBot(args: string[]): Promise<void> {
       send: async (request, answer, image, video) => {
         const result = await sendQQReply(bot!, request, answer, image, sendReceipt => report({
           event: 'qq_send_receipt', requestId: request.key, scope: request.scope, sendReceipt }),
-        image ? rejection => image.reference ? sendQQRejectionNotice(bot!, request, `参考原图已找到，但QQ拒绝发送（错误码${rejection.platformCode}）。请稍后再试。`, state, replyIO).then(() => {}) : imageRejections.handle(request, image, rejection) : undefined, video, async () => {
+        image ? rejection => image.reference ? sendQQRejectionNotice(bot!, request, `${image.clipAsset ? '素材' : '参考原图'}已找到，但QQ拒绝发送（错误码${rejection.platformCode}）。请稍后再试。`, state, replyIO).then(() => {}) : imageRejections.handle(request, image, rejection) : undefined, video, async () => {
           if (!await waitQQReplySlot(request, state, replyIO)) throw new Error('QQ partial reply window expired');
         });
         if (!result?.id) throw new Error('QQ send receipt missing');
         if (!image?.reference) await imageJobs?.delivered(request);
         if (video) await videoQueue?.delivered(request, video, new AbortController().signal);
-        if (image) {
+        if (image && !image.clipAsset) {
           await imageInputs.remember(request, image, result);
           await recentImages.remember(request, answer, result.id);
         }

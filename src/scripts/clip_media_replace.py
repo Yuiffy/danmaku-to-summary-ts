@@ -55,6 +55,37 @@ def previous_uploaded_metadata(clip, metadata_path):
     return None
 
 
+def validate_speaker_revision(original_path, metadata, clip_id, bvid):
+    try:
+        from .clip_qa import _file_digest, validate_visible_subtitles
+    except ImportError:
+        from clip_qa import _file_digest, validate_visible_subtitles
+    old = json.loads(original_path.read_text(encoding='utf-8-sig'))
+    rev = metadata['speakerPresentationRevision']
+    before, after = old['output'], metadata['output']
+    if (rev.get('version') != 1 or rev.get('clipId') != clip_id or rev.get('bvid') != bvid
+            or old.get('mode') != 'own_stream_fun_review'
+            or any((item.get('ownStreamHumanReview') or {}).get('clipId') != clip_id for item in (old, metadata))
+            or rev.get('previousMetadataSha256') != _file_digest(original_path)
+            or rev.get('previousMediaSha256') != _file_digest(before['mediaPath'])
+            or rev.get('previousSubtitleSha256') != _file_digest(before['srtPath'])
+            or after['coverPath'] != before['coverPath'] or after['mediaPath'] == before['mediaPath']
+            or not after.get('burnedSubtitles')):
+        raise ValueError('Speaker revision must bind to the original reviewed clip and archive')
+    for key in old.keys() | metadata.keys():
+        if key not in {'output', 'speakerPresentationRevision', 'ownStreamHumanReview', 'grounding', 'renderedSubtitles'}:
+            if old.get(key) != metadata.get(key):
+                raise ValueError(f'Speaker revision changed {key}')
+    def timings(output):
+        return [line for line in Path(output['srtPath']).read_text(encoding='utf-8-sig').splitlines() if '-->' in line]
+    cues = timings(before)
+    if not cues or timings(after) != cues or len(rev.get('speakers', [])) != len(cues):
+        raise ValueError('Speaker revision changed subtitle timing')
+    validate_visible_subtitles(after)
+    validate_replacement_review(old)
+    validate_replacement_review(metadata)
+
+
 def validate_replacement_review(metadata):
     try:
         from .clip_qa import validate_metadata_qa
@@ -79,7 +110,7 @@ def edit_payload(detail, uploaded, cover, metadata):
         raise ValueError('A different uploaded media file and CID are required')
     desc = archive.get('desc', '')
     # Preserve all human copy; update only the generated, now-incorrect source-time line.
-    if metadata.get('type') != 'social_post_video':
+    if metadata.get('type') != 'social_post_video' and not metadata.get('speakerPresentationRevision'):
         recorded = dt.datetime.fromisoformat(metadata['recordedAt'])
         start, end = metadata['window']['start'], metadata['window']['end']
         line = ('切片时间：' + (recorded + dt.timedelta(seconds=start)).strftime('%H:%M:%S') + ' - '
@@ -107,6 +138,13 @@ def unchanged_archive(expected, current):
             raise ValueError('Existing archive changed during preparation; reload before replacing media')
 
 
+def sync_speaker_subtitles(clip, metadata):
+    # Admin reads candidateSrtPath first, even for a published, rendered revision.
+    if clip.get('candidateSrtPath'):
+        clip.update(candidateSrtPath=metadata['output']['srtPath'],
+                    candidateSrtSha256=metadata['ownStreamHumanReview']['digests']['subtitles'])
+
+
 def record_replacement(clip, metadata, result, state, note, now, metadata_path=None):
     clip, state = copy.deepcopy(clip), copy.deepcopy(state)
     clip['mediaReplacement'] = {**result, 'authority': 'user_requested_media_replacement', 'note': note, 'at': now,
@@ -116,7 +154,11 @@ def record_replacement(clip, metadata, result, state, note, now, metadata_path=N
     if result['status'] == 'confirmed':
         clip['uploadState'].update(cid=result['cid'], mediaPath=metadata['output']['mediaPath'], cover=metadata['output']['coverPath'])
         clip.update(reviewPending=False, reviewIssues=[], pendingRebuild=False, publicCopyPending=False)
-        if metadata_path:
+        if metadata_path and metadata.get('speakerPresentationRevision'):
+            sync_speaker_subtitles(clip, metadata)
+            clip.update(metadataPath=str(metadata_path), manifestPath=str(metadata_path),
+                        mediaPath=metadata['output']['mediaPath'], srtPath=metadata['output']['srtPath'])
+        elif metadata_path:
             seconds = round(metadata['window']['duration'])
             clip.update(metadataPath=str(metadata_path), manifestPath=str(metadata_path), **metadata['output'],
                         duration=f'{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}')
@@ -153,7 +195,8 @@ async def replace_existing(clip, metadata, directory, auth_path):
     uploader.line = await _choose_line(uploader.line)
     uploaded = await uploader._upload_page(page)  # Deliberately no uploader.start() or new-archive submission.
     write('UPLOADED.json', uploaded)
-    cover = normalize_cover_url(await upload_cover(Picture().from_file(metadata['output']['coverPath']), credential))
+    cover = (before['archive']['cover'] if metadata.get('speakerPresentationRevision') else
+             normalize_cover_url(await upload_cover(Picture().from_file(metadata['output']['coverPath']), credential)))
     current = fetch_archive(cookie, bvid)
     unchanged_archive(before, current)
     if json.loads(Path(clip['metadataPath']).read_text(encoding='utf-8-sig')) != metadata:
@@ -197,7 +240,10 @@ def run(args, api):
         revision_path = Path(args.manifest).resolve() if getattr(args, 'manifest', None) else None
         original = api.load_json(Path(clip['metadataPath']), {})
         metadata = api.load_json(revision_path, {}) if revision_path else original
-        if revision_path:
+        if revision_path and metadata.get('speakerPresentationRevision'):
+            if (clip.get('mediaReplacement') or {}).get('mediaPath') != metadata['output']['mediaPath']:
+                validate_speaker_revision(Path(clip['metadataPath']), metadata, args.id, args.expected_bvid)
+        elif revision_path:
             if clip.get('publicationKind') != 'social_post' or not clip.get('socialReviewRequired'):
                 raise ValueError('--manifest supports only reviewed social-post revisions')
             if (clip.get('mediaReplacement') or {}).get('mediaPath') == metadata.get('output', {}).get('mediaPath'):
@@ -211,6 +257,12 @@ def run(args, api):
             raise ValueError('A substantive replacement note is required')
         previous = clip.get('mediaReplacement') or {}
         if previous.get('mediaPath') == metadata['output']['mediaPath']:
+            if (previous.get('status') == 'confirmed' and previous.get('bvid') == args.expected_bvid
+                    and metadata.get('speakerPresentationRevision') and metadata == original
+                    and clip.get('candidateSrtPath') and clip['candidateSrtPath'] != metadata['output']['srtPath']):
+                validate_replacement_review(metadata)
+                sync_speaker_subtitles(clip, metadata)
+                api.save_json(api.REGISTRY_PATH, registry)
             print('MEDIA_REPLACEMENT_RESULT: ' + json.dumps(previous, ensure_ascii=False))
             return 0
         root = (revision_path or Path(clip['metadataPath'])).parent / 'temp' / 'media-replacements'
@@ -242,5 +294,5 @@ def add_command(sub, api):
     parser.add_argument('--id', required=True, type=int)
     parser.add_argument('--expected-bvid', required=True)
     parser.add_argument('--note', required=True)
-    parser.add_argument('--manifest', help='Reviewed social-post timing/presentation revision; retain the original ID/BV and online copy')
+    parser.add_argument('--manifest', help='Reviewed social-post or speaker subtitle revision; retain original ID/BV and online copy')
     parser.set_defaults(func=lambda args: run(args, api))

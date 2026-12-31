@@ -105,6 +105,7 @@ test.each([
   await createQQAnswerer(settings, undefined, model as any, undefined, session)(request, signal);
   const classify = JSON.parse(model.mock.calls[0][1].body);
   expect(classify.response_format.json_schema.name).toBe('qq_media_intent');
+  expect(classify.max_tokens).toBe(768);
   expect(classify.messages[0].content).toContain('“变岁己”“换成岁己”');
   expect(classify.messages[0].content).toContain('“变岁己，窗外的变栞栞”');
   expect(classify.messages[0].content).toContain('“不要变岁己”');
