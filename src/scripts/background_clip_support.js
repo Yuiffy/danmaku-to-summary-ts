@@ -111,6 +111,7 @@ async function generateOwnStreamClipsForMedia(
     try {
         const results = await ownStreamClipper.generateOwnStreamClips({
             config,
+            incrementalRegistration: !context.earlyCampaign,
             mediaPath,
             srtPath,
             xmlPath,
@@ -238,6 +239,7 @@ function spawnBackgroundClipProcess(payload) {
     }
 
     const queuedJob = backgroundClipQueue.enqueueJob({
+        ...(payload.activityOptions ? { lane: 'archive' } : {}),
         jobId: payload.activityOptions || payload.earlyCampaign ? path.basename(payloadPath, '.json') : undefined,
         payloadPath,
         logPath,

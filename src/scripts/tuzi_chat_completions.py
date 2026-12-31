@@ -6,6 +6,7 @@ tuZi Chat Completions API 封装模块
 
 import os
 import requests
+from openai_first import model_post
 import json
 import base64
 import time
@@ -1289,7 +1290,7 @@ def call_tuzi_chat_completions(
             operation_name = f"{endpoint} 文本生成{operation_suffix}"
             return request_tuzi_with_retry(
                 operation_name,
-                lambda: requests.post(
+                lambda: model_post(
                     api_url,
                     headers=headers,
                     json=payload,
@@ -1563,7 +1564,7 @@ def call_tuzi_images_edits(
                 print(f"[INFO] [images/edits] 调用 {model}, size={data['size']}, quality={quality}{complexity_info}, output_format={output_format}, prompt长度={len(prompt)}")
 
             try:
-                return requests.post(api_url, headers=headers, data=data, files=files, timeout=timeout, proxies=proxies)
+                return model_post(api_url, headers=headers, data=data, files=files, timeout=timeout, proxies=proxies)
             finally:
                 for file_obj in opened_files:
                     file_obj.close()
@@ -1731,10 +1732,10 @@ def call_tuzi_images_generations(
         if use_tuzi_retry:
             resp = request_tuzi_with_retry(
                 f"images/generations 图像生成 {model}",
-                lambda: requests.post(api_url, headers=headers, json=payload, timeout=timeout, proxies=proxies)
+                lambda: model_post(api_url, headers=headers, json=payload, timeout=timeout, proxies=proxies)
             )
         else:
-            resp = requests.post(api_url, headers=headers, json=payload, timeout=timeout, proxies=proxies)
+            resp = model_post(api_url, headers=headers, json=payload, timeout=timeout, proxies=proxies)
         if resp is None:
             print("[ERROR] images/generations 失败: 重试耗尽")
             append_image_generation_attempt(model, "images/generations", "failure", "重试耗尽")
@@ -2098,7 +2099,7 @@ def call_tuzi_chat_completions_for_image(
                         continue
                     response = request_tuzi_with_retry(
                         f"chat/completions 图像生成 {current_model}",
-                        lambda: requests.post(api_url, headers=headers, json=payload, timeout=current_timeout, proxies=proxies)
+                        lambda: model_post(api_url, headers=headers, json=payload, timeout=current_timeout, proxies=proxies)
                     )
                     if response is None:
                         append_image_generation_attempt(current_model, "chat/completions", "failure", "重试耗尽")

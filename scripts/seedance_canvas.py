@@ -23,9 +23,9 @@ class CanvasRejected(RuntimeError):
         self.credits = credits
 
 
-def cli(args):
+def cli(args, timeout=180):
     cp = subprocess.run(["dreamina-canvas", "--format", "json", "--non-interactive", *args],
-                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     # CLI failures use stderr; preserve their machine error instead of masking it as an outage.
     for raw in (cp.stdout, cp.stderr):
         try:
@@ -213,16 +213,18 @@ def submit(task, queue):
     return config["submitId"]
 
 
-def query(task):
+def query(task, *, lookup_only=False):
     config = task["canvas"]
-    result = require(cli(["operation", "status", config["submitId"], "--project-id", config["projectId"]]))
+    args = ["operation", "status", config["submitId"], "--project-id", config["projectId"]]
+    result = require(cli(args, timeout=8) if lookup_only else cli(args))
     resources = result.get("resources") or []
     if result.get("submissionError"):
         return {"gen_status": "fail", "failure_code": failure(result)}
-    if any(resource.get("state", "").lower() in {"failed", "canceled"} for resource in resources):
-        return {"gen_status": "fail", "failure_code": "provider_rejected"}
-    if result.get("state", "").lower() in {"failed", "canceled", "cancelled"}:
-        return {"gen_status": "fail", "failure_code": "provider_rejected"}
+    terminal_errors = {"failed", "canceled", "cancelled"}
+    failed = [resource for resource in resources if resource.get("state", "").lower() in terminal_errors]
+    if failed or result.get("state", "").lower() in terminal_errors:
+        copyright_failure = any(str(resource.get("serviceCode")) == "20114" for resource in failed)
+        return {"gen_status": "fail", "failure_code": "audio_copyright_failed" if copyright_failure else "provider_rejected"}
     if result.get("state", "").lower() in {"success", "succeeded"} and len(resources) == 1 and resources[0].get("state", "").lower() in {"success", "succeeded"}:
         return {"gen_status": "success", "resourceId": resources[0]["resourceId"]}
     if result.get("submission", {}).get("state") in {"absent", "unknown"}:

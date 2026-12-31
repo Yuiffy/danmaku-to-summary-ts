@@ -8,6 +8,7 @@ import { renderHighlightFirst, StyleIO } from './styleRuntime';
 import { parseModelJson } from '../../workflows/text/json';
 import { chooseOpManifest } from '../../workflows/clipping/editorialSelection';
 import { editorialMediaIO } from '../../workflows/clipping/editorialMedia';
+import { label as richLabel, preset as richPreset } from '../../workflows/clipping/richAssets';
 
 const exec = promisify(execFile);
 const root = path.resolve(__dirname, '../../..');
@@ -24,9 +25,19 @@ async function probeMedia(file: string, executable = 'ffprobe') {
 export async function main(args = process.argv.slice(2)) {
     const arg = (key: string) => { const i = args.indexOf(key); return i < 0 ? undefined : args[i + 1]; };
     if (args.includes('--help') || !args.length) {
-        console.log('clips:style --mode 普通|重点前置|精切 --metadata <baseline.json> [--draft | --plan <plan.json> --output <new-directory>] [--op <OP.json>]\n精切使用 --id <numeric-id> --note <review-note>；重点前置 --draft 生成选段建议，--plan 渲染为独立待审版本。'); return;
+        console.log('clips:style --mode 普通|重点前置|精切 --metadata <baseline.json> [--draft | --plan <plan.json> --output <new-directory>] [--op <OP.json>]\n'
+            + '精切使用 --id <numeric-id> --note <review-note>。重点前置 --draft 生成选段建议，--plan 渲染为独立待审版本。\n'
+            + '富素材精切由 Codex 手工制作。--mode 富素材精切 --id <Web 普通切片 ID> [--output 新文件.json] 只读整理底版、字幕与弹幕。\n'
+            + '--mode 富素材精切 --inspect <工程或剪辑计划.json> [--output 新文件.json] 复核分镜。两者均不渲染、不投稿。'); return;
     }
-    const mode = clipStyle(arg('--mode') || 'ordinary');
+    const requested = arg('--mode') || 'ordinary';
+    if (args.some((value, i) => [richLabel, richPreset].some(name => value === '--mode=' + name ||
+        (value === '--mode' && args[i + 1] === name))) || args.some(value => value === '--inspect' || value.startsWith('--inspect='))) {
+        const { richCommand } = await import('./richAssets');
+        console.log(JSON.stringify(await richCommand(args), null, 2));
+        return;
+    }
+    const mode = clipStyle(requested);
     if (mode === 'precision') {
         const id = arg('--id'), note = arg('--note');
         if (!id || !/^\d+$/.test(id) || !note?.trim()) throw new Error('Precision requires --id and --note');

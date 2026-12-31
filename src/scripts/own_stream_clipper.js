@@ -701,7 +701,7 @@ async function refineCandidatesWithAI(candidates, parsed, danmaku, info, config,
         ...require('./clipping/topic_edit_plan').promptLines(),
         ...(stage.topicRepair ? ['上次计划校验未通过，只修复下列具体问题；已确认仍属本题的后续不能重新称为另一话题来缩短窗口。文案引用只列真正支持文案且保留的少量证据，不要枚举全窗口字幕。',
             ...(stage.topicRepair.phase === 'pre-render' ? ['切前编辑已用工具选定 requestedWindow：必须沿用其 startCueId/endCueId，围绕原看点调整文案和内层编辑，不得重新扩大到后续其他问题。此边界仍须独立审核；无法在固定外窗表达完整事件则返回空 clips。'] : []),
-            JSON.stringify(stage.topicRepair)] : []),
+            JSON.stringify(require('./clipping/detailSchedule.ts').repairPrompt(stage.topicRepair))] : []),
         ...anglePromptLines(),
         '候选va字段是带原文锚点的多个看点线索，逐项对照完整字幕；选择其中具体、独立的看点组织本片，别把摘要当唯一看点。结束于本看点收束，不把后续另一场事件或战斗当必需结尾。',
         ...(stage.selectedOnly ? ['本阶段必须守住focus给出的全局选中理由；起因与结尾服务于该看点。不要把主要角色互动改写为途中操作教程，不用旁枝替代无法证实的主看点。'] : []),
@@ -749,9 +749,12 @@ async function refineCandidatesWithAI(candidates, parsed, danmaku, info, config,
             timeoutMs: stage.selectedOnly ? (config.ai?.rankThenEdit?.detailTimeoutMs || config.ai?.timeoutMs) : (config.ai?.rerankTimeoutMs ?? config.ai?.timeoutMs),
             daiYuTransientMaxAttempts: config.ai?.rerankMaxAttempts ?? 2
         };
-        const result = await requestSelectionText(prompt, requestOptions, config, rootConfig, info,
-            stage.phase || 'global-rerank', diagnostics, value => isRerankResponseValid(value, rankedCandidates,
-                parsed.segments.at(-1)?.end || 0, config, subtitleEvidence, danmaku, packed.cueIds, packed.danmakuIds));
+        const valid = value => isRerankResponseValid(value, rankedCandidates,
+            parsed.segments.at(-1)?.end || 0, config, subtitleEvidence, danmaku, packed.cueIds, packed.danmakuIds);
+        const draft = stage.edgeDrafts && { text: JSON.stringify({ clips: stage.edgeDrafts }) };
+        const result = draft && valid(draft) ? draft : await requestSelectionText(prompt, requestOptions, config, rootConfig, info,
+            stage.phase || 'global-rerank', diagnostics, valid);
+        if (draft && result === draft && diagnostics) diagnostics.edgeDrafts = stage.edgeDrafts.length;
         const text = String(result.text || '').trim();
         const proposed = parseClipResponse(text);
         const rejected = [];
@@ -762,50 +765,23 @@ async function refineCandidatesWithAI(candidates, parsed, danmaku, info, config,
                 rejected.push({ candidateIndex: candidate.index, reason: 'missing_selected_candidate_detail' });
             }
         }
-        for (let i = normalized.length - 1; i >= 0; i--) {
-            const minimum = stage.topicMinimumEnds?.[String(normalized[i].candidateIndex)];
-            if (minimum && normalized[i].end < minimum) {
-                rejected.push({ candidateIndex: normalized[i].candidateIndex, reason: 'topic_repair_lost_known_continuation', minimumEnd: minimum });
-                normalized.splice(i, 1);
-            }
-        }
-        if (normalized.length) {
-            const { boundaryReviewConfig, boundaryReviewPrompt, parseBoundaryReviews } = require('./clipping/topic_boundary_review');
-            const parseReview = (text, options) => parseBoundaryReviews(text, normalized, subtitleEvidence, packed.cueIds, options);
-            const reviewPhase = `${stage.phase || 'global-rerank'}-boundary-review`;
-            const review = await requestSelectionText(boundaryReviewPrompt(normalized, packed.subtitleLines, subtitleEvidence),
-                { ...requestOptions, responseFormat: undefined }, boundaryReviewConfig(config, info, reviewPhase), rootConfig, info,
-                reviewPhase, diagnostics, value => {
-                    try { parseReview(value.text); return true; } catch { return false; }
-                });
-            for (const row of parseReview(review.text, { recoverRejectedExtensions: true })) {
-                const i = normalized.findIndex(c => String(c.candidateIndex) === String(row.candidateIndex));
-                if (row.approved) normalized[i] = require('./clipping/topic_boundary_review').applyBoundaryReview(normalized[i], row, subtitleEvidence, danmaku);
-                else {
-                    rejected.push({ ...normalized[i], candidateIndex: row.candidateIndex, reason: 'topic_boundary_incomplete', issues: row.issues,
-                        minimumEnd: row.requiredEndCueId ? subtitleEvidence.byId.get(row.requiredEndCueId).end : null });
-                    normalized.splice(i, 1);
-                }
-            }
-        }
+        await require('./clipping/topic_boundary_review').reviewBoundaries({ normalized, rejected, stage,
+            packed, requestOptions, config, info, rootConfig, diagnostics, danmaku, requestSelectionText });
         if (rejected.length && Number(stage.topicRepairAttempt || 0) < 2) {
             const retryIds = new Set(rejected.map(row => String(row.candidateIndex)));
             const more = rejected.some(row => row.reason === 'topic_needs_more_context');
-            const topicMinimumEnds = { ...stage.topicMinimumEnds };
-            for (const row of rejected) if (row.minimumEnd) {
-                topicMinimumEnds[String(row.candidateIndex)] = Math.max(topicMinimumEnds[String(row.candidateIndex)] || 0, row.minimumEnd);
-            }
-            for (const row of proposed.filter(row => row.topicEditPlan?.continuation === 'needs_more')) {
-                const end = subtitleEvidence.byId.get(row.endCueId)?.end;
-                if (end) topicMinimumEnds[String(row.candidateIndex)] = Math.max(topicMinimumEnds[String(row.candidateIndex)] || 0, end);
-            }
+            const schedule = require('./clipping/detailSchedule.ts');
+            const topicMinimumEnds = schedule.minimumEnds(stage.topicMinimumEnds, rejected, proposed, subtitleEvidence.byId);
             const retryDiagnostics = { requests: [], errors: [] };
             const repaired = await refineCandidatesWithAI(rankedCandidates.filter(c => retryIds.has(String(c.index))), parsed, danmaku, info,
                 { ...config, ...(more ? { ai: { ...config.ai, topicContextSeconds: 600 } } : {}) }, rootConfig, retryDiagnostics, streamerName,
                 { ...stage, topicMinimumEnds, topicRepairAttempt: Number(stage.topicRepairAttempt || 0) + 1,
+                    edgeDrafts: stage.selectedOnly && result !== draft
+                        ? schedule.edgeDrafts(rejected, proposed, subtitleEvidence.cues, packed.cueIds) : undefined,
                     topicRepair: { issues: rejected, previousPlans: proposed.filter(row => retryIds.has(String(row.candidateIndex))) },
                     phase: `${stage.phase || 'global-rerank'}-topic-repair` });
             diagnostics?.requests?.push(...retryDiagnostics.requests);
+            if (diagnostics && retryDiagnostics.edgeDrafts) diagnostics.edgeDrafts = retryDiagnostics.edgeDrafts;
             diagnostics?.errors?.push(...retryDiagnostics.errors);
             normalized.push(...repaired);
             const unresolved = rejected.filter(row => !repaired.some(c => String(c.candidateIndex) === String(row.candidateIndex)));
@@ -1112,11 +1088,8 @@ const { buildOwnUploadSettings, isOwnClipUploadEligible, writeOwnUploadManifest,
 
 async function notifyResults(results, metadata, rootConfig) {
     if (metadata.precisionDelivery) return require('./clipping/precision_delivery').notifyPrecisionDelivery(results, metadata, rootConfig, buildNotifyMarkdown);
-    if (!rootConfig.ownStreamClips?.notify?.enabled && rootConfig.ownStreamClips?.notify?.enabled !== undefined) {
-        return false;
-    }
     const webhookUrl = String(rootConfig.wechatWork?.webhookUrl || '').trim();
-    if (!webhookUrl || (results.length === 0 && !ownReview.diagnosticLines(metadata).length && !metadata.precisionExperiment)) return false;
+    if (!webhookUrl || !require('./clipping/own_notify').shouldNotify(results, metadata, rootConfig)) return false;
     metadata = ownReview.withRegistryIndices(results, metadata);
     results = ownReview.numberedResults(results, metadata);
     return require('./clipping/own_notify').sendReviewList(results, metadata, webhookUrl, sendWeChatMarkdown, buildNotifyMarkdown);
@@ -1161,7 +1134,7 @@ async function generateOwnStreamClipJob(context) {
     const mediaPath = path.join(mediaDirectory, `${baseName}.mp4`);
     const srtPath = path.join(mediaDirectory, `${baseName}.srt`);
     const metadataPath = clip.timingRecovery?.metadataPath || path.join(outputRoot, `${baseName}.json`);
-    const srtResult = topicClipper.writeClipSrt(parsed.segments, window, srtPath);
+    const srtResult = topicClipper.writeClipSrt(parsed.segments, window, srtPath, { speakerReview: /\.speaker\.srt$/iu.test(options.srtPath) });
     const rawCopy = {
         title: clip.title,
         coverText: topicClipper.normalizeCoverText(clip.coverText),
@@ -1186,7 +1159,7 @@ async function generateOwnStreamClipJob(context) {
     let mediaError = null;
     try {
         if (!preRenderHold) mediaResult = await topicClipper.cutClipMedia(source, window, srtPath, mediaPath, {
-            ...buildCutClipMediaConfig(config, options),
+            ...buildCutClipMediaConfig(config, options), subtitleSegments: srtResult.segments,
             resourcePeaks
         });
         if (Array.isArray(mediaResult?.resourcePeaks) && mediaResult.resourcePeaks !== resourcePeaks) {
@@ -1591,8 +1564,16 @@ async function generateOwnStreamClipsInternal(options = {}) {
     const publicationRuntime = automatic?.mode === 'auto' && automatic.roomIds?.map(String).includes(String(info.roomId))
         && !options.planPath ? require('./workflow-runtime').loadWorkflow('clipping/publicationRuntime') : null;
     if (publicationRuntime) reviewMetadata.automaticPublication = { enabled: true, mode: 'auto' };
-    const production = await require('./clipping/own_production').produceOwnClips({ clips, options, config, rootConfig,
-        parsed, danmaku, evidence: finalEvidence, info, outputRoot, diagnostics: aiDiagnostics, metadata: reviewMetadata, topic: topicClipper }, {
+    const delivery = require('./clipping/own_delivery');
+    const context = { clips, options, config, rootConfig, parsed, danmaku, evidence: finalEvidence, info, outputRoot,
+        diagnostics: aiDiagnostics, metadata: reviewMetadata, topic: topicClipper, buildReviewMarkdown, timingRuntime,
+        tagSettings: { rootConfig, baseTags: buildClipTags(rootConfig, info.roomId, streamerName, config), streamTitle: info.streamTitle },
+        notify: (rows, metadata) => notifyResults(rows, metadata, { ...rootConfig, ownStreamClips: config }),
+        audit: writeResidualAuditForOwnStream,
+        publication: publicationRuntime && { runtime: publicationRuntime, automatic, config, rootConfig, info, streamerName,
+            options, mediaConfig, boundaryCues: finalEvidence.cues, evidence: buildSubtitleEvidence,
+            audience: parseDanmakuXml, copyHelpers: { buildClipDescription, buildCoverTitle } } };
+    const production = await require('./clipping/own_production').produceOwnClips(context, {
         review: (batch, hooks) => reviewClipActors(batch, parsed, danmaku, finalEvidence, info, config, rootConfig, aiDiagnostics, hooks),
         prepare: (batch, batchOptions) => require('./clipping/enhancement_runner').selectExperimentBatch(batch, parsed, config, rootConfig, info, batchOptions),
         replan: (candidate, feedback) => refineCandidatesWithAI([candidate], parsed, danmaku, info,
@@ -1605,57 +1586,13 @@ async function generateOwnStreamClipsInternal(options = {}) {
         enhance: (baseline, clip, index, execution) => finishOwnStreamClipJob({ ...baseline, processing: { ...baseline.processing } },
             { clip, index, execution: { ...execution, resumeEnhancement: true }, evidenceReview, subtitleEvidence: finalEvidence,
                 parsed, danmaku, options, source, info, config: mediaConfig }),
-        ordinaryReady: async results => {
-            if (publicationRuntime) return;
-            const artifacts = require('./clipping/own_review_state');
-            const rows = artifacts.prepareReviewResults(results, JSON.parse(fs.readFileSync(reviewMetadata.planPath, 'utf8')), parsed, outputRoot, danmaku, { rootConfig, baseTags: buildClipTags(rootConfig, info.roomId, streamerName, config), streamTitle: info.streamTitle });
-            artifacts.saveReviewState(reviewMetadata.reviewPath, rows, reviewMetadata, buildReviewMarkdown);
-            const registry = options.registerUpload === false ? null : registerReviewForUpload(reviewMetadata.reviewPath, rows, reviewMetadata);
-            if (registry) reviewMetadata.uploadRegistry = registry;
-            artifacts.saveReviewState(reviewMetadata.reviewPath, rows, reviewMetadata, buildReviewMarkdown);
-            try { reviewMetadata.precisionDelivery.ordinaryNotification = await notifyResults(rows, reviewMetadata, { ...rootConfig, ownStreamClips: config }) ? 'sent' : 'not_sent'; }
-            catch (error) { reviewMetadata.precisionDelivery.ordinaryNotification = 'unknown'; console.warn(`Ordinary clips saved; notification failed: ${error.message}`); }
-        },
+        ordinaryReady: results => publicationRuntime ? undefined : delivery.ordinaryReady(context, results),
         planReview: buildPlanReviewMarkdown, stats: buildClipProcessingStats
     });
     clips = production.clips;
     selectionFunnel.rendered = production.results.length;
     if (options.planOnly) return clips;
-    const { planPath, reviewPath } = production;
-    let results = production.results;
-    if (publicationRuntime) results = await require('./clipping/own_automatic_publication').reviewFinals(results, {
-        runtime: publicationRuntime, automatic, config, rootConfig, info, streamerName, options, mediaConfig,
-        boundaryTools: production.boundaryTools, boundaryCues: finalEvidence.cues,
-        evidence: buildSubtitleEvidence, audience: parseDanmakuXml, copyHelpers: { buildClipDescription, buildCoverTitle } });
-    if (timingRuntime) results = timingRuntime.retainUnrecoveredTimingRows(results, options.timingRecovery);
-    const artifacts = require('./clipping/own_review_state');
-    const reviewResults = artifacts.prepareReviewResults(results, JSON.parse(fs.readFileSync(planPath, 'utf8')), parsed, outputRoot, danmaku, { rootConfig, baseTags: buildClipTags(rootConfig, info.roomId, streamerName, config), streamTitle: info.streamTitle });
-    artifacts.saveReviewState(reviewPath, reviewResults, reviewMetadata, buildReviewMarkdown);
-    const residualReview = writeResidualAuditForOwnStream({
-        options,
-        config,
-        outputRoot,
-        planPath,
-        clips
-    });
-    if (residualReview) reviewMetadata.residualAuditPath = residualReview.outputPath;
-    const uploadRegistry = options.registerUpload === false ? null : registerReviewForUpload(reviewPath, reviewResults, reviewMetadata);
-    if (uploadRegistry) {
-        reviewMetadata.uploadRegistry = uploadRegistry;
-        if (publicationRuntime) {
-            reviewMetadata.automaticPublication = await publicationRuntime.enqueueOwnPublications(results, uploadRegistry, path.resolve(__dirname, '../..'));
-            // Reload the committed registry state for the one list; enqueue is not an upload receipt.
-            reviewMetadata.uploadRegistry = registerReviewForUpload(reviewPath, reviewResults, reviewMetadata) || uploadRegistry;
-        }
-    }
-    artifacts.saveReviewState(reviewPath, reviewResults, reviewMetadata, buildReviewMarkdown);
-    try {
-        await notifyResults(reviewResults, reviewMetadata, { ...rootConfig, ownStreamClips: config });
-    } catch (error) {
-        console.warn(`WeChat Work notification failed, local review kept: ${error.message}`);
-    }
-    console.log(`Review list: ${reviewPath}`, `（${reviewResults.length} 条审核记录）`);
-    return results;
+    return delivery.finishReview(production, context);
 }
 
 async function generateOwnStreamClips(options = {}) {

@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
-import { Artifact } from './enhancement';
+import { Artifact, decodeCreativeVideo, fileDigest, hasCurrentCreativeDecode } from './enhancement';
 import { reviewOwnPublications, enqueueOwnPublications, reviewPublications, enqueuePublications, publicationFrameTimes, inspectPublicationMedia, PublicationContext, PublicationAdapters } from './publicationRuntime';
 
 const passed = { status: 'passed', checks: { content: true, attribution: true, subtitles: true, visuals: true, policy: true }, issues: [] };
@@ -82,6 +82,37 @@ test('a voice-only named public claim is held before an AI pass can approve it',
         expect(result.publicationDecision.action).toBe('needs_human');
         expect(result.publicationReview.issues).toContain('unverified_voice_person:title:灰泽满Hazel');
         expect(f.adapters.request).not.toHaveBeenCalled();
+    } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
+});
+
+test('same-process creative full decode is reusable only for an intact QA-bound render, never for sample frames', async () => {
+    const f = fixture();
+    try {
+        const row = f.artifact(1), file = row.output.mediaPath;
+        const jpeg = Buffer.from([255, 216, 255]);
+        fs.writeFileSync(row.output.coverPath!, jpeg);
+        row.creativePlan = { version: 1 }; row.creativeResult = { status: 'edited' };
+        row.qaResult = { version: 1, status: 'passed', digests: { video: await fileDigest(file) } };
+        f.adapters.probe = async () => ({ format: { duration: row.window.duration }, streams: [
+            { codec_type: 'video', width: 1280, height: 720 }, { codec_type: 'audio' }
+        ] });
+        const run = jest.fn(async (args: string[]) => {
+            if (args.includes('-ss')) fs.writeFileSync(args.at(-1)!, jpeg);
+        });
+        f.adapters.runFfmpeg = run;
+        const inspect = (artifact: Artifact) => inspectPublicationMedia(artifact, [{ start: 0, end: 1, text: '原话' }], f.context, f.adapters);
+        await decodeCreativeVideo(row.creativePlan, file, run);
+        expect(await inspect(row)).toMatchObject({ passed: true, facts: { fullDecode: true, reusedCreativeDecode: true } });
+        expect(run.mock.calls.filter(([args]) => args.includes('-xerror'))).toHaveLength(1);
+        expect(run.mock.calls.some(([args]) => args.includes('-ss'))).toBe(true);
+        expect(await inspect(structuredClone(row))).toMatchObject({ facts: { fullDecode: true, reusedCreativeDecode: false } });
+        expect(run.mock.calls.filter(([args]) => args.includes('-xerror'))).toHaveLength(2);
+        expect(await hasCurrentCreativeDecode({ ...row, qaResult: { ...row.qaResult, issues: ['待核'] } })).toBe(false);
+        fs.appendFileSync(file, 'replacement');
+        expect(await inspect(row)).toMatchObject({ facts: { fullDecode: true, reusedCreativeDecode: false } });
+        await expect(decodeCreativeVideo(row.creativePlan, file, async () => { fs.appendFileSync(file, 'changed'); }))
+            .rejects.toThrow('changed during full decode');
+        expect(await hasCurrentCreativeDecode(row)).toBe(false);
     } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
 });
 
@@ -312,5 +343,60 @@ test('topic runtime rejects stale preflight source evidence without querying the
         const [result] = await reviewPublications([item], f.context, f.adapters);
         expect(result.publicationReview.issues).toContain('topic_preflight_source_stale');
         expect(f.adapters.request).not.toHaveBeenCalled();
+    } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
+});
+
+test('pre-render holds explain the pending evidence and never trigger a missing-cover review', async () => {
+    const f = fixture();
+    try {
+        const artifact = f.artifact(1);
+        Object.assign(artifact.output, { mediaPath: null, coverPath: null });
+        Object.assign(artifact, { preRenderHold: true, attributionReview: { status: 'needs_review' } });
+        const [result] = await reviewOwnPublications([artifact], f.context, f.adapters);
+        expect(result).toMatchObject({ uploadReady: false, publicationDecision: { action: 'needs_human' },
+            publicationReview: { status: 'needs_review', issues: ['attribution_not_passed'] } });
+        expect(f.adapters.request).not.toHaveBeenCalled();
+    } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
+});
+
+test('the Python worker accepts the new verified-original evidence from TS and refuses later audio changes', async () => {
+    const f = fixture();
+    try {
+        const artifact = f.artifact(1);
+        artifact.creativePlan = { workflow: 'creative', duration: 20, effects: [] };
+        artifact.audioQa = { version: 1, status: 'passed', issues: [], sampleRate: 16000, channels: 2, seconds: 20,
+            correlation: .9994, gain: .9988, originalGain: .9982, outsideErrorRms: .0024, peak: .95, dialogueBlocksChecked: 12,
+            effects: [], spedSpans: [], originalPcmSha256: 'a'.repeat(64), renderedPcmSha256: 'b'.repeat(64),
+            listeningPolicy: 'verified_original_v1', listeningReview: 'not_required' };
+        const [reviewed] = await reviewOwnPublications([artifact], f.context, f.adapters);
+        expect(reviewed.publicationDecision.action).toBe('auto_queue');
+        const validate = () => spawnSync('python', ['-c',
+            'import json,sys;from pathlib import Path;from src.scripts.clip_auto_publication import validate_publication_review;validate_publication_review(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")))', reviewed.output.metadataPath],
+        { encoding: 'utf8', windowsHide: true, env: { ...process.env, PYTHONUTF8: '1' } });
+        const result = validate();
+        expect(result.stderr).toBe('');
+        expect(result.status).toBe(0);
+        reviewed.creativePlan.effects.push({ sound: 'added' });
+        fs.writeFileSync(reviewed.output.metadataPath, JSON.stringify(reviewed));
+        const changed = validate();
+        expect(changed.status).not.toBe(0);
+        expect(changed.stderr).toContain('verified original audio changed');
+    } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
+});
+
+test('the optional native check receives the immutable render digest and actual retained cues and records its own route', async () => {
+    const f = fixture();
+    try {
+        const clip = f.artifact(1);
+        const mediaRoute = { mode: 'selective', reason: 'cut', windows: [{ start: 0, end: 5 }] };
+        const digest = await fileDigest(clip.output.mediaPath);
+        f.adapters.request = jest.fn(async (_artifact, _prompt, _frames, _facts, media) => {
+            expect(media).toEqual({ video: digest, retained: [{ start: 1, end: 15, text: '完整原话' }] });
+            return { text: JSON.stringify(passed), meta: { ledgerId: 'ordinary', mediaRoute } };
+        });
+        const [result] = await reviewOwnPublications([clip], f.context, f.adapters);
+        expect(result.publicationReview.status).toBe('passed');
+        const file = path.join(f.directory, 'temp', 'clip-1.json.publication', 'review-response.json');
+        expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ ledgerId: 'ordinary', mediaRoute });
     } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
 });

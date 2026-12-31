@@ -1,5 +1,5 @@
 import * as fs from 'fs';
-import { deferredSelectionRows, numberedDeferredRows } from './reviewSelectionHistory';
+import { deferredPresentations, reviewTimeline } from './reviewTimeline';
 
 type Data = Record<string, any>;
 /** A work index only. Durable IDs and every approval gate remain authoritative. */
@@ -190,27 +190,48 @@ export async function withReviewExcerpts(results: Data[], readers: ReviewContext
 }
 
 export function deferredReviewLines(metadata: Data, results: Data[] = [], options: { compact?: boolean } = {}): string[] {
-    const rows: Data[] = numberedDeferredRows(deferredSelectionRows(metadata)).map(row => ({ ...row,
-        reason: row.phase === 'publication' ? ({below_score:'低于分数线', batch_budget:'本场优先名额以外', unscored:'缺少可比较分数'} as Data)[row.reason] || row.reason : row.reason }));
+    if (options.compact) return reviewTimeline(metadata, results, false);
+    const rows = deferredPresentations(metadata, results);
     if (!rows.length) return [];
-    const pathKey = (value: unknown) => String(value || '').replace(/\\/gu, '/').toLowerCase();
-    const presented = rows.map(row => {
-            const changedTiming = row.sourceSrtPath && metadata.source?.srtPath && pathKey(row.sourceSrtPath) !== pathKey(metadata.source.srtPath);
-            const window = Number.isFinite(row.start) && Number.isFinite(row.end) ? `${clock(row.start)}–${clock(row.end)}` : '时间待查';
-            const made = results.find(result => !changedTiming && result.output?.burnedSubtitles === true
-                && !result.rebuildRequired && Number.isFinite(row.start) && Number.isFinite(row.end)
-                && pathKey(result.source?.srtPath) === pathKey(row.sourceSrtPath || metadata.source?.srtPath)
-                && result.window?.start <= row.start && result.window?.end >= row.end);
-            const id = made && metadata.uploadRegistry?.clipIdsByReviewIndex?.[made.reviewIndex ?? made.window?.index];
-            const resolved = metadata.deferredResolutions?.find((resolution: Data) => [row.selectionKey, ...(row.selectionAliases || [])].includes(resolution.selectionKey));
-            const resolvedId = id || resolved?.clipId;
-            return { row, resolvedId, line: `- ${row.label} | ${changedTiming ? `原窗口${window}（待校准）` : window} | ${row.score ?? '未评分'}分 | ${short(row.title || `初选话题 ${row.candidateIndex}`, 40)} | ${shortChineseReason(row.reason, '本场暂未优先选择')}${resolvedId ? ` | 已补切ID${resolvedId}` : ''}` };
-        });
-    return ['', options.compact ? `低分及其他未入选话题（共${rows.length}条，按编号排列）:` : '低分及其他未入选话题:',
+    const reasons: Data = { below_score: '低于分数线', batch_budget: '本场优先名额以外', unscored: '缺少可比较分数',
+        curation_covered: '其他 UP 已完整覆盖', curation_needs_review: '同题待核', curation_budget: '本场制作名额以外',
+        curation_rejected: '独立价值复核未通过' };
+    return ['', '低分及其他未入选话题:',
         '回复“补切备选编号”可选择；R是初选编号，P是发布筛选编号，均不是上传ID。已补切项仍保留原筛选记录。',
-        ...presented.map(item => item.line),
-        ...(options.compact ? ['备选全部展示，P、R各按编号升序排列；按兴趣补切，无需逐项批准。',
-            `完整备选: ${metadata.reviewPath || '本场 REVIEW.md'}`] : [])];
+        ...rows.map(({ row, changedTiming, resolvedId }) => {
+            const window = Number.isFinite(row.start) && Number.isFinite(row.end) ? `${clock(row.start)}–${clock(row.end)}` : '时间待查';
+            const reason = row.phase === 'publication' ? reasons[row.reason] || row.reason : row.reason;
+            return `- ${row.label} | ${changedTiming ? `原窗口${window}（待校准）` : window} | ${row.score ?? '未评分'}分 | ${short(row.title || `初选话题 ${row.candidateIndex}`, 40)} | ${shortChineseReason(reason, '本场暂未优先选择')}${resolvedId ? ` | 已补切ID${resolvedId}` : ''}`;
+        })];
+}
+
+/** Keep actionable failures and the complete index together. Only the local report expands every rejection. */
+export function useRankedBrief(metadata: Data): boolean {
+    return !metadata.planOnly && Boolean(metadata.aiStatus?.ranking || metadata.publication?.decisions?.length
+        || metadata.deferredSelectionHistory?.rows?.length);
+}
+
+function needsReviewDetails(status: string): boolean {
+    return !/^(?:已投稿$|已上传$|已排队|正在上传|上传队列正在制作|已跳过|重复已跳过|已剔除|选材未通过|审核未通过)/u.test(status);
+}
+
+export function rankedReviewBrief(metadata: Data, results: Data[], states: Data[]): string {
+    const lines = [`## ${metadata.streamerName || '岁己'}切片 · ${short(metadata.streamTitle || metadata.sourceFileName, 64)}`,
+        metadata.recordedAt, ...compactDiagnosticLines(metadata)];
+    if (metadata.fatalError) lines.push('批次处理中断，清单可能不完整。');
+    if (metadata.precisionExperiment?.error) lines.push(`精切抽选异常 · ${shortChineseReason(metadata.precisionExperiment.error, '保留普通版')}`);
+    const attention = states.filter(row => needsReviewDetails(row.status));
+    if (attention.length) {
+        lines.push(`需要处理 ${attention.length} 条`, attention.map(row => {
+            const reason = row.issues?.length && shortReviewReasons(row.issues, '')[0];
+            const label = row.id ? `ID${row.id}` : `未登记 ${short(row.title, 12)}`;
+            return `${label} ${row.status}${reason ? `（${short(reason, 28)}）` : ''}`;
+        }).join(' · '));
+    } else if (!metadata.fatalError) lines.push('无需逐条审核，按兴趣补切即可。');
+    const committed = states.filter(row => !needsReviewDetails(row.status) && !row.rejected);
+    if (committed.length) lines.push(committed.map(row => `${row.id ? `ID${row.id}` : '未登记'} ${row.status}`).join(' · '));
+    lines.push(...reviewTimeline(metadata, results));
+    return lines.filter(Boolean).join('\n');
 }
 
 export function compactDiagnosticLines(metadata: Data): string[] {

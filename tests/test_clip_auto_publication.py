@@ -340,6 +340,24 @@ class AutomaticPublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "technical review duration"):
             publication.validate_publication_review(self.metadata)
 
+    def test_verified_original_audio_is_bound_to_the_final_review_and_cannot_cover_added_audio(self):
+        audio = {"version": 1, "status": "passed", "issues": [], "listeningReview": "not_required",
+                 "listeningPolicy": "verified_original_v1", "originalPcmSha256": "a" * 64,
+                 "renderedPcmSha256": "b" * 64, "seconds": 10, "effects": [], "spedSpans": [], "seams": []}
+        self.metadata["audioQa"] = audio
+        self.metadata["creativePlan"] = {"workflow": "creative", "duration": 10, "effects": []}
+        with self.assertRaisesRegex(ValueError, "verified original"):
+            publication.validate_publication_review(self.metadata)
+        self.metadata["publicationReview"]["technical"].setdefault("facts", {})["verifiedOriginalAudio"] = copy.deepcopy(audio)
+        publication.validate_publication_review(self.metadata)
+        audio["renderedPcmSha256"] = "c" * 64
+        with self.assertRaisesRegex(ValueError, "verified original"):
+            publication.validate_publication_review(self.metadata)
+        audio["renderedPcmSha256"] = "b" * 64
+        self.metadata["creativePlan"]["effects"] = [{"sound": "added"}]
+        with self.assertRaisesRegex(ValueError, "verified original"):
+            publication.validate_publication_review(self.metadata)
+
     def test_final_pass_cannot_erase_no_clip_intent(self):
         self.metadata["clipIntent"] = {"version": 1, "needsHumanReview": True}
         with self.assertRaisesRegex(ValueError, "别切意图.*人工核对"):

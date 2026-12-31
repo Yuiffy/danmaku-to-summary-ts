@@ -13,9 +13,15 @@ function applyVisualQaRepair(raw, response) {
             throw new Error('Invalid visual QA removal');
         }
         seen.add(repair.momentId);
+        if (effect.faceInset?.mode === 'retain' && effect.zoom && repair.remove.some(key => key === 'faceInset' || key === 'zoom')) {
+            effect.zoom = null;
+            effect.faceInset = null;
+        }
+        if (repair.remove.includes('zoom') && effect.sticker?.kind === 'composition') effect.sticker = null;
+        if (repair.remove.includes('danmaku') && (effect.sound?.id ?? effect.sound) === 'bubble_pop') effect.sound = null;
         for (const key of repair.remove) effect[key] = null;
     }
-    return { ...raw, effects: effects.filter(row => row.zoom || row.faceInset || row.focusInset || row.sticker || row.sound || row.filter) };
+    return { ...raw, effects: effects.filter(row => row.zoom || row.faceInset || row.focusInset || row.sticker || row.danmaku || row.sound || row.filter) };
 }
 
 module.exports = { applyVisualQaRepair };

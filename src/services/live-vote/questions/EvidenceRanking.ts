@@ -10,6 +10,14 @@ export function speechTerms(terms: string[], question: string): string[] {
   if (/玩|打到|进度/u.test(question) && /法环/u.test(question) && terms.some(t => t.includes('法环'))) {
     extra.push('赐福', '亚坦高原', '亚坛高原', '黄金树', '大卢恩', '褪色者');
   }
+  // Spoken model numbers often use individual Chinese digits in the transcript.
+  if (/型号|配置|笔记本|游戏本|显卡|处理器/u.test(question)) {
+    for (const term of terms) {
+      if (/[a-z]\d{3,5}|\d{3,5}[a-z]/iu.test(term)) {
+        extra.push(term.toLowerCase().replace(/\d/g, digit => '零一二三四五六七八九'[Number(digit)]));
+      }
+    }
+  }
   return [...new Set([...terms, ...extra])];
 }
 

@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { createHash } from 'node:crypto';
 import { ClipDetail, ClipSummary } from '../../core/admin/contracts';
+import { peerMatchPriority } from '../../core/admin/peerSupportSummary';
 import { AdminError, atomicJson, digest, readJson, readText, redact } from './AdminFiles';
 import { sourceWindowSubtitles, subtitleRows, timeSeconds, formatSubtitleTime } from '../../core/admin/subtitles';
 import { keywordTriggers, keywordTriggerSummary } from '../../core/admin/keywordTriggers';
@@ -132,7 +134,31 @@ export class AdminClipStore {
     const clip = this.record(id), metadata = this.metadata(clip);
     return this.resolveAsset(clip, metadata, kind, part);
   }
+  /** The composed clock and its bound transcript are independent of the player's optional CC track. */
+  collabOutput(clip: any, metadata: any) {
+    if (metadata.mode !== 'cross_room_collab' && metadata.type !== 'cross_room_collab') return undefined;
+    const bound = metadata.collab?.burnedSubtitles, output = metadata.output || {};
+    const draft = metadata.candidateSubtitles;
+    if (metadata.type !== 'cross_room_collab' || metadata.mode !== metadata.type || metadata.source?.multiSource !== true
+        || bound?.mode !== 'burned' || !Number.isFinite(metadata.duration) || metadata.duration <= 0
+        || metadata.selectionRejection || metadata.rebuildRequired || clip.pendingRebuild || clip.pendingCut
+        || output.mediaError || !output.mediaPath || !bound.path || !bound.sha256
+        || metadata.collab.sha256?.srt !== bound.sha256
+        || draft && (draft.sha256 !== bound.sha256 || draft.path !== bound.path)
+        || output.srtPath && output.srtPath !== bound.path) {
+      throw new AdminError('多视角成片与烧录字幕未绑定或存在待制作修订，请核对剪辑版本');
+    }
+    const mediaPath = this.checkedInput(output.mediaPath, ['.mp4', '.mkv', '.webm']);
+    const srtPath = this.checkedInput(bound.path, ['.srt']);
+    const size = fs.statSync(srtPath).size;
+    if (this.resolveAsset(clip, metadata, 'media') !== mediaPath || this.resolveAsset(clip, metadata, 'subtitles') !== srtPath
+        || !size || size > 2 * 1024 * 1024 || createHash('sha256').update(fs.readFileSync(srtPath)).digest('hex') !== bound.sha256) {
+      throw new AdminError('多视角成片或烧录字幕已变更，请核对剪辑版本');
+    }
+    return { mediaPath, srtPath, start: 0, end: metadata.duration };
+  }
   private resolveAsset(clip: any, metadata: any, kind: AssetKind, part = 1): string | undefined {
+    if (kind === 'media-subtitles' && metadata.mode === 'cross_room_collab' && metadata.collab?.burnedSubtitles?.mode === 'burned') return undefined;
     const parts = metadata.output?.parts || clip.parts || [];
     if (!Number.isInteger(part) || part < 1 || part > Math.max(1, parts.length)) throw new AdminError('分 P 编号无效');
     const files = {
@@ -241,9 +267,9 @@ export class AdminClipStore {
     return value && typeof value === 'object' ? value : undefined;
   }
   /** Append-only audit trail for a human deciding to publish despite pending peer-coverage evidence. */
-  recordPeerCoverageOverride(id: string, record: { status: string; reason: string; note: string; bvids?: string[] }): any {
+  recordPeerCoverageOverride(id: string, record: { status: string; reason: string; note: string; bvids?: string[]; checkpoint?: string }): any {
     const saved = { at: new Date().toISOString(), id, status: record.status, reason: record.reason.slice(0, 500),
-      note: record.note.slice(0, 1000), bvids: (record.bvids || []).slice(0, 10) };
+      checkpoint: record.checkpoint, note: record.note.slice(0, 1000), bvids: (record.bvids || []).slice(0, 10) };
     const directory = path.join(this.root, 'data/runtime/admin');
     fs.mkdirSync(directory, { recursive: true });
     fs.appendFileSync(path.join(directory, 'peer-coverage-overrides.jsonl'), JSON.stringify(saved) + '\n');
@@ -292,18 +318,22 @@ export class AdminClipStore {
         const saved = this.preUploadPeerCoverage(id);
         const selected = saved?.evidencePath === entry.file ? saved : undefined;
         const source = selected?.decision || decision;
-        const matches = Array.isArray(source.matches) ? source.matches.map(compactMatch).filter(Boolean) : [];
+        const matches = Array.isArray(source.matches) ? source.matches.map(compactMatch).filter(Boolean)
+          .sort((a: any, b: any) => peerMatchPriority(a) - peerMatchPriority(b)) : [];
         const searches = Array.isArray(source.searches) ? source.searches.map((search: any) => ({
           query: typeof search?.query === 'string' ? search.query.slice(0, 80) : '',
           bvids: Array.isArray(search?.bvids) ? search.bvids.filter((bvid: any) => typeof bvid === 'string').slice(0, 100) : [],
+          previousBvids: Array.isArray(search?.previousBvids) ? search.previousBvids.filter((bvid: any) =>
+            typeof bvid === 'string' && /^BV[a-zA-Z0-9]{10}$/u.test(bvid)).slice(0, 5) : [],
           results: Array.isArray(search?.results) ? search.results.map(compactMatch).filter(Boolean) : []
         })).filter((search: any) => search.query) : [];
         items.push({
           id, checkedAt: typeof evidence.checkedAt === 'string' ? evidence.checkedAt : new Date(entry.mtime || 0).toISOString(),
           status: selected?.status || source.status || 'needs_review',
+          checkpoint: evidence.checkpoint || 'upload', support: source.support,
           reason: String(selected?.reason || source.reason || '未记录原因').slice(0, 500),
-          cached: !!selected?.cached,
-          searchIndexCheckedAt: selected?.searchIndexCheckedAt,
+          cached: evidence.cached === true || (!evidence.checkpoint && !!selected?.cached),
+          searchIndexCheckedAt: evidence.searchIndexCheckedAt || selected?.searchIndexCheckedAt,
           title: typeof candidate.title === 'string' ? candidate.title.slice(0, 240) : '',
           host: typeof candidate.host === 'string' ? candidate.host.slice(0, 80) : '',
           sourceWindow: Number.isFinite(Number(candidate.start)) && Number.isFinite(Number(candidate.end))
@@ -311,7 +341,7 @@ export class AdminClipStore {
           searches, matches,
           matchCount: matches.length,
           searchCount: searches.length,
-          evidenceSha256: selected?.evidenceSha256
+          evidenceSha256: evidence.evidenceSha256 || selected?.evidenceSha256
         });
       }
     }

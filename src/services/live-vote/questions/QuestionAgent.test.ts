@@ -316,6 +316,19 @@ it('can answer general questions in one model turn without searching recordings'
   await expect(runQuestionAgent(request, signal, evidence, complete)).rejects.toThrow('planning validation failed');
 });
 
+it.each(['direct', 'plan repair', 'review repair'])('accepts validated general estimates during %s', async stage => {
+  const signal = new AbortController().signal, evidence = new RecordingEvidence([fixture], signal);
+  const search = jest.spyOn(evidence, 'search'), complete = jest.fn();
+  if (stage === 'review repair') complete.mockResolvedValueOnce({ content: null, tool_calls: [tool()] });
+  if (stage !== 'direct') complete.mockResolvedValueOnce({ content: '{"action":"general"}' });
+  complete.mockResolvedValueOnce({ content: JSON.stringify({ action: 'general',
+    answer: '还需要身高、年龄、活动量和每个蛋挞的热量。', shortAnswer: '仅凭体重无法确定。' }) });
+  const question = '成年90斤女性每日能量消耗多少,吃多少个蛋挞能平衡';
+  expect((await runQuestionAgent({ ...request, question }, signal, evidence, complete)).basis).toBe('general');
+  expect(search).toHaveBeenCalledTimes(stage === 'review repair' ? 1 : 0);
+  if (stage === 'plan repair') expect(complete.mock.calls[1][0].toolChoice).toBe('auto');
+});
+
 it('replans an unsupported no-tool conclusion before reporting an evidence result', async () => {
   const signal = new AbortController().signal, evidence = new RecordingEvidence([fixture], signal);
   const observe = jest.fn(), search = jest.spyOn(evidence, 'search');

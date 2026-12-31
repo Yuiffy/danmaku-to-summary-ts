@@ -469,3 +469,27 @@ Cookie，重启该录播进程一次。其他录制目录模板需单独核实�
 
 `npm run recorder:test` 运行单元测试；Windows 设置 `RECORDER_WATCHDOG_NATIVE_TEST=1`
 可额外验证一个临时测试进程的退出、重启和恢复，测试不会停止真实录播姬。
+
+### Official GPT priority
+
+Set `providers.yuiffy-openai-api-provider` in ignored `config/secret.json` with
+`enabled: true` and a project `apiKey`. GPT chat, Responses, image generation
+and edits using configured daiYu, QQ or tuZi credentials try api.openai.com first.
+HTTP failures and transport errors fall back to the original endpoint and its
+own credential. Set enabled to false to restore legacy routing. An expired
+caller deadline still cancels the request. Existing profile names in reports
+identify the configured route, not necessarily the upstream that served it.
+
+### 每日 AI 用量
+
+在仓库根目录运行 `npm run ai:usage`，打开 `data/runtime/ai-usage/report.html`。
+页面汇总最近 30 个北京时间自然日，可筛选日期、流程、渠道并导出当日 CSV。
+命令行默认列出今天，`npm run ai:usage -- 2026-12-31` 可指定窗口内日期。
+原始记录按日期和进程分开追加，不存提示词、响应正文、认证信息和 URL。
+独立日报只统计接入后新请求，不再累加已有的场次账本、缓存复用或预算预留。
+
+官方和回退各算一次 HTTP 尝试，按实际访问的接口归类，本地网关标为 sub2api。
+部分摘要脚本按调用来源归类，无法确认来源的归入文本生成。失败且无用量的请求计为未知。
+缓存与推理列为明细，不能与总量再相加。已知费用沿用 usagePricing 的参考价格，
+没有模型价格或完整用量时不估算；缓存拆分缺失时按未命中处理。图片生成、第三方
+服务及本地推理不计入官方美元估算。日报不能代替平台账单。原始文件不自动删除。

@@ -16,6 +16,7 @@ function buildRerankEvidence(candidates, parsed, danmaku, config) {
     const uniqueDanmaku = new Map();
     const danmakuIds = new Map(danmaku.map((item, index) => [item, `D${index + 1}`]));
     const reasons = new Map();
+    const callbacks = [];
     const omittedModelNotes = [];
     const readDanmakuWindow = candidates.length > 1
         ? createWindowDanmakuReader(danmaku, config.reactionKeywords || [])
@@ -34,6 +35,11 @@ function buildRerankEvidence(candidates, parsed, danmaku, config) {
             end: candidate.end + (config.requireTopicEditPlan ? require('./topic_edit_plan').contextSeconds(config) : Number(config.boundaryEndExtendSeconds ?? 45))
         });
         cues.forEach(cue => uniqueCues.set(cue.id, cue));
+        for (const check of config.suiCallbackChecks || []) {
+            if (check.candidateIndex !== candidate.index) continue;
+            const hit = cues.find(cue => cue.start <= check.at && cue.end > check.at && cue.text.toLowerCase().includes(check.term));
+            if (hit) callbacks.push({ candidateIndex: candidate.index, cueId: hit.id, term: check.term });
+        }
         const samples = audience.sampleItems || [];
         samples.forEach(item => uniqueDanmaku.set(danmakuIds.get(item), item));
         const identitySamples = identityDanmaku(danmaku, candidate, parsed.participantContext,
@@ -106,6 +112,11 @@ function buildRerankEvidence(candidates, parsed, danmaku, config) {
         audienceRows,
         audienceTextDictionary: Array.from(texts, ([text, id]) => ({ id, text })),
         candidateLines: [
+            ...(config.suiCallbackChecks ? [require('../workflow-runtime').loadWorkflow('clipping/editComparison').suiTitleGuidance] : []),
+            ...(config.suiTitleHints ? [require('../workflow-runtime').loadWorkflow('clipping/titleMemoryRuntime').titleBrief,
+                '逐条试写，checkInRetainedSpeech 仅供核对片内用词。' + JSON.stringify(config.suiTitleHints)] : []),
+            ...(callbacks.length ? ['下列仅是相同字词再次出现的位置。读前后完整原话，核对是否回应开头、补了结果或出现新反差。'
+                + '同词换题不能拼接。缺少依据就保留原边界，不可把线索直接写进文案。' + JSON.stringify(callbacks)] : []),
             `候选数组列顺序=${JSON.stringify(CANDIDATE_COLUMNS)}。s中的数字0=local_signals、1=model_chunked；字符串来源保持原名。`,
             '候选字段：q=召回分数，s=来源，l=本地分数，m=分块分数，a=[弹幕数,反应数,重复消息数,重复文本数,持续秒数]。',
             'r=召回理由ID，e=情绪，v=声音事件，g=完整字幕ID范围，d=弹幕样本ID，top=[弹幕ID,窗口内同文次数]，top中单独的ID表示1次。',

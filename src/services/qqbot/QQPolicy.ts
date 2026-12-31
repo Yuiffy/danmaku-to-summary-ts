@@ -2,7 +2,7 @@ import { QUESTION_TIMEOUT_MS } from '../live-vote/questions/QueryTiming';
 import { RECORDING_QUESTION_MODELS } from '../../core/recordingQuestionModels';
 import { investigationModel } from '../live-vote/questions/RecordingStats';
 import { createHash } from 'crypto';
-import { QQ_AGENT_LIMITS } from '../../core/admin/qqDiagnostics';
+import { QQ_AGENT_LIMITS, type QQDiagnostic } from '../../core/admin/qqDiagnostics';
 import { QQ_RECORD_ANSWER_CHARS } from '../../core/admin/qqRecords';
 import { CommentReplyConfig, LIMITS, unsafeComment } from '../bilibili/comment-replies/CommentPolicy';
 import { QQImageConfig, qqGroupImageRequested, qqImageReferenceRequested, qqMissingImageQuoteReply, validateQQImageConfig } from './QQImagePolicy';
@@ -21,6 +21,23 @@ export const qqAnswerModel = (request: Pick<QQRequest, 'text' | 'imageInput' | '
 export const QQ_PRIVATE_REPLY = '鹿饼现在只在群聊里回答问题，请把我邀请进群，再艾特我来聊天吧～';
 export const QQ_IMAGE_REPLY = '生图功能还在准备中，现在可以先在群里艾特我聊天、提问哦～';
 export const QQ_FAILURE_REPLY = '鹿饼这次没能顺利回答，请稍后再来问我吧。';
+// Only fixed public phrases may cross into chat, including for unknown or sensitive failures.
+export function qqFailureReply(code: QQDiagnostic['code']): string {
+  switch (code) {
+    case 'truncated': return QQ_FAILURE_REPLY + '（生成内容过长，已被截断）';
+    case 'timeout': return QQ_FAILURE_REPLY + '（查询超时，可以缩短时间范围再试）';
+    case 'network': return QQ_FAILURE_REPLY + '（网络连接失败）';
+    case 'http_error': return QQ_FAILURE_REPLY + '（服务暂时无法完成请求）';
+    case 'empty_output': return QQ_FAILURE_REPLY + '（未收到有效内容）';
+    case 'invalid_json': case 'invalid_output': case 'invalid_schema':
+      return QQ_FAILURE_REPLY + '（返回内容格式异常）';
+    case 'budget_exceeded': case 'turn_limit': case 'tool_limit':
+      return QQ_FAILURE_REPLY + '（本次处理达到上限，请拆分请求）';
+    case 'image_bytes': return QQ_FAILURE_REPLY + '（无法读取图片）';
+    case 'image_size': case 'image_download_size': return QQ_FAILURE_REPLY + '（图片过大）';
+    default: return QQ_FAILURE_REPLY + '（处理请求时出错）';
+  }
+}
 export const QQ_QUOTA_REPLY = '鹿饼今天有点困困了，歇一会儿再来叫我吧～';
 export const QQ_LIMITS = { outputChars: 1500, answerTokens: 3072, maxAgeMs: 240000, retentionMs: 86400000, maxReceipts: 10000,
   startsPerMinute: 5, userWindowMs: 18000000, userWindowReplies: 100, sendIntervalMs: 5000,
@@ -44,10 +61,13 @@ export interface QQInbound extends QQImageEnvelope {
   kind: string; rawEventType: string; senderId: string; senderName?: string; senderIsBot?: boolean;
   content: string; messageId: string; timestamp: string; groupOpenid?: string;
   msgIdx?: string;
-  mentions?: Array<{ is_you?: boolean }>;
+  messageScene?: { ext?: unknown };
+  mentions?: Array<{ is_you?: boolean; member_openid?: string; id?: string; scope?: string; bot?: boolean }>;
   chatContext?: QQChatMessage[];
 }
 export interface QQRequest {
+  /** Authenticated non-self mention for quota lookup only. null means ambiguous or unavailable. */
+  quotaTarget?: string | null;
   key: string; user: string; scope: 'group' | 'c2c'; targetId: string; msgId: string;
   /** Server-owned native quote; msgId still owns the current passive reply window. */
   replyMsgId?: string;
@@ -57,6 +77,8 @@ export interface QQRequest {
   chatContext?: QQChatMessage[];
   quoteText?: string;
   missingImageQuote?: true;
+  learningArchive?: 'saved' | 'partial' | 'failed';
+  sceneQuoteIndex?: string;
   mediaIntent?: QQMediaIntent;
   imageInput?: QQImageInput;
   videoInput?: QQVideoInput;
@@ -65,6 +87,11 @@ export interface QQRequest {
 }
 const opaque = (value: unknown): value is string => typeof value === 'string' && /^[\w.-]{1,256}$/u.test(value);
 export const qqDigest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+export function qqLearningRequested(request: Pick<QQRequest, 'scope' | 'text'>): boolean {
+  const text = request.text.trim();
+  return request.scope === 'group' && !/(?:不要|不用|别|无需|不必|禁止|不想|不准|不需要).{0,10}(?:学|研究|借鉴|存|记)/u.test(text) &&
+    /(?:^|[，,。！!\s])(?:请|麻烦|帮我|给我|鹿饼|你|去|先|也|好好|认真|来|再|可以|\s){0,12}(?:把.{1,40}?)?(?:学习(?!资料|方法|能力|计划|效率)|学一?下|学学|研究(?!生|所|院)|借鉴|学会|学着)/u.test(text);
+}
 export const qqBilibiliImageRequest = (request: Pick<QQRequest, 'text' | 'bilibiliInput'>) =>
   !!request.bilibiliInput && qqBilibiliImageIntent(request.text);
 export const qqVideoConversation = (request: Pick<QQRequest, 'text' | 'bilibiliInput' | 'videoFrame' | 'mediaIntent'>) =>
@@ -171,11 +198,16 @@ export function qqRequest(message: QQInbound, now: number, botId?: string): QQRe
   const quoted = qqImageReferenceId(message.refMsgIdx) ? elements.find(item => item?.msg_idx === message.refMsgIdx) : undefined;
   const quote = (quoted ?? (message.msgType === 103 ? elements[0] : undefined))?.content;
   const bili = scope === 'group' ? qqBilibiliSource(text, quote) : { text };
-  const quoteText = !bili.source && typeof quote === 'string' ? quote.slice(0, 1500).replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() : '';
+  const quoteText = !bili.source && typeof quote === 'string' ? quote.split(mergedForwardMarker, 1)[0].slice(0, 1500).replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() : '';
   text = bili.text;
   const biliImage = qqBilibiliImageIntent(text);
   const attachedVideo = scope === 'group' ? qqVideoInput(message) : undefined;
   const image = scope === 'group' ? qqImageInput(message, { excludeAnimated: !!attachedVideo && qqVideoRequested(text) }) : undefined;
+  // SDK 1.0.5 replaces ref_msg_idx with the first element index on type 103 quotes.
+  const ext = message.messageScene?.ext;
+  const sceneRefs = image?.reply && message.msgType === 103 && Array.isArray(ext) ? ext
+    .map(value => typeof value === 'string' ? /^ref_msg_idx\s*=\s*(.+)$/u.exec(value.trim())?.[1] : undefined)
+    .filter(qqImageReferenceId) : [];
   const videoFrame = scope === 'group' && (attachedVideo || !bili.source && !image?.urls.length) ? qqVideoFrameSelection(text).frame : undefined;
   const videoInput = attachedVideo || (bili.source && !biliImage ? { urls: [], bilibili: bili.source, invalid: !bili.source.url } : undefined);
   // A video quote is not a missing own-image receipt. Keep actual image attachments alongside it.
@@ -183,9 +215,14 @@ export function qqRequest(message: QQInbound, now: number, botId?: string): QQRe
     ...(image?.urls.length || image?.invalid ? image : { urls: [] }), videoFrames: true
   } :
     videoInput && !image?.urls.length && !image?.invalid ? undefined : image;
+  const others = scope === 'group' && Array.isArray(message.mentions)
+    ? message.mentions.filter(item => item && !item.is_you && (!botId || item.id !== botId && item.member_openid !== botId)) : [];
+  const member = others.length === 1 && !others[0].bot && others[0].scope !== 'all' ? others[0].member_openid : undefined;
   return { key: qqDigest(JSON.stringify([scope, targetId, message.messageId])),
+    ...(others.length ? { quotaTarget: opaque(member) ? qqDigest(JSON.stringify([scope, member])) : null } : {}),
     user: qqDigest(JSON.stringify([scope, message.senderId])), scope, targetId, msgId: message.messageId, text, createdAt,
     ...(senderName ? { senderName } : {}), ...(quoteText ? { quoteText } : {}),
+    ...(sceneRefs.length === 1 && sceneRefs[0] !== image?.reply ? { sceneQuoteIndex: sceneRefs[0] } : {}),
     ...(imageInput ? { imageInput } : {}), ...(videoInput ? { videoInput } : {}), ...(videoFrame ? { videoFrame } : {}),
     ...(bili.source ? { bilibiliInput: bili.source } : {}),
     ...(Array.isArray(message.chatContext) ? { chatContext: message.chatContext.slice(-80) } : {}) };

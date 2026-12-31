@@ -9,7 +9,7 @@ import { qqCanvasSize, qqRequestedCanvas } from './QQImageSize';
 import { createQQImageTools } from './QQImageTools';
 import { QQImageConfig, QQ_IMAGE_CONFIRM_PREFIX, QQ_IMAGE_SOURCE_REPLY, qqImageCommandForRequest, qqImageCommandPlan, qqImageCommandReply, qqImageConfirmationReply, qqImagePlan, qqImageReferenceCreationRequested, qqImageReferenceRequested, qqImageRecoveryRequested, qqImageRequested, validateQQImageConfig } from './QQImagePolicy';
 import { qqImageCharacters } from './QQImageCatalog';
-import { qqImageLongComicRequested, qqImagePickupRequested } from './QQImagePolicy';
+import { qqImageLongComicRequested, qqImagePickupRequested, qqResolveImageCharacter } from './QQImagePolicy';
 import { qqDigest, qqRequest } from './QQPolicy';
 import { QQRecords } from './QQRecords';
 import { AdminQQRecords } from '../admin/AdminQQRecords';
@@ -111,7 +111,7 @@ test('combines matched character references with user scene, without matching En
   expect(qqImagePlan(confirmedRequest('生成 a red suit 的图片'), options).references).toEqual([]);
 });
 test.each(['变岁己', '变小岁', '请帮我变栞栞', '换成栞栞', '把图里的角色换成岁己', '将这组图里的角色全部换成岁己',
-  '变 岁己 保持原图服饰不变', '变 岁己 保留原图姿势。'])
+  '变,女主变岁己', '变 岁己 保持原图服饰不变', '变 岁己 保留原图姿势。'])
 ('replacement shorthand requires the source and binds the named target: %s', text => {
   expect(qqImageConfirmationReply(request(text), options)).toBe(QQ_IMAGE_SOURCE_REPLY);
   const edit = { ...request(text), imageInput: { urls: [], reply: 'source' } };
@@ -196,6 +196,46 @@ test('catalogue includes registry aliases and named references outside the regis
   expect(qqImagePlan(confirmedRequest('生成星汐和礼墨一起跳舞的图片'), { ...options, characters }).references).toEqual([
     'public/reference_images/seki.png', 'public/reference_images/sumi_standing.png'
   ]);
+});
+
+test.each(['default', 'production'])('%s catalogue distinguishes Sumi from Sumire without filename entries', layer => {
+  const characters = qqImageCharacters(path.resolve(__dirname, '../../..'), {
+    ...options, registryConfigPath: `config/${layer}.json`, characters: undefined
+  });
+  for (const alias of ['礼墨', 'Sumi']) {
+    expect(qqResolveImageCharacter(alias, characters)).toMatchObject({
+      name: '礼墨Sumi', referenceImage: 'public/reference_images/sumi_standing_transparent.png'
+    });
+  }
+  for (const alias of ['枝堇', 'Sumire']) {
+    expect(qqResolveImageCharacter(alias, characters)).toMatchObject({
+      name: '枝堇Sumire', referenceImage: 'public/reference_images/sumire_vr_official_standing.png'
+    });
+  }
+  expect(characters.some(item => item.name.startsWith('sumi_standing'))).toBe(false);
+});
+
+test.each(['default', 'production'])('%s catalogue resolves four VirtuaReal newcomers together', layer => {
+  const characters = qqImageCharacters(path.resolve(__dirname, '../../..'), {
+    ...options, registryConfigPath: `config/${layer}.json`, characters: undefined
+  });
+  const members = [
+    ['白石真', 'Makoto', 'jpg'], ['凛凛奈', 'Nana', 'png'],
+    ['灯久', 'Tokyu', 'jpg'], ['池野原', 'Hara', 'jpg']
+  ];
+  const references = members.map(([name, english, ext]) => {
+    const referenceImage = `public/reference_images/${english.toLowerCase()}_vr_official_standing.${ext}`;
+    for (const alias of [name, english, name + english]) {
+      expect(qqResolveImageCharacter(alias, characters)).toMatchObject({ name: name + english, referenceImage });
+    }
+    return referenceImage;
+  });
+  const plan = qqImagePlan(confirmedRequest('画一张白石真、凛凛奈、灯久和池野原的合照'), { ...options, characters });
+  expect(new Set(plan.references)).toEqual(new Set(references));
+  if (layer === 'production') {
+    expect(qqImagePlan(confirmedRequest('画一张七海Nana7mi的图'), { ...options, characters }).references)
+      .toEqual(['public/reference_images/七海手办.png']);
+  }
 });
 
 test('maintained catalogue resolves both 七海 and 阿梓 in an interaction request', () => {

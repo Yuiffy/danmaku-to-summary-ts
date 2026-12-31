@@ -401,7 +401,7 @@ async function processAudioOnlyRoom(videoPath, roomId = null) {
         return null;
     }
     
-    if (!isAudioOnlyRoom(roomId)) {
+    if (!isAudioOnlyRoom(roomId, { mediaPath: videoPath })) {
         console.log(`ℹ️  房间 ${roomId} 不是音频专用房间`);
         return null;
     }

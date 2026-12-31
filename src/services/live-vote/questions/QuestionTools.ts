@@ -17,7 +17,7 @@ export const BROWSE_TOOLS = [
     }, required: ['fromDate', 'toDate', 'kind', 'terms', 'gapSeconds'] } } },
   metricTool,
   { type: 'function', function: { name: 'read_live_overview', strict: true,
-    description: '读取选定主播最新可用或指定日的直播概述、晚安、漫画叙事。date=null取最新；区分概述日期和最新已见录制日期。只支持概括，不证明原话、说话者或完整历史；细节及历史事件继续查原录播。',
+    description: '游戏进度、追番观影、饮食购物、推荐、节目联动预告优先查此工具。读取直播概述、晚安、漫画及可选memory。date=null取最新概述和跨场相关记忆，指定日按北京时间筛事件或预告目标日。memory.date是证据日期，targetDay是计划日期，tentative未确定，预告不能证明到场。区分概述日期和最新已见录制日期。仅供概括，不证明原话、说话者或完整历史；细节及历史事件继续查原录播。',
     parameters: { type: 'object', additionalProperties: false, properties: { date: { type: ['string', 'null'] } }, required: ['date'] } } },
   { type: 'function', function: { name: 'read_recording_calendar', strict: true,
     description: '按日期批量查看字幕与弹幕录制资料分布，用于核对轮休、开播节奏。fromDate/toDate含首尾最多31天，返回每天星期与去重录制数、可精读ID；不读取全文。dayBoundaryHour定义一天起点0至12点，夜播可取6将凌晨续录归入前一天；这是观察口径，不证明真实开播日。无资料不等于未开播/休息，未来日期尚未发生。结合常识规律和近期原文锚点推算，区分观众说法与主播安排。',

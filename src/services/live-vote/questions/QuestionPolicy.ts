@@ -6,6 +6,7 @@ import { RecordingFtsConfig } from './RecordingFtsIndex';
 import { StockQuote } from './StockSearch';
 
 export interface LiveQuestionConfig {
+  streamerMemoryFile?: string | false;
   enabled: boolean;
   providerConfigPath: string;
   /** Explicit room-specific directories, never paths supplied by chat or the model. */
@@ -77,6 +78,8 @@ export const NO_PUBLIC_EVIDENCE = '本次公开资料查询未找到足够依据
 export function validateQuestionConfig(config: LiveQuestionConfig): void {
   if (!config || typeof config.enabled !== 'boolean') throw new Error('questions.enabled must be boolean');
   if (!config.enabled) return;
+  if (config.streamerMemoryFile !== undefined && config.streamerMemoryFile !== false &&
+      !path.isAbsolute(config.streamerMemoryFile)) throw new Error('Expected absolute streamerMemoryFile');
   if (config.unlimitedUids !== undefined && (!Array.isArray(config.unlimitedUids) || config.unlimitedUids.length > 1000 ||
       config.unlimitedUids.some(uid => typeof uid !== 'string' || !/^[1-9]\d*$/u.test(uid)))) {
     throw new Error('questions.unlimitedUids must contain numeric UID strings');

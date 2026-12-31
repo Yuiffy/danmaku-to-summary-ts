@@ -96,11 +96,12 @@ async function extractPacket(batch, directory, source, root, extract = runFfmpeg
                 : local && row.event.kind === 'song'
                 ? row.reviewPrelude ? Array.from({ length: Math.ceil((row.event.end - row.event.start) / 30) + 1 }, (_, i) => Math.min(row.event.start + i * 30, row.event.end))
                     : [row.event.start + 10, row.event.end - 10] : [(row.event.start + row.event.end) / 2];
+            const capture = require('./frameBatch.ts').serialFrameRunner(extract, times.length);
             for (const [i, time] of times.entries()) {
                 const framePath = path.join(directory, `${row.event.id}-${i}.jpg`);
                 const args = ['-y', '-ss', String(time), '-i', source.mediaPath, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '3', framePath];
                 const settings = { ffmpegPath: root.audio?.ffmpeg?.path || 'ffmpeg', stage: '活动内容原帧', timeoutMs: 60000, sourceIdentity: source };
-                if (local) await extractEvidence(extract, args, settings); else await runEvidenceExtraction(extract, args, settings);
+                if (local) await extractEvidence(capture, args, settings); else await runEvidenceExtraction(capture, args, settings);
                 frames.push({ time, activityId: row.event.id, path: framePath, mimeType: 'image/jpeg', ...(local ? { sha256: fileDigest(framePath) } : {}) });
             }
         }
@@ -171,8 +172,10 @@ async function calibrateBoundaries(events, args) {
     let isolated = false;
     while (batches.length) {
         const batch = batches.shift();
+        const direct = local && require('./astraReview.ts').songReviewSettings(root, args, batch);
         const signature = { version: VERSION, source, events: batch.events.map(r => r.event), settings, transcriptSha256: args.transcriptSha256,
             ...(local ? { contextVersion: 3, intervals: batch.events.map(r => r.intervals) } : {}),
+            ...(direct ? { astraAudio: 'gpt-6.3-astra-v1' } : {}),
             ...(args.reviewPrelude ? { reviewPrelude: true } : {}),
             ...(args.reviewAudio ? { reviewAudio: true } : {}),
             ...(local ? { localImplementation: fileDigest(path.join(__dirname, '../python/activity_audio_evidence.py')) } : {}),
@@ -180,7 +183,7 @@ async function calibrateBoundaries(events, args) {
         const evidenceDirectory = path.join(directory, 'temp', 'boundary-verification', sha(signature).slice(0, 16));
         const evidence = { evidenceDirectory, method: local ? 'independent_local_asr' : 'short_audio_energy_batch', audioIntervals: batch.events.flatMap(r => r.intervals),
             model: settings.model || root.ai?.text?.gemini?.model, apiMode: settings.apiMode };
-        const unavailable = !args.request && !(settings.modelProfileRoutes || [{ provider: settings.provider || 'tuZi' }])
+        const unavailable = !direct && !args.request && !(settings.modelProfileRoutes || [{ provider: settings.provider || 'tuZi' }])
             .some(route => root.ai?.text?.[route.provider]?.apiKey);
         if (!settings.enabled || unavailable || batch.audioSeconds > settings.batchMaxAudioSeconds) {
             const reason = !settings.enabled ? 'Boundary calibration disabled' : unavailable ? 'Boundary verifier unavailable'
@@ -253,7 +256,7 @@ async function calibrateBoundaries(events, args) {
                     } : listening.observations;
                     evidence.nativeListening = { path: listeningPath, sha256: fileDigest(listeningPath) };
                 }
-                const prompt = local ? localStage().localBoundaryPrompt(batch, packet, localAudioEvidence, info, rows) : boundaryPrompt(batch, packet, info, rows);
+                const prompt = local ? localStage().localBoundaryPrompt(batch, packet, localAudioEvidence, info, rows, !!direct) : boundaryPrompt(batch, packet, info, rows);
                 const retryAttempts = [];
                 const response = await require('../workflow-runtime').loadWorkflow('clipping/activityRecovery').retryBoundaryRequest({
                     available: () => (args.usedRequests || 0) + result.requests < maxRequests,
@@ -266,13 +269,16 @@ async function calibrateBoundaries(events, args) {
                     },
                     request: async () => {
                         result.requests++; result.audioSeconds += batch.audioSeconds;
+                        if (direct) return require('./astraReview.ts').reviewSongAudio(root, prompt, packet, localAudioEvidence,
+                            direct.maxAudioSeconds, settings.boundaryTimeoutMs);
                         return (args.request || requestMediaVerification)(prompt, local ? packet.frames : [...packet.audio, ...packet.frames], root,
                             { ...settings, timeoutMs: settings.boundaryTimeoutMs, maxTokens: 3000,
                                 thinkingLevel: /^gemini-3/u.test(settings.model || '') ? 'minimal' : undefined });
                     }
                 });
                 recordSelectionDiagnostic(diagnostics, { phase: 'activity-boundaries' }, response);
-                if (settings.modelProfile) Object.assign(evidence, { model: response.meta?.model || settings.model,
+                if (settings.modelProfile || direct) Object.assign(evidence, { model: response.meta?.model || settings.model,
+                    ...(direct ? { apiMode: 'responses', nativeAudio: response.meta?.nativeMedia } : {}),
                     provider: response.meta?.provider || response.meta?.attempts?.at(-1)?.provider || settings.provider });
                 const responsePath = path.join(evidenceDirectory, 'RESPONSE.json');
                 let localBinding;
@@ -292,7 +298,13 @@ async function calibrateBoundaries(events, args) {
                 return { ...response, calibrated, ...(local ? { localAudioEvidence, packet, localBinding } : {}) };
             });
             if (response.meta?.selectionCache?.hit) result.cacheHits++;
-            if (settings.modelProfile) Object.assign(evidence, { model: response.meta?.model || settings.model,
+            if (direct && (response.meta?.model !== 'gpt-6.3-astra' || response.meta?.nativeMedia?.method !== 'audio_keyframes'
+                || response.packet.audio.length !== response.localAudioEvidence.audio.length
+                || response.packet.audio.some((item, index) => fileDigest(item.path) !== response.localAudioEvidence.audio[index].sha256))) {
+                throw new Error('Native song evidence changed after verification');
+            }
+            if (settings.modelProfile || direct) Object.assign(evidence, { model: response.meta?.model || settings.model,
+                    ...(direct ? { apiMode: 'responses', nativeAudio: response.meta?.nativeMedia } : {}),
                 provider: response.meta?.provider || response.meta?.attempts?.at(-1)?.provider || settings.provider });
             if (local && (fileDigest(response.localAudioEvidence.resultPath) !== response.localAudioEvidence.sha256
                 || response.packet.frames.some(f => fileDigest(f.path) !== f.sha256))) throw new Error('Local activity evidence changed after verification');

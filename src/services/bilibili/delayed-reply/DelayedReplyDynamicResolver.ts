@@ -14,7 +14,7 @@ export class DelayedReplyDynamicResolver {
 
   async findTarget(task: DelayedReplyTask): Promise<BilibiliDynamic | null> {
     try {
-      if (!task.liveEndTime) return await this.getLatest(task.uid!);
+      if (!task.liveEndTime) return task.recordingEventId ? null : await this.getLatest(task.uid!);
 
       const endTime = Date.now();
       const liveEnd = task.liveEndTime.getTime();
@@ -27,10 +27,11 @@ export class DelayedReplyDynamicResolver {
       if (liveStart !== undefined && liveStart <= endTime) startTime = Math.max(startTime, liveStart);
 
       const dynamics = await this.api.getDynamics(task.uid!);
-      const target = this.latestInWindow(dynamics, startTime, endTime);
+      const until = task.recordingEventId ? Math.min(endTime, liveEnd + 2 * 60 * 60_000) : endTime;
+      const target = this.latestInWindow(dynamics, startTime, until);
       this.logger.info('Resolved dynamic in live end window', {
         taskId: task.taskId, dynamicId: target?.id,
-        startTime: new Date(startTime).toISOString(), endTime: new Date(endTime).toISOString(),
+        startTime: new Date(startTime).toISOString(), endTime: new Date(until).toISOString(),
         publishTime: target?.publishTime.toISOString()
       });
       return target;

@@ -42,7 +42,7 @@ function automaticEnqueueIssue(result, metadata = {}) {
         kind: 'blocked', message: String(receipt.error || '自动入队条件未通过，请检查本地审核和队列记录。')
     };
     if (result.publicationDecision?.action !== 'auto_queue') return null;
-    if (publication.outcomeUnknown) return { kind: 'unknown', message: '入队结果尚未确认，请先核对队列，勿重复入队。' };
+    if (publication.outcomeUnknown && (!publication.unknownIds || publication.unknownIds.includes(id))) return { kind: 'unknown', message: '入队结果尚未确认，请先核对队列，勿重复入队。' };
     if (publication.error) return { kind: 'blocked', message: String(publication.error) };
     return null;
 }
@@ -138,6 +138,8 @@ function reviewStatus(result, metadata = {}) {
     if (result.selectionRejection) return '已剔除（未切）';
     if (result.preRenderHold) return '待确认（已暂缓烧录）';
     if (result.output?.mediaError || result.output?.coverError) return '制作异常';
+    if (result.publication?.reason === 'curation_covered' && result.curation?.status === 'covered'
+        && result.ownStreamHumanReview?.status !== 'approved') return '已跳过同题';
     if (result.automaticPublicationRequired && result.ownStreamHumanReview?.status !== 'approved') {
         if (result.publicationDecision?.action === 'rejected' || result.publicationReview?.status === 'rejected') return '审核未通过';
         if (!result.publicationReview || result.publicationReview.status === 'unavailable') return '最终复核不可用';
@@ -295,7 +297,16 @@ function quickReviewLines(results, metadata = {}) {
         lines.push(...brief.map(line => `  ${line.trim()}`));
         if (groups.length) lines.push(`  字幕还有${groups.length}组疑点，见该编号下的字幕复核建议。`);
     }
-    return lines.length ? ['## 快速确认', '', '回复“编号＋改法”即可，例如“ID123：这里是转述，标题加上回忆”。', '', ...lines, ''] : [];
+    const quick = lines.length ? ['## 快速确认', '', '回复“编号＋改法”即可，例如“ID123：这里是转述，标题加上回忆”。', '', ...lines, ''] : [];
+    const checks = metadata.aiStatus?.ranking?.callbackChecks;
+    if (!Array.isArray(checks)) return quick;
+    const { formatClock } = require('./topic_selection');
+    const leads = checks.filter(row => Number.isFinite(row?.sourceAt) && row.sourceAt >= 0 && Number.isFinite(row.at)
+        && row.at > row.sourceAt && typeof row.term === 'string' && /^[a-z0-9\u4e00-\u9fff]{4,6}$/u.test(row.term))
+        .sort((a, b) => a.sourceAt - b.sourceAt || a.at - b.at)
+        .map(row => `- 「${row.term}」 ${formatClock(row.sourceAt)} → ${formatClock(row.at)}`);
+    return leads.length ? [...quick, '## 原片里可能有后续', '', '同一句话或关键词再次出现。请对照两处前后文，确认是否接上了前面的故事。', '',
+        ...new Set(leads), ''] : quick;
 }
 
 function diagnosticLines(metadata = {}) {

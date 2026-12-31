@@ -29,6 +29,7 @@ try:
     from .clip_review_parser import (normalize_path, parse_int_list, parse_tags, strip_internal_review_label,
         strip_review_score_suffix, normalize_registry_media_paths, parse_review,
         INTERNAL_REVIEW_LABEL_RE, REVIEW_SCORE_SUFFIX_RE)
+    from . import clip_upload_json
     from .clip_upload_manifest import load_upload_manifest, validate_registry_qa, find_review_manifest
     from . import clip_candidate_queue, precision_publish, clip_auto_publication, clip_auto_recheck, clip_media_replace, clip_upload_state, clip_cover_editor, clip_upload_enqueue, clip_upload_pacing, clip_upload_retry, clip_upload_cancel, clip_upload_policy
 except ImportError:
@@ -37,6 +38,7 @@ except ImportError:
     from clip_review_parser import (normalize_path, parse_int_list, parse_tags, strip_internal_review_label,
         strip_review_score_suffix, normalize_registry_media_paths, parse_review,
         INTERNAL_REVIEW_LABEL_RE, REVIEW_SCORE_SUFFIX_RE)
+    import clip_upload_json
     from clip_upload_manifest import load_upload_manifest, validate_registry_qa, find_review_manifest
     import clip_candidate_queue, precision_publish, clip_auto_publication, clip_auto_recheck, clip_media_replace, clip_upload_state, clip_cover_editor, clip_upload_enqueue, clip_upload_pacing, clip_upload_retry, clip_upload_cancel, clip_upload_policy
 
@@ -56,7 +58,7 @@ MAX_AUTOMATIC_JOB_RETRIES = 8
 BILIBILI_SUBMISSION_RATE_LIMIT_CODE = 137022
 SUBMISSION_RATE_LIMIT_BASE_DELAY_SECONDS = 20 * 60
 SUBMISSION_RATE_LIMIT_MAX_DELAY_SECONDS = 24 * 60 * 60
-ACCOUNT_ROLLING_UPLOAD_LIMIT = 45
+ACCOUNT_ROLLING_UPLOAD_LIMIT = 48
 ACCOUNT_ROLLING_WINDOW_SECONDS = 24 * 60 * 60
 ACCOUNT_ROLLING_BOUNDARY_BUFFER_SECONDS = 5
 ACCOUNT_ARCHIVE_REFRESH_SECONDS = 5 * 60
@@ -619,13 +621,9 @@ def import_review(args: argparse.Namespace) -> int:
 
 def import_json(args: argparse.Namespace) -> int:
     """Import generated clip metadata without parsing the human review file."""
-    try:
-        from .clip_upload_json import import_json as run_import
-    except ImportError:
-        from clip_upload_json import import_json as run_import
     handle = acquire_queue_mutation_lock()
     try:
-        return run_import(args, sys.modules[__name__])
+        return clip_upload_json.import_json(args, sys.modules[__name__])
     finally:
         release_queue_mutation_lock(handle)
 
@@ -704,11 +702,7 @@ def sync_clip_statuses(registry: Dict[str, Any], ids: Iterable[int]) -> None:
 
 
 def list_clips(args: argparse.Namespace) -> int:
-    registry = load_json(REGISTRY_PATH, default_registry())
-    normalize_registry_media_paths(registry)
-    ids = sorted(int(i) for i in registry.get("clips", {}).keys())
-    sync_clip_statuses(registry, ids)
-    save_json(REGISTRY_PATH, registry)
+    registry, ids = clip_upload_status.status_snapshot(sys.modules[__name__])
     for clip_id in ids:
         clip = registry["clips"][str(clip_id)]
         if args.status and clip.get("status") != args.status:
@@ -1532,7 +1526,7 @@ def clip_is_self_contained(clip: Dict[str, Any]) -> bool:
     ) and bool(clip.get("mediaPath"))
 
 
-def validate_groups(groups: List[List[Dict[str, Any]]]) -> List[str]:
+def validate_groups(groups: List[List[Dict[str, Any]]], job=None) -> List[str]:
     """Return registry/review mismatches before invoking the uploader.
 
     ``batch_upload.py --only`` exits successfully when none of the requested
@@ -1545,7 +1539,7 @@ def validate_groups(groups: List[List[Dict[str, Any]]]) -> List[str]:
     """
     errors: List[str] = validate_registry_qa(groups)
     for group in groups:
-        errors.extend(clip_upload_enqueue.saved_title_errors(sys.modules[__name__], group) + clip_upload_enqueue.publication_errors(sys.modules[__name__], group))
+        errors.extend(clip_upload_enqueue.saved_title_errors(sys.modules[__name__], group) + clip_upload_enqueue.publication_errors(sys.modules[__name__], group, job=job))
         errors.extend(f"clip {clip.get('id')} is editorially excluded: {clip['editorialExclusion'].get('reason')}"
                       for clip in group if clip.get("editorialExclusion"))
         errors.extend(f"clip {clip.get('id')} upload was cancelled; explicitly enqueue after editing"
@@ -1768,7 +1762,7 @@ def run_one_job() -> bool:
     ids = clip_candidate_queue.uploadable_job_ids(job)
     pending_ids = [i for i in pending_ids if i in ids]
     groups = grouped_clips(registry, pending_ids)
-    validation_errors = validate_groups(groups)
+    validation_errors = validate_groups(groups, job)
     validation_errors.extend(clip_auto_publication.validate_job_authorizations(groups, job, load_upload_runtime_config))
     if validation_errors:
         reason = "; ".join(validation_errors)
@@ -1996,18 +1990,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch-id", default="")
     p.set_defaults(func=import_review)
 
-    p = sub.add_parser("import-json", help="Import a generated clip JSON manifest into the short-id registry")
-    p.add_argument("--manifest", required=True, help="批次 manifest 或单个切片 metadata JSON")
-    p.add_argument("--review", default=None, help="仅作为人工审核链接保存，不参与机器解析")
-    p.add_argument("--source", default="")
-    p.add_argument("--tags", default="")
-    p.add_argument("--prefix", default="")
-    p.add_argument("--tid", type=int, default=None)
-    p.add_argument("--state", default=None)
-    p.add_argument("--label", default="")
-    p.add_argument("--batch-id", default="")
-    p.add_argument("--include-pending", action="store_true", help="Reserve IDs for persisted, unapproved metadata; never authorizes upload")
-    p.set_defaults(func=import_json)
+    clip_upload_json.add_command(sub, import_json)
 
     p = sub.add_parser("list", help="List registered clips")
     p.add_argument("--status", default="")
@@ -2087,7 +2070,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--note", default="")
     p.add_argument("--force", action="store_true")
-    p.add_argument("--automatic", action="store_true", help="Require the enabled ordinary own-stream publication policy and final review")
+    authority = p.add_mutually_exclusive_group()
+    authority.add_argument("--allow-overlap-with", type=int, help="人工放行一条已投稿的同源旧稿 ID，须用 --note 说明区别")
+    authority.add_argument("--automatic", action="store_true", help="Require the enabled ordinary own-stream publication policy and final review")
     p.add_argument("--collection-section-id", type=int, default=None,
                    help="Use this collection section for one JSON-backed clip")
     p.add_argument("--dry-run", action="store_true")
@@ -2122,9 +2107,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=worker)
     return parser
 def main(argv: Optional[List[str]] = None) -> int:
-    ensure_runtime_dir()
     parser = build_parser()
     args = parser.parse_args(argv)
+    # A missing or stale child-process mock must never turn a test into a
+    # production import. Tests which exercise the CLI supply isolated paths.
+    if (os.environ.get("JEST_WORKER_ID") or os.environ.get("NODE_ENV") == "test") and args.cmd not in {"show", "list", "queue"}:
+        live = PROJECT_ROOT / "data" / "runtime"
+        if any(path.resolve().is_relative_to(live.resolve()) for path in (REGISTRY_PATH, QUEUE_PATH, RUNTIME_DIR)):
+            parser.error("Test process refused access to the live clip registry and queue")
+    ensure_runtime_dir()
     return int(args.func(args) or 0)
 if __name__ == "__main__":
     raise SystemExit(main())

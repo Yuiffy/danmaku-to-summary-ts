@@ -173,7 +173,8 @@ export async function renderCollab(dossierPath: string, planPath: string, output
         }
         await checkBindings(dossier.files);
         const result = { version: 1, type: 'collab_revision', status: 'pending_review', uploadReady: false,
-            dossierSha256: sha256, plan, planSha256: jsonHash(plan), timeline, previews,
+            dossier: path.resolve(dossierPath), dossierSha256: sha256, planPath: path.resolve(planPath),
+            plan, planSha256: jsonHash(plan), timeline, previews,
             output: { mediaPath, srtPath, assPath, mediaSha256: await fileHash(mediaPath), srtSha256: await fileHash(srtPath), assSha256: await fileHash(assPath), burnedSubtitles: true },
             audioChecks, checks: { fullDecode: 'passed', audioPreservation: 'passed', duration: observed.duration, sourceBindings: 'passed', visualReview: 'pending', listeningReview: 'pending', speakerAttribution: 'unconfirmed' } };
         fs.writeFileSync(path.join(output, 'RESULT.json'), JSON.stringify(result, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });

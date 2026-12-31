@@ -81,7 +81,7 @@ from bilibili_api import Credential, video_uploader, Picture, video, get_client
 from clip_upload_manifest import load_upload_manifest, find_review_manifest
 from clip_upload_input import load_queued_upload_clips
 from clip_upload_description import (
-    clean_generated_description, split_source_description, build_clip_time_range, build_desc, resolve_upload_prefix,
+    clean_generated_description, split_source_description, build_clip_time_range, build_desc, resolve_upload_prefix, editorial_source_range,
 )
 from clip_coordinate_comments import publish_coordinate_comments
 import requests
@@ -474,11 +474,15 @@ def find_existing_cover(clip):
 
 
 def load_generated_description(clip):
-    """读取切片阶段生成的简介，优先使用结构化元数据。"""
+    return load_description_source(clip)[0]
+
+
+def load_description_source(clip):
+    """Read the reviewed copy and any verified source interval from the same revision."""
     filepath = (clip.get('path') or '').strip()
     explicit_metadata_path = (clip.get('metadataPath') or '').strip()
     if not filepath and not explicit_metadata_path:
-        return ''
+        return '', None
 
     base, _ = os.path.splitext(filepath)
     metadata_paths = [explicit_metadata_path, f'{base}.json' if filepath else '']
@@ -490,12 +494,12 @@ def load_generated_description(clip):
                 metadata = json.load(f)
             description = ((metadata.get('copy') or {}).get('description') or '').strip()
             if description:
-                return description
+                return description, editorial_source_range(metadata) if metadata_path == explicit_metadata_path else None
         except (OSError, UnicodeError, json.JSONDecodeError, AttributeError):
             pass
 
     if not filepath:
-        return ''
+        return '', None
     copy_path = f'{base}_投稿文案.md'
     if os.path.exists(copy_path):
         try:
@@ -503,10 +507,10 @@ def load_generated_description(clip):
                 content = f.read()
             match = re.search(r'^##\s*简介\s*$\s*(.*?)(?=^##\s|\Z)', content, re.MULTILINE | re.DOTALL)
             if match:
-                return match.group(1).strip()
+                return match.group(1).strip(), None
         except (OSError, UnicodeError):
             pass
-    return ''
+    return '', None
 
 
 async def upload_one(clip, credential, prefix, tags, tid, source_desc, collection_section_id=None, before_submit=None, pacing=None):
@@ -536,7 +540,7 @@ async def upload_one(clip, credential, prefix, tags, tid, source_desc, collectio
             print(f"  [ERROR] 拒绝上传异常视频: {video_error}")
             return {'idx': clip['idx'], 'title': full_title, 'status': 'invalid_video', 'error': video_error}
 
-    generated_description = load_generated_description(clip)
+    generated_description, source_range = load_description_source(clip)
     desc = generated_description if clip.get('parts') else build_desc(
         clip['title'],
         source_desc,
@@ -544,6 +548,7 @@ async def upload_one(clip, credential, prefix, tags, tid, source_desc, collectio
         clip['duration'],
         generated_description,
         source_kind=clip.get('publicationKind', ''),
+        source_range=source_range,
     )
     desc = await append_replay(desc, clip, source_desc)
     nodes = None

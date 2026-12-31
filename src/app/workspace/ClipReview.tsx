@@ -1,10 +1,12 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
+import { QwenCheck } from './QwenCheck';
 import { AdminJob, ClipDetail } from '../../core/admin/contracts';
 import { api, statusText, useResource } from './client';
 import { ActivityRevision } from './StreamWorkflows';
 import { subtitleRows } from '../../core/admin/subtitles';
+import { peerMatchPriority, peerSupportSummary, reviewablePeerIds } from '../../core/admin/peerSupportSummary';
 import { SourcePlayer } from './SourcePlayer';
 import { KeywordSubtitleText, KeywordTriggerReview } from './KeywordTriggerReview';
 import { keywordSubtitleKey, type KeywordTrigger } from '../../core/admin/keywordTriggers';
@@ -92,9 +94,11 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
   const publicationComplete = !!detail && ['uploaded', 'queued', 'uploading'].includes(detail.clip.status);
   const feedbackFailed = !!job && ['failed', 'interrupted'].includes(job.status) && !publicationComplete;
   const preUploadPeer = detail?.evidence?.preUploadPeerCoverage;
+  useEffect(() => { setPeerCoverageOverride(false); }, [id, preUploadPeer?.evidenceSha256]);
   const peerCoveragePending = detail?.category === 'clip' && preUploadPeer?.status === 'needs_review'
     && preUploadPeer?.decision?.failureKind !== 'platform_unavailable';
   const peerCoverageOverrideNeeded = !publicationComplete && detail?.category === 'clip'
+    && reviewablePeerIds(preUploadPeer?.decision).length > 0
     && (preUploadPeer?.status === 'covered' || peerCoveragePending);
   const noteInput = useRef<HTMLTextAreaElement>(null);
   const restored = useRef(false);
@@ -160,7 +164,10 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
     submitting.current = true; setBusy(true); setError(''); setMessage('');
     try {
       const body: any = { ...extra, action, revision: detail.revision, note: effectiveNote, publishApproved: publishing };
-      if (publishing && peerCoverageOverride) body.peerCoverageOverride = true;
+      if ((publishing || action === 'precision') && peerCoverageOverride && peerCoverageOverrideNeeded) {
+        body.peerCoverageOverride = true;
+        setPeerCoverageOverride(false);
+      }
       if (titleChoice) Object.assign(body, { titleSetId: titleChoice.setId, titleRevision: titleChoice.revision });
       if (action === 'correct') Object.assign(body, { from, to, cue, enqueue });
       if (['cut', 'approve-review', 'rebuild'].includes(action)) Object.assign(body, { title, description, coverText, tags, sourceKind: action === 'cut' ? '' : sourceKind });
@@ -275,6 +282,13 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
         onCheck={() => void act('peer-coverage')} onOpenDetails={() => setTab('evidence')} compact />}
       <div className="tabs">{[['subtitles', '字幕'], ['copy', '文案与封面'], ['evidence', '审核证据'], ['rebuild', '重制与精剪']].map(([key, label]) => <button key={key} className={tab === key ? 'selected' : ''} onClick={() => setTab(key)}>{label}</button>)}</div>
       {tab === 'subtitles' && <section className="inspector-section">
+        {detail.category === 'clip' && candidateRows.length > 0 && <QwenCheck key={id} id={id} revision={detail.revision} disabled={processing}
+          seek={isPreview || (isSource ? sourceOrigin === undefined : !detail.media || detail.pendingRebuild) ? undefined : seconds => {
+            const player = video.current;
+            if (!player) return;
+            player.currentTime = Math.max(0, seconds + (isSource ? detail.source.start - (sourceOrigin || 0) : 0));
+            void player.play().catch(() => setError('请在播放器中手动播放'));
+          }} />}
         <div className="section-heading"><h3>{isSource ? '此时间段的原片字幕' : isPreview ? '粗剪字幕' : '候选 / 成片字幕'}</h3>{detail.category === 'clip' && <button onClick={() => void act('subtitles')} disabled={processing}>准备可修改字幕</button>}</div>
         <div className="subtitle-list">{rows.length ? rows.map((row, index) => {
           const key = isSource ? keywordSubtitleKey(row.at, row.end, row.text) : undefined;
@@ -308,14 +322,14 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
           onCheck={() => void act('peer-coverage')} />
         <pre className="evidence-view">{JSON.stringify(detail.evidence, null, 2)}</pre>
       </>}
-      {tab === 'rebuild' && (detail.category === 'clip' ? <section className="inspector-section"><p className="muted">源时间使用整场录播的绝对秒数。重制准备修订，制作生成新视频；精剪会调用配置的 AI 流程。</p><div className="form-grid"><label>开始秒数<input value={start} onChange={event => setStart(event.target.value)} /></label><label>结束秒数<input value={end} onChange={event => setEnd(event.target.value)} /></label></div><label className="check-label"><input type="checkbox" checked={allowLong} onChange={event => setAllowLong(event.target.checked)} />保留完整的长话题</label>{allowLong && <label>完整话题说明<input value={durationNote} onChange={event => setDurationNote(event.target.value)} /></label>}<div className="button-row"><button disabled={processing} onClick={() => void act('rebuild')}>准备重制修订</button><button disabled={processing} onClick={() => void act('precision')}>AI 精剪</button></div></section> : detail.category === 'activity' ? <ActivityRevision busy={processing} kind={detail.evidence.kind} act={act} /> : <p className="muted inspector-section">完整游戏包保留连续内容，可逐 P 预览、审核和整包投稿。</p>)}
+      {tab === 'rebuild' && (detail.category === 'clip' ? <section className="inspector-section"><p className="muted">起止时间按整场录播计算，单位为秒。精剪前先查 B 站同题，确认已有完整成片时会按配置互动并暂停精剪。</p><div className="form-grid"><label>开始秒数<input value={start} onChange={event => setStart(event.target.value)} /></label><label>结束秒数<input value={end} onChange={event => setEnd(event.target.value)} /></label></div><label className="check-label"><input type="checkbox" checked={allowLong} onChange={event => setAllowLong(event.target.checked)} />保留完整的长话题</label>{allowLong && <label>完整话题说明<input value={durationNote} onChange={event => setDurationNote(event.target.value)} /></label>}<div className="button-row"><button disabled={processing} onClick={() => void act('rebuild')}>准备重制修订</button><button disabled={processing} onClick={() => void act('precision')}>AI 精剪</button></div></section> : detail.category === 'activity' ? <ActivityRevision busy={processing} kind={detail.evidence.kind} act={act} /> : <p className="muted inspector-section">完整游戏包保留连续内容，可逐 P 预览、审核和整包投稿。</p>)}
       {detail.uploadJob && (detail.uploadJob.cancelling ? <p role="status">正在取消，后台停止后可修改并重新投稿。</p>
         : detail.uploadJob.submissionStarted ? <p role="status">已进入最终提交，请核对投稿回执。</p>
         : <CancelUpload clipId={id} onCancelled={resource.refresh} />)}
       <footer className="review-actions"><label>修改意见（可选）<textarea ref={noteInput} value={note} disabled={processing || publicationComplete} onChange={event => changeNote(event.target.value)} placeholder="没有问题直接点下方投稿。有修改再填写，例如：把字幕“建功”改成“建构”，标题保留。" rows={3} maxLength={1000} /></label>
         <p className="muted">无需填写确认语。点击即授权投稿；有修改意见则先按意见修改，尚无成片或有待制作修订则先制作。命中同题或同题证据待核时会先暂停，核对上方命中视频后可勾选二次放行并继续投稿。进度与失败原因会显示在这里。</p>
         {detail.evidence.peerCoverageOverride && <p className="muted">上次人工放行：{detail.evidence.peerCoverageOverride.at} · {detail.evidence.peerCoverageOverride.note}</p>}
-        {peerCoverageOverrideNeeded && <label className="check-label"><input type="checkbox" checked={peerCoverageOverride} onChange={event => setPeerCoverageOverride(event.target.checked)} />{peerCoveragePending ? '我已人工核对命中视频，确认不构成同题覆盖，仍要投稿' : '我已核对命中视频，确认对方不是可替代的同题成片，仍要投稿'}</label>}
+        {peerCoverageOverrideNeeded && <label className="check-label"><input type="checkbox" checked={peerCoverageOverride} onChange={event => setPeerCoverageOverride(event.target.checked)} />我已核对命中视频，确认不能替代本片，允许继续本次精剪或投稿</label>}
         <button className="primary" disabled={processing || publicationComplete} onClick={() => void act('feedback-publish', {}, note.trim() || '投')}>{detail.clip.status === 'uploaded' ? '已投稿' : publicationComplete ? '已加入投稿队列' : busy ? '正在提交…' : job?.status === 'queued' ? '反馈排队中' : feedbackActive(job) ? '已提交，正在处理' : note.trim() ? feedbackFailed ? '按补充意见重试并投稿' : '按意见修改并投稿' : !detail.media || detail.pendingRebuild ? '按当前内容制作并投稿' : '没问题，直接投稿'}</button>
         <details><summary>高级操作</summary><div className="button-row">{detail.category === 'clip' && <button disabled={processing} onClick={() => void act('cut')}>只制作成片</button>}<button disabled={processing || !detail.media} onClick={() => void act('approve-review')}>只保存审核</button><button disabled={processing || detail.clip.status === 'uploaded'} onClick={() => void act('enqueue')}>只入队投稿</button>{detail.category === 'clip' && <button className="danger-link" disabled={processing || detail.clip.status === 'uploaded'} onClick={() => void act('exclude')}>排除</button>}</div></details>
       </footer>
@@ -325,35 +339,40 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback }: { id: number
 
 function PeerCoverageEvidence({ curation, preUpload, canCheck, onCheck, onOpenDetails, compact = false }: { curation?: Record<string, any>; preUpload?: Record<string, any>; canCheck: boolean; onCheck: () => void; onOpenDetails?: () => void; compact?: boolean }) {
   const preDecision = preUpload?.decision && typeof preUpload.decision === 'object' ? preUpload.decision as Record<string, any> : undefined;
-  const matches = Array.isArray(curation?.matches) && curation.matches.length > 0 ? curation.matches : Array.isArray(preDecision?.matches) ? preDecision.matches : [];
-  const searches = Array.isArray(curation?.searches) && curation.searches.length > 0 ? curation.searches : Array.isArray(preDecision?.searches) ? preDecision.searches : [];
-  const priority = (match: any) => ['covered', 'same_event_unconfirmed', 'subtitle_unavailable', 'read_failed', 'different_event', 'own_account', 'irrelevant'].indexOf(match.status);
-  const previewMatches = [...matches].sort((a, b) => priority(a) - priority(b)).slice(0, 5);
-  const searchLabel = (search: any) => `${search.query}${search.order === 'pubdate' ? ` · 最新发布第 ${search.page || 1} 页` : ''}`;
-  const status = (value: string) => ({ covered: '已确认同题', subtitle_unavailable: '搜到但无完整字幕',
+  const latest = preDecision || curation;
+  const matches = Array.isArray(latest?.matches) ? [...latest.matches].sort((a, b) => peerMatchPriority(a) - peerMatchPriority(b)) : [];
+  const searches = Array.isArray(latest?.searches) ? latest.searches : [];
+  const previewMatches = matches.slice(0, 5);
+  const searchLabel = (search: any) => `${search.query}${search.order === 'pubdate' ? ` · 最新发布第 ${search.page || 1} 页` : ''}`
+    + (search.previousBvids?.length ? ` · 历史线索 ${search.previousBvids.join('、')} · 搜索结果` : '');
+  const status = (value: string) => ({ covered: '已确认同题', original: '暂未发现同题', needs_review: '待人工核查',
+    rejected: '选材未通过', budget: '名额已满', subtitle_unavailable: '搜到但无完整字幕',
     same_event_unconfirmed: '疑似同题待人工核', read_failed: '读取失败待人工核', different_event: '已排除同题', irrelevant: 'AI判定无关', own_account: '本账号' } as Record<string, string>)[value] || value;
-  const preStatus = preUpload?.status === 'covered' ? '投稿前已确认同题，已暂停投稿' : preUpload?.status === 'original' ? '投稿前已确认暂未发现同题' : preUpload?.status === 'needs_review' ? '投稿前核查待人工复核，投稿已暂停' : '';
+  const checkpoint = preUpload?.checkpoint === 'precision' ? '精切前' : '投稿前';
+  const preStatus = preUpload?.status ? `${checkpoint} · ${status(preUpload.status)}` : '';
   const indexStatus = preUpload?.searchIndexCheckedAt ? `共享近期索引：${preUpload.searchIndexCheckedAt}（15分钟内复用，滚动保留24小时）` : '';
   if (compact) return <section className="inspector-section peer-coverage-quick">
-    <div className="section-heading"><h3>外部同题核查</h3><div className="button-row"><span className="muted">{curation?.status === 'covered' ? '已确认同题，已阻止重复自制' : curation ? status(curation.status) : '尚未检查'}</span><button disabled={!canCheck} onClick={onCheck}>手工检查 B 站同题</button></div></div>
-    <p className="muted">用于确认 B 站是否已有相同事件切片；确认后会展示命中视频和已配置的互动回执，不会自动替代人工审核。</p>
-    {preStatus && <p className="muted">{preStatus}{preUpload?.cached ? '（缓存）' : ''}：{preUpload?.reason}</p>}
-    {indexStatus && <p className="muted">{indexStatus}</p>}
-    {curation?.reason && <p className="muted">最近结果：{curation.reason}</p>}
+    <div className="section-heading"><h3>外部同题核查</h3><div className="button-row"><span className="muted">{preStatus || (curation ? status(curation.status) : '尚未检查')}</span><button disabled={!canCheck} onClick={onCheck}>手工检查 B 站同题</button></div></div>
+    {latest?.status === 'covered' && <p className="muted">{peerSupportSummary(latest.support)}</p>}
+    {latest?.status === 'needs_review' && <p className="muted">{latest.reason}</p>}
     {(curation || preUpload) && <details className="peer-coverage-inline-details"><summary>查看本候选的命中与搜索详情（{matches.length} 条候选）</summary>
+      {indexStatus && <p className="muted">{indexStatus}</p>}
       {matches.length > 0 ? <div className="peer-history-matches">{previewMatches.map((match: any) => <a key={`${match.bvid}-${match.status}`} href={match.url || `https://www.bilibili.com/video/${match.bvid}/`} target="_blank" rel="noreferrer"><span className="mono">{match.bvid}</span> {match.title || '未命名视频'}<small>{status(match.status)}{match.reason ? ` · ${match.reason}` : ''}</small></a>)}</div> : <p className="muted">本候选没有可展开的命中视频；完整搜索与判定记录请打开审核证据查看。</p>}
       {searches.length > 0 && <p className="muted">搜索词：{searches.map((search: any) => `${searchLabel(search)}（${search.bvids?.length || 0} 条）`).join('、')}</p>}
       {onOpenDetails && <button className="link-button" onClick={onOpenDetails}>打开完整审核证据</button>}
     </details>}
   </section>;
   return <section className="inspector-section">
-    <div className="section-heading"><h3>外部同题切片核查</h3><div className="button-row"><span className="muted">{curation?.status === 'covered' ? '已阻止重复自制' : '仅作审核线索，未确认前不会自动替代'}</span><button disabled={!canCheck} onClick={onCheck}>手工检查 B 站同题</button></div></div>
-    {!curation && <p className="muted">尚未执行同题核查。手工触发后会检索 B 站字幕，确认同一事件时记录命中视频并执行已配置的点赞、收藏和转发支持。</p>}
-    {curation?.reason && <p className="muted">{curation.reason}</p>}
-    {curation?.support && <p className="muted">互动回执：<span className="mono">{JSON.stringify(curation.support)}</span></p>}
-    {preStatus && <p className="muted">投稿前自动门禁：{preStatus}{preUpload?.cached ? '（缓存）' : ''}。{preUpload?.reason}</p>}
+    <div className="section-heading"><h3>外部同题切片核查</h3><div className="button-row"><span className="muted">{preStatus || (curation ? status(curation.status) : '尚未检查')}</span><button disabled={!canCheck} onClick={onCheck}>手工检查 B 站同题</button></div></div>
+    {!latest && <p className="muted">手工检查会比对 B 站字幕，确认同题时记录命中视频，并按配置点赞、收藏和转发。</p>}
+    {latest?.reason && <p className="muted">{preUpload?.cached ? '缓存命中 · ' : ''}{latest.reason}</p>}
+    {latest?.status === 'covered' && <p className="muted">{peerSupportSummary(latest.support)}</p>}
     {indexStatus && <p className="muted">{indexStatus}</p>}
-    {preUpload?.decision?.support && <p className="muted">投稿前互动回执：<span className="mono">{JSON.stringify(preUpload.decision.support)}</span></p>}
+    {preDecision && curation && <details><summary>选材时的同题核查</summary>
+      <p>{curation.reason}</p>
+      {curation.status === 'covered' && <p>{peerSupportSummary(curation.support)}</p>}
+      {curation.matches?.map((row: any) => <p key={row.bvid}><a href={`https://www.bilibili.com/video/${row.bvid}/`} target="_blank" rel="noreferrer">{row.bvid} · {row.title}</a> · {status(row.status)}</p>)}
+    </details>}
     {matches.length ? <div className="form-stack">{matches.map((match: any) => <div key={`${match.bvid}-${match.status}`}>
       <a href={match.url || `https://www.bilibili.com/video/${match.bvid}/`} target="_blank" rel="noreferrer">{match.bvid} · {match.title || '未命名视频'}</a>
       <small>{status(match.status)}{match.reason ? ` · ${match.reason}` : ''}</small>

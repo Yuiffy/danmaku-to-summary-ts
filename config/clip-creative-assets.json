@@ -4,6 +4,23 @@
   "maxIrasutoyaPerVideo": 20,
   "assets": [
     {
+      "id": "mixkit_hand_one",
+      "kind": "sticker",
+      "animation": "green_hand",
+      "label": "真人大手 · 竖起食指",
+      "tags": ["贴纸", "动态", "真人手", "大手", "手指", "指向", "一个", "第一", "只有一", "点按", "划重点"],
+      "usage": "真人手伸入、食指比一、轻点后收回。用在明确计数或强调一个重点的笑点。手腕固定在底边，放在画面左右空位，勿挡脸或关键操作。",
+      "file": "mixkit-hand-28301.mp4",
+      "sampleStart": 16.96,
+      "sampleSeconds": 2.60,
+      "sourceUrl": "https://mixkit.co/free-stock-video/making-different-specific-movements-on-a-green-background-28301/",
+      "downloadUrl": "https://assets.mixkit.co/videos/28301/28301-720.mp4",
+      "license": "Mixkit Stock Video Free License",
+      "licenseUrl": "https://mixkit.co/license/",
+      "creator": "Mixkit",
+      "sha256": "608c2d1c5db496017f72f4f2475d802a55b2cd3d7b993b34708d681378f73b4b"
+    },
+    {
       "id": "sitcom_laugh",
       "family": "laughter",
       "intensity": "light",
@@ -19,7 +36,13 @@
       "sha256": "444cad82636ee0f1c7a6e35ce7f330c64e5fb26851786ca9ebf8a88abb5057c8",
       "sampleStart": 7.5,
       "sampleSeconds": 2.6,
-      "gainDb": -2
+      "gainDb": -2,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "小观众席"
+      ]
     },
     {
       "id": "sitcom_laugh_chuckle",
@@ -37,7 +60,13 @@
       "sha256": "444cad82636ee0f1c7a6e35ce7f330c64e5fb26851786ca9ebf8a88abb5057c8",
       "sampleStart": 15.15,
       "sampleSeconds": 2.8,
-      "gainDb": -2
+      "gainDb": -2,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "轻笑"
+      ]
     },
     {
       "id": "sitcom_laugh_warm",
@@ -55,7 +84,13 @@
       "sha256": "444cad82636ee0f1c7a6e35ce7f330c64e5fb26851786ca9ebf8a88abb5057c8",
       "sampleStart": 35.75,
       "sampleSeconds": 3.25,
-      "gainDb": -2
+      "gainDb": -2,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "起伏"
+      ]
     },
     {
       "id": "sitcom_laugh_applause",
@@ -73,7 +108,13 @@
       "sha256": "9b8129273534e3199a48360c462b3a33a903f2328051b2cda6689b698475a53f",
       "sampleStart": 0.25,
       "sampleSeconds": 3.6,
-      "gainDb": -2
+      "gainDb": -2,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "掌声"
+      ]
     },
     {
       "id": "irasutoya_ase",
@@ -86,7 +127,12 @@
       "license": "irasutoya-terms",
       "licenseUrl": "https://www.irasutoya.com/p/terms.html",
       "creator": "みふねたかし / いらすとや",
-      "sha256": "2c8aaaced22c05564b9a17f73ca14c0d1dad702c94bf6bbe1d0a5d795c3f1b3b"
+      "sha256": "2c8aaaced22c05564b9a17f73ca14c0d1dad702c94bf6bbe1d0a5d795c3f1b3b",
+      "tags": [
+        "贴纸",
+        "紧张",
+        "尴尬"
+      ]
     },
     {
       "id": "irasutoya_laugh_woman",
@@ -99,7 +145,12 @@
       "license": "irasutoya-terms",
       "licenseUrl": "https://www.irasutoya.com/p/terms.html",
       "creator": "みふねたかし / いらすとや",
-      "sha256": "9b280f0b223d32a614bed6e83b6a76f0a1981de5aa850c5925223a08e7954fda"
+      "sha256": "9b280f0b223d32a614bed6e83b6a76f0a1981de5aa850c5925223a08e7954fda",
+      "tags": [
+        "贴纸",
+        "偷笑",
+        "自嘲"
+      ]
     },
     {
       "id": "irasutoya_drink",
@@ -112,7 +163,12 @@
       "license": "irasutoya-terms",
       "licenseUrl": "https://www.irasutoya.com/p/terms.html",
       "creator": "みふねたかし / いらすとや",
-      "sha256": "a783e93ed245f05191b8ad23dd019a10e6492470fe7012c4c0ee195c4da458f5"
+      "sha256": "a783e93ed245f05191b8ad23dd019a10e6492470fe7012c4c0ee195c4da458f5",
+      "tags": [
+        "贴纸",
+        "补给",
+        "饮料"
+      ]
     },
     {
       "id": "irasutoya_dizzy",
@@ -125,7 +181,12 @@
       "license": "irasutoya-terms",
       "licenseUrl": "https://www.irasutoya.com/p/terms.html",
       "creator": "みふねたかし / いらすとや",
-      "sha256": "3dd992a3d29a8fcc183b34cd0ad506e372aae4d3308eff15fcae7a09b881567d"
+      "sha256": "3dd992a3d29a8fcc183b34cd0ad506e372aae4d3308eff15fcae7a09b881567d",
+      "tags": [
+        "贴纸",
+        "眩晕",
+        "转圈"
+      ]
     },
     {
       "id": "audience_laugh",
@@ -141,7 +202,1516 @@
       "sha256": "0ae91ab28babfdea92bb4631880d1bac99bfca63ef0661397dc6e3692d2c603b",
       "sampleStart": 2,
       "sampleSeconds": 1.8,
-      "gainDb": -14
+      "gainDb": -14,
+      "family": "laughter",
+      "intensity": "medium",
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "观众"
+      ]
+    },
+    {
+      "id": "fluent_thinking_face",
+      "kind": "sticker",
+      "label": "思考",
+      "usage": "推理卡住、重新审视规则时短显",
+      "file": "thinking_face.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Thinking%20face/3D/thinking_face_3d.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Thinking%20face/3D/thinking_face_3d.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "cd29da5c3886e1e25726d3cf6ff79faa2f0d631b1c0873b115be287d358fc4be",
+      "tags": [
+        "贴纸",
+        "推理",
+        "疑惑"
+      ]
+    },
+    {
+      "id": "fluent_sparkles",
+      "kind": "sticker",
+      "label": "闪闪发光",
+      "tags": ["高光", "天真", "得意", "开窍", "懂了", "星星"],
+      "usage": "在笑脸、反光或物件揭晓的瞬间短促亮起，勿盖住脸或信息。",
+      "file": "fluent-sparkles.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Sparkles/3D/sparkles_3d.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Sparkles/3D/sparkles_3d.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "e4490c9ff74a3fd73a8f99c760d65b6ed51b8a3e4ad28da137fec050b77e1058"
+    },
+    {
+      "id": "fluent_point_left",
+      "kind": "sticker",
+      "label": "向左指的手",
+      "tags": ["手指", "指向", "你看", "看看", "左边", "这里", "就是这个"],
+      "usage": "从道具右侧弹出，指尖朝左。与梗图、手机或重点细节组合，让指尖确实落在被指的物件上。",
+      "file": "fluent-backhand-left.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Backhand%20index%20pointing%20left/Default/3D/backhand_index_pointing_left_3d_default.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Backhand%20index%20pointing%20left/Default/3D/backhand_index_pointing_left_3d_default.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "1675f449d38145e54f2b3ffa8551d2b2a9b98efd64b54547c55471c0ce978f12"
+    },
+    {
+      "id": "fluent_eyes",
+      "kind": "sticker",
+      "label": "围观",
+      "usage": "注意到弹幕细节或偷看结果时贴在视线方向",
+      "file": "eyes.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Eyes/3D/eyes_3d.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Eyes/3D/eyes_3d.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "b3049f399cb0947b423610f5876077efa86bc640fba5cb9d138b149773d4c793",
+      "tags": [
+        "贴纸",
+        "弹幕",
+        "观察"
+      ]
+    },
+    {
+      "id": "fluent_melting_face",
+      "kind": "sticker",
+      "label": "融化",
+      "usage": "自己承认尴尬或无奈时使用，真实苦恼不用",
+      "file": "melting_face.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Melting%20face/3D/melting_face_3d.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Melting%20face/3D/melting_face_3d.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "39967c77e124e7f1e44043b3b98c634b2c09aca01b1cc5b52b7a6b563f7c99d8",
+      "tags": [
+        "贴纸",
+        "尴尬",
+        "无奈"
+      ]
+    },
+    {
+      "id": "fluent_light_bulb",
+      "kind": "sticker",
+      "label": "灵光一闪",
+      "usage": "说出解法或突然想通的瞬间",
+      "file": "light_bulb.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Light%20bulb/3D/light_bulb_3d.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Light%20bulb/3D/light_bulb_3d.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "df7b09aa18301507e6fb8c279df66d9afa465b6fed3e63d2efa84dacebdbbf79",
+      "tags": [
+        "贴纸",
+        "解谜",
+        "顿悟"
+      ]
+    },
+    {
+      "id": "fluent_collision",
+      "kind": "sticker",
+      "label": "爆点",
+      "usage": "操作撞墙或两句话明显冲突时短显，不遮游戏反馈",
+      "file": "collision.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Collision/3D/collision_3d.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Collision/3D/collision_3d.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "124ac1fc19f11512b0370197e6ddbd7b035f193df52c75e569f8e9059b7ccc13",
+      "tags": [
+        "贴纸",
+        "撞墙",
+        "冲突"
+      ]
+    },
+    {
+      "id": "fluent_hourglass_done",
+      "kind": "sticker",
+      "label": "沙漏",
+      "usage": "明确等待或时间耗尽，不能暗示虚假倒计时",
+      "file": "hourglass_done.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Hourglass%20done/3D/hourglass_done_3d.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Hourglass%20done/3D/hourglass_done_3d.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "3b5e903ed916a692cdb7db131d43f6fc6040ea21303809fd1bfc148cf4af531a",
+      "tags": [
+        "贴纸",
+        "等待",
+        "超时"
+      ]
+    },
+    {
+      "id": "fluent_trophy",
+      "kind": "sticker",
+      "label": "奖杯",
+      "usage": "确认通关或完成挑战后短显",
+      "file": "trophy.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Trophy/3D/trophy_3d.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Trophy/3D/trophy_3d.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "7c4a9805f354eb2aec35063a95a4043306efc726324c0d128883f24497857bbc",
+      "tags": [
+        "贴纸",
+        "胜利",
+        "通关"
+      ]
+    },
+    {
+      "id": "fluent_exploding_head",
+      "kind": "sticker",
+      "label": "震惊",
+      "usage": "规则揭晓后本人表现出强烈意外时使用",
+      "file": "exploding_head.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Exploding%20head/3D/exploding_head_3d.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Exploding%20head/3D/exploding_head_3d.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "a915d5b325dbe3130fed54ebaf793777ab88b54c130560f8f3c17ad1af2bcdaf",
+      "tags": [
+        "贴纸",
+        "惊讶",
+        "反转"
+      ]
+    },
+    {
+      "id": "fluent_face_with_peeking_eye",
+      "kind": "sticker",
+      "label": "偷看",
+      "usage": "害怕又好奇、试探性查看结果时使用",
+      "file": "face_with_peeking_eye.png",
+      "sourceUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/assets/Face%20with%20peeking%20eye/3D/face_with_peeking_eye_3d.png",
+      "downloadUrl": "https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/Face%20with%20peeking%20eye/3D/face_with_peeking_eye_3d.png",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/microsoft/fluentui-emoji/blob/main/LICENSE",
+      "creator": "Microsoft Corporation / Fluent Emoji",
+      "sha256": "f20bf09f252c389ba7908f26a2326e4f8a38ec4e58fb9d14bf5efb64191c0251",
+      "tags": [
+        "贴纸",
+        "好奇",
+        "害怕"
+      ]
+    },
+    {
+      "id": "kenney_confirmation_002",
+      "kind": "sound",
+      "label": "确认音",
+      "usage": "解谜成功或回答得到验证，已有游戏提示音时省略",
+      "file": "confirmation_002.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/confirmation_002.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.561,
+      "gainDb": -10,
+      "sha256": "b23339f3fdcd9f54520ca73caa3a9ae93ecfb3675acdaf1468990feb5d55d5fa",
+      "tags": [
+        "音效",
+        "成功",
+        "解谜"
+      ]
+    },
+    {
+      "id": "kenney_error_003",
+      "kind": "sound",
+      "label": "报错音",
+      "usage": "明确误操作或自我纠错，不模拟直播事故",
+      "file": "error_003.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/error_003.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.555,
+      "gainDb": -10,
+      "sha256": "350375a1a4adb8fe6f7b4cd775cdbb9a3015e2473b31a0e6fad9e3b3a1e8a9fd",
+      "tags": [
+        "音效",
+        "失误",
+        "纠错"
+      ]
+    },
+    {
+      "id": "kenney_question_001",
+      "kind": "sound",
+      "label": "疑问音",
+      "usage": "反问后留白，避免覆盖下句起音",
+      "file": "question_001.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/question_001.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.5,
+      "gainDb": -10,
+      "sha256": "3c43a9626843f30727f35d290d88bcf4da61a36cdbbc20c13b18966c597f62b6",
+      "tags": [
+        "音效",
+        "反问",
+        "疑惑"
+      ]
+    },
+    {
+      "id": "kenney_scratch_004",
+      "kind": "sound",
+      "label": "刮擦声",
+      "usage": "突然改口或被自己打断的喜剧停顿",
+      "file": "scratch_004.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/scratch_004.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.346,
+      "gainDb": -10,
+      "sha256": "a9b0e3aff14d785414bdf22294e42bb43e4975c7c30171426aaea217d69328d1",
+      "tags": [
+        "音效",
+        "急停",
+        "改口"
+      ]
+    },
+    {
+      "id": "kenney_switch_001",
+      "kind": "sound",
+      "label": "开关声",
+      "usage": "切换思路或模式时轻点一次",
+      "file": "switch_001.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/switch_001.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.619,
+      "gainDb": -10,
+      "sha256": "56a1dd5278d06b4c47c69d7664482bcb3feeac3027fdd8cb6d0883fda7738eb2",
+      "tags": [
+        "音效",
+        "切换",
+        "转场"
+      ]
+    },
+    {
+      "id": "kenney_maximize_005",
+      "kind": "sound",
+      "label": "展开声",
+      "usage": "新线索随特写出现时使用，避免连续触发",
+      "file": "maximize_005.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/maximize_005.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.528,
+      "gainDb": -10,
+      "sha256": "fc738ef2ccf71848ae43473a85965d480cb86ddc63ad0606fefce73de29f0b8d",
+      "tags": [
+        "音效",
+        "特写",
+        "揭晓"
+      ]
+    },
+    {
+      "id": "laugh_small",
+      "family": "laughter",
+      "intensity": "medium",
+      "kind": "sound",
+      "label": "小群体自然笑",
+      "usage": "突然笑开后自然收住，适合轻松回扣",
+      "file": "fs-138112.mp3",
+      "sourceUrl": "https://freesound.org/people/snakebarney/sounds/138112/",
+      "downloadUrl": "https://cdn.freesound.org/previews/138/138112_1572282-hq.mp3",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "snakebarney / Freesound",
+      "sha256": "e782571b5d06fba33343ff013cbc4218c9b8e5c8f5d8b633f8cb105c31fe51c0",
+      "sampleStart": 0.0,
+      "sampleSeconds": 3.18,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "熟人",
+        "轻松"
+      ]
+    },
+    {
+      "id": "laugh_awkward",
+      "family": "laughter",
+      "intensity": "medium",
+      "kind": "sound",
+      "label": "尴尬起哄",
+      "usage": "带拖长的喔声，只适合轻松冷场",
+      "file": "fs-346682.mp3",
+      "sourceUrl": "https://freesound.org/people/deleted_user_2104797/sounds/346682/",
+      "downloadUrl": "https://cdn.freesound.org/previews/346/346682_2104797-hq.mp3",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "deleted_user_2104797 / Freesound",
+      "sha256": "52043506c70990c32ee2a00b91cfb3ac19be994c90fad45ab2cab553600e98b6",
+      "sampleStart": 0.0,
+      "sampleSeconds": 2.65,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "尴尬",
+        "起哄"
+      ]
+    },
+    {
+      "id": "laugh_bright",
+      "family": "laughter",
+      "intensity": "big",
+      "kind": "sound",
+      "label": "高声群笑",
+      "usage": "强烈笑点后留出充分空档，避免盖住对白",
+      "file": "fs-767470.mp3",
+      "sourceUrl": "https://freesound.org/people/kikorurelas/sounds/767470/",
+      "downloadUrl": "https://cdn.freesound.org/previews/767/767470_6252416-hq.mp3",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "kikorurelas / Freesound",
+      "sha256": "0d1a781a972383c225cc64e316a6e8ea4978bd17d30af0909ebe410db8c150b1",
+      "sampleStart": 8.25,
+      "sampleSeconds": 3.55,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "热闹",
+        "高声"
+      ],
+      "disabled": true,
+      "note": "选段开头已在高声笑，后段混有说话，暂不自动使用"
+    },
+    {
+      "id": "laugh_hall",
+      "family": "laughter",
+      "intensity": "big",
+      "kind": "sound",
+      "label": "礼堂哄笑",
+      "usage": "远场混响明显，留意底噪和口哨",
+      "file": "fs-878722.mp3",
+      "sourceUrl": "https://freesound.org/people/Robo9418/sounds/878722/",
+      "downloadUrl": "https://cdn.freesound.org/previews/878/878722_15176424-hq.mp3",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Robo9418 / Freesound",
+      "sha256": "84557964f6d8519fb464373ad1265777ff551204a923faa29344d357e27e9201",
+      "sampleStart": 0.0,
+      "sampleSeconds": 2.85,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "礼堂",
+        "远场"
+      ]
+    },
+    {
+      "id": "laugh_vintage",
+      "family": "laughter",
+      "intensity": "light",
+      "kind": "sound",
+      "label": "老剧场轻笑",
+      "usage": "克制的短反应，带旧录音底噪",
+      "file": "fs-438400.mp3",
+      "sourceUrl": "https://freesound.org/people/craigsmith/sounds/438400/",
+      "downloadUrl": "https://cdn.freesound.org/previews/438/438400_2524442-hq.mp3",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "craigsmith / Freesound",
+      "sha256": "65b160892d368b20688f72628264fd88d2dbc9633eb5e97d6adcb54930a08e1a",
+      "sampleStart": 5.37,
+      "sampleSeconds": 3.3,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "剧场",
+        "复古",
+        "轻笑"
+      ]
+    },
+    {
+      "id": "laugh_theater",
+      "family": "laughter",
+      "intensity": "big",
+      "kind": "sound",
+      "label": "剧场爆笑",
+      "usage": "强反转后使用，尾部仍有笑声，注意淡出",
+      "file": "fs-438401.mp3",
+      "sourceUrl": "https://freesound.org/people/craigsmith/sounds/438401/",
+      "downloadUrl": "https://cdn.freesound.org/previews/438/438401_2524442-hq.mp3",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "craigsmith / Freesound",
+      "sha256": "7311e75bfb4cead234cfdef3aa4214d0fdde71aae78752994012f7ff828100c6",
+      "sampleStart": 3.32,
+      "sampleSeconds": 3.95,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "群笑",
+        "剧场",
+        "复古",
+        "爆笑"
+      ],
+      "disabled": true,
+      "note": "尾部仍有持续笑声，等待重新选段"
+    },
+    {
+      "id": "laugh_burst",
+      "family": "laughter",
+      "intensity": "big",
+      "kind": "sound",
+      "label": "短促爆笑",
+      "usage": "迅速笑开，尾部有清晰高音，适合明确的强反转",
+      "file": "sitcom-laughter-kinoton.mp3",
+      "sourceUrl": "https://freesound.org/people/Kinoton/sounds/383207/",
+      "downloadUrl": "https://cdn.freesound.org/previews/383/383207_2247456-hq.mp3",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kinoton / Freesound",
+      "sha256": "444cad82636ee0f1c7a6e35ce7f330c64e5fb26851786ca9ebf8a88abb5057c8",
+      "sampleStart": 10.73,
+      "sampleSeconds": 3.46,
+      "gainDb": -2,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "小观众席",
+        "爆笑"
+      ]
+    },
+    {
+      "id": "laugh_ripple",
+      "family": "laughter",
+      "intensity": "light",
+      "kind": "sound",
+      "label": "零星轻笑",
+      "usage": "群笑逐渐变成零星轻笑，适合留白较长的轻松回扣",
+      "file": "sitcom-laughter-kinoton.mp3",
+      "sourceUrl": "https://freesound.org/people/Kinoton/sounds/383207/",
+      "downloadUrl": "https://cdn.freesound.org/previews/383/383207_2247456-hq.mp3",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kinoton / Freesound",
+      "sha256": "444cad82636ee0f1c7a6e35ce7f330c64e5fb26851786ca9ebf8a88abb5057c8",
+      "sampleStart": 19.1,
+      "sampleSeconds": 3.88,
+      "gainDb": -2,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "小观众席",
+        "轻笑"
+      ]
+    },
+    {
+      "id": "laugh_soft",
+      "family": "laughter",
+      "intensity": "light",
+      "kind": "sound",
+      "label": "短促轻笑",
+      "usage": "小群人轻笑自然收尾，适合短停顿",
+      "file": "sitcom-laughter-kinoton.mp3",
+      "sourceUrl": "https://freesound.org/people/Kinoton/sounds/383207/",
+      "downloadUrl": "https://cdn.freesound.org/previews/383/383207_2247456-hq.mp3",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kinoton / Freesound",
+      "sha256": "444cad82636ee0f1c7a6e35ce7f330c64e5fb26851786ca9ebf8a88abb5057c8",
+      "sampleStart": 40.24,
+      "sampleSeconds": 2.55,
+      "gainDb": -2,
+      "tags": [
+        "音效",
+        "罐头笑声",
+        "小观众席",
+        "轻笑"
+      ]
+    },
+    {
+      "id": "ira_bowl0",
+      "kind": "sticker",
+      "label": "牛肉饭（男生）",
+      "usage": "用于吃饭、饿的情景比喻",
+      "file": "ira_bowl0.png",
+      "sourceUrl": "https://www.irasutoya.com/2019/07/blog-post_661.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjxI7jwZvIopC5geZ4s6p8BwZL4F_eAWbhcY3B2VFZyMjfuddRKtc7wJKgXRplu25rRRzIlbvA3i-W4PVl3Pl5QaFSRNez5SeYKTofDK5jxgY9Pyut3UV1wfpd469LgpDbJkyLw1lccs2O_/s800/syokuji_gyudon_man.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "4ce7871ff32fb5bdd621f6331c9673ee8b7331031823c84c9bc03417c88de6a1",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "吃饭",
+        "饿"
+      ]
+    },
+    {
+      "id": "ira_bowl1",
+      "kind": "sticker",
+      "label": "牛肉饭（女生）",
+      "usage": "用于吃饭、饿的情景比喻",
+      "file": "ira_bowl1.png",
+      "sourceUrl": "https://www.irasutoya.com/2019/07/blog-post_661.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjkAU8lc8B9ITBd1_PxzSlqjd0C92gaWPNVN6ekaGTzwRqmFSwlSNSgGgUESDRhUfMmSU6W82I3k4puVRpUakSmJJ2i2-sNVaB07RmAGcJO8EKFpjxW30Z0WDvWdxxBqbQ5fLzTOYvL0y8o/s800/syokuji_gyudon_woman.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "e4aec8bf63ee392844bdf2d6774aae9acb43c19150b9b48dcb75f4ed5ac49619",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "吃饭",
+        "饿"
+      ]
+    },
+    {
+      "id": "ira_clown0",
+      "kind": "sticker",
+      "label": "哭泣小丑",
+      "usage": "用于自嘲、小丑、破防的情景比喻",
+      "file": "ira_clown0.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/09/blog-post_460.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjl2DTKi2OzRFNuqTmLJFQWOH23S4tKBk4VsPxsN2EnRT_Z_5q1CGriCgzOzLuqpIWQ-_YhTl5wYOLBYF8pQeJ2Imz9O6IEyEGmZLTT7B62IkwLx2iIm-STY2lJmKF4HMBh5yXEcD2MRNgW/s800/pierrot_cry.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "10c57a67624e8884fd402889f11f2a9aea163e66c8f7cac8ad45481b198c444a",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "自嘲",
+        "小丑",
+        "破防"
+      ]
+    },
+    {
+      "id": "ira_congrats0",
+      "kind": "sticker",
+      "label": "祝贺（双人）",
+      "usage": "用于祝福、恭喜、庆祝的情景比喻",
+      "file": "ira_congrats0.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/06/blog-post_62.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEifSC82CQPUiFkNrHZ0icQpkoJ4TAQKgn9eoeyakwaiXtrP9pxdlspBbgvjBWImWnY5ZcBc0XKtA1WpnYqv614GaDVcC2P43jzOj5XjuPDmviXDp2KFUfIunQQwkM2nrrzjjpFD-yjcWy4/s800/seikou_syukufuku_woman.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "627059153126ad47dc82e7035dec73e2881964bb8088a7117c5fb3ea463ed368",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "祝福",
+        "恭喜",
+        "庆祝"
+      ]
+    },
+    {
+      "id": "ira_congrats1",
+      "kind": "sticker",
+      "label": "祝贺（单人）",
+      "usage": "用于祝福、恭喜、庆祝的情景比喻",
+      "file": "ira_congrats1.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/06/blog-post_62.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgZbPBzX_KgjednpQEYk4KFGzaWO53_4r4m1aN7noBQCJ-0A7oQ2ScCGGQN5Y1RYlMrNwEG8MwsNdNbJQ0P9e8mja6BRNetFp3T32mkYms3wdUCCHEjyxeZVOeqv5yGkrdimsdSXypowP0/s800/seikou_syukufuku_woman_solo.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "97ca32f4d48c06d06614bfcfea1e70f4095da53ec7c72b25f3490d6ed709d7e0",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "祝福",
+        "恭喜",
+        "庆祝"
+      ]
+    },
+    {
+      "id": "ira_date0",
+      "kind": "sticker",
+      "label": "日程告急",
+      "usage": "用于赶工、倒计时、迟到的情景比喻",
+      "file": "ira_date0.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/01/blog-post_24.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjBI5hRLA3el0zCBENx40hk4ELzu8Rn4UnSy1bPHFgCeuv0G49bSv7PEIGgAPFHL3bKgjwVeZZV8qeuI9IScx6dBBu9oCvQHcMW3epmivj_9f7XAY1XFZ0dhWSIaUNWtNOfS_6cbmOaIF0/s800/calender_shock_woman.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "4ab312922008e6b06ef8eaff65539efa190081f7131af6b56caa4274359b9451",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "赶工",
+        "倒计时",
+        "迟到"
+      ]
+    },
+    {
+      "id": "ira_discover0",
+      "kind": "sticker",
+      "label": "意外发现",
+      "usage": "用于恍然大悟、发现、震惊的情景比喻",
+      "file": "ira_discover0.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/12/blog-post_63.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgA90tZp0DKk7a67QpvNiRsj5J058VM7yAnAJ7ACgaEatHeOAQHDh-UkD0BvYIpRTS8MXNsMJQpPjjWZeHal6gP0Ci2e352HY042RLwM8Uct_v5sexSYgp8f8rg8VvhRKVHadTR0pMTCT8/s800/hakken_boy_girl.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "89bcaf7aae4819a46896ca3afd01b05e874febf1ec23b4551be9bab407cd860b",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "恍然大悟",
+        "发现",
+        "震惊"
+      ]
+    },
+    {
+      "id": "ira_dog0",
+      "kind": "sticker",
+      "label": "和狗睡觉",
+      "usage": "用于宠物、休息的情景比喻",
+      "file": "ira_dog0.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/12/blog-post_18.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEh5wgLihpBgW-N4WTlXiPH4-Zd22_sHIEols5fXExnU9hU8j2EIEI4Bdo2zqMC7MT-nrOgmYupab8_DQ2rpxIdt4X7SqVvaVj9gq6_PgOIKthzrt3-YbCiuCMM1262so2O6d4aeubYLSGCH/s800/pet_inu_sleep.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "2f66d647600f2682cb3c582f5bfac15e3032cda53998f91f38b1c816173ddb1f",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "宠物",
+        "休息"
+      ]
+    },
+    {
+      "id": "ira_envy0",
+      "kind": "sticker",
+      "label": "暗自嫉妒（双人）",
+      "usage": "用于眼红、嫉妒、酸了的情景比喻",
+      "file": "ira_envy0.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/12/blog-post_480.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEismozRSL6gZcK35PVNCI_QjaUW6Bu-ihH70qCRtM0YPtihUK8brjn3do6YE3yz2FIhQ7fD41xgbidJDZunkBj69VVuYfiP3KJlMHfnR2PheTD3H5yHs_D4TpTVmT3loroRDIr7mZJtu5o/s800/seikou_shitto_woman.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "e2a92d36f6e4e4ce6fb8b1a8fc5e977b2c06a127e854936ee5425a716ee25054",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "眼红",
+        "嫉妒",
+        "酸了"
+      ]
+    },
+    {
+      "id": "ira_envy1",
+      "kind": "sticker",
+      "label": "暗自嫉妒（单人）",
+      "usage": "用于眼红、嫉妒、酸了的情景比喻",
+      "file": "ira_envy1.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/12/blog-post_480.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhxDlBmD0dnVpCmif4gfQd8jBRfXa4YSHBPzaLykuUcUCgJfnkCmFmxM7lTxMxMWdvPblx4wn_E8BovR_gwHZUoIhOE6ZQjG-8li570LPcoNjy-iOLAfZI18shvcdCadphyphenhyphenQANOGccPp2g/s800/seikou_shitto_woman_solo.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "a1213f65cf6848e095e52ef6612e29951a711c9845511b28e4125a28c1458536",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "眼红",
+        "嫉妒",
+        "酸了"
+      ]
+    },
+    {
+      "id": "ira_eyesleep0",
+      "kind": "sticker",
+      "label": "睁眼睡觉",
+      "usage": "用于困、睡觉、摸鱼的情景比喻",
+      "file": "ira_eyesleep0.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/08/blog-post_443.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjAmvXqWThb-RJwPVRRRRjcJLuWRatP6PTq-vfJYY6tvrW_ItUGq1enFbqZAV0Su-SwdxTwbjl9teJQX6r6_fSDCezvMTRAfPI0bx0S6yQl-zTd7RzY6GJWrcqOrMFVmmQ9aue2NsZzgPyZ/s800/sleep_eye_open_woman.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "c7fe6ce79a60200b6935245b6f61457a3d89b439ca5d8bac49cfe64e3f0d3879",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "困",
+        "睡觉",
+        "摸鱼"
+      ]
+    },
+    {
+      "id": "ira_fight0",
+      "kind": "sticker",
+      "label": "街机对战",
+      "usage": "用于联动、对战、游戏的情景比喻",
+      "file": "ira_fight0.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/04/blog-post_132.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjALKlc2NuzG_b4jdHsUe2EMOsTSK59gf7t-vmH-5RYbqcppf1izuVIOxJazxBOdUuouoG42NRJppZ1BEKsXGZMhF1us3gm5sDtzVwBYxPPA1uRWlPY6YnVINKmIwMul8yjMhiStnxS7Uc/s800/game_kyoutai_taisen.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "549bad117fd93064d6faf472cbc3b3ea1c5a1f5722863f70af0a6fd615f75844",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "联动",
+        "对战",
+        "游戏"
+      ]
+    },
+    {
+      "id": "ira_future0",
+      "kind": "sticker",
+      "label": "思考未来",
+      "usage": "用于未来、打算、计划的情景比喻",
+      "file": "ira_future0.png",
+      "sourceUrl": "https://www.irasutoya.com/2016/09/blog-post_381.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEg8oAgOcdZkxHZrh0Abf6kO7YkBRGdzDcXh6M4H7cMAJuKZU-BzVkf7Jh-IdVulni1daoajFIa9-Wh-hEDIHNRQyzKA6M2M_8thvTxKvlf_lPzWyQc6-DKYrkZZXPZc-h4gvfBax7fkLqVz/s800/pose_syourai_woman.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "ac82ce5bb90790c88b9bb9cf3d7bbb9f6d39f78f5f52398588fde1f6673cf51d",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "未来",
+        "打算",
+        "计划"
+      ]
+    },
+    {
+      "id": "ira_grin0",
+      "kind": "sticker",
+      "label": "忍俊不禁（强度1/5）",
+      "usage": "用于开心、憋笑的情景比喻，很轻",
+      "file": "ira_grin0.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/02/5_23.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhLqhSv16cyrsdUxZrBNrSR2RCEncN6Wp_bLd5_7jcavw6YfuS_n_2DNf-x9h3gyI8YE_DlstW53-1X0ox-7s09dy2SnqB_sb4tclXfliT-n2UehqVLVJa-sfzg83KtGygP76YnG3OhwGj-/s800/face_4smile_woman1.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "8ace3e069d7acf473f90a09c71fd0e957b1bbd5ef2bcaeb192ff344465d923d5",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "开心",
+        "憋笑"
+      ]
+    },
+    {
+      "id": "ira_grin1",
+      "kind": "sticker",
+      "label": "忍俊不禁（强度2/5）",
+      "usage": "用于开心、憋笑的情景比喻，轻微",
+      "file": "ira_grin1.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/02/5_23.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjkqwWD0LjVgWMC3FDIKhYCtrSygp84Cv3g_6Vh31OwyY7s5orwjlLB4yiLjOk3MHHa-v65I0jicaCgWghcZyUgOd9M2j6rmiFPva-JG9Sj7qL1avhyphenhyphenhIsjJo1ur9M_lrn8s9JRVEs2qMB5/s800/face_smile_woman2.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "8eda409736cd8d1d7bfdd830af7dece0b33dfa766efa558e3778a53da254722d",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "开心",
+        "憋笑"
+      ]
+    },
+    {
+      "id": "ira_grin2",
+      "kind": "sticker",
+      "label": "忍俊不禁（强度3/5）",
+      "usage": "用于开心、憋笑的情景比喻，中等",
+      "file": "ira_grin2.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/02/5_23.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjIoI4_Er12cZVdjC2EFAjHYAS8JOUsJY23uPz069zaDjjhqUQQYcoAhNEWEdSZ3ZDxZWEO9eY_7lw-MYtu5JcXD0OjHsvzVwZYtsKfOp26HFzLJE3ll2OPR3qFtgvjg5Yx8emedIQ22DEg/s800/face_smile_woman3.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "f650e7be0abcf377034365cf4b4c7ae088b28b7b90657c8b949c49dc95bd1bf5",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "开心",
+        "憋笑"
+      ]
+    },
+    {
+      "id": "ira_grin3",
+      "kind": "sticker",
+      "label": "忍俊不禁（强度4/5）",
+      "usage": "用于开心、憋笑的情景比喻，强烈",
+      "file": "ira_grin3.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/02/5_23.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEiPPDde_59jmOm49ynT1scGbsqejmS4pg6I7g6_yGSLe7Gu7MgRqLURZZrC2NdoDpH8gz1Z-DPhUb4IvoAqk9JkWdg8UdZINM-unep1PYlje1DL4iJCH7AJGPhvxKtv1bjvuyxf2LvSjzLR/s800/face_smile_woman4.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "0d2d97c3332bb87be65a1b3a3aa048d80b59d8d546ef6877476d129de7827ffe",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "开心",
+        "憋笑"
+      ]
+    },
+    {
+      "id": "ira_grin4",
+      "kind": "sticker",
+      "label": "忍俊不禁（强度5/5）",
+      "usage": "用于开心、憋笑的情景比喻，极强",
+      "file": "ira_grin4.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/02/5_23.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgaRc9iuFtQT_XtwOL6naEunDRedvVWVSPpiGg4Ma-9AKONAMPuYHhqci7faJmPm6Svir_j8_Txf3kAjRAaDDTJy-kz1MOuWB-cQEiyMLHssAxZ8ysODV54oHVI_9foFOMAsvwQ32DaS_vu/s800/face_smile_woman5.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "a7aece1144a128d32f293af800d4a80cb719b7a28dd9ffe78a5053bd1c787bab",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "开心",
+        "憋笑"
+      ]
+    },
+    {
+      "id": "ira_happy0",
+      "kind": "sticker",
+      "label": "举手欢呼",
+      "usage": "用于开心、胜利、通关的情景比喻",
+      "file": "ira_happy0.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/12/blog-post_833.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhWs7h9TMaX9-PKqp6c0ftEy435E-zYLYpDaUoqGeoh0aOzB0T7stgTxvby1teYWboek9JMK8JbsRvop5Sjk8Q-a7AL1G2yLJjiR9DqkCEJuIILSgjrOB7vNkLRj3IFTU2pGsnkZ0iifOY/s800/seikou_banzai_woman.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "99dd1d62c013524026bdd013c941022b0c264e7b50acf5e9410c5db17f388f4d",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "开心",
+        "胜利",
+        "通关"
+      ]
+    },
+    {
+      "id": "ira_laugh0",
+      "kind": "sticker",
+      "label": "大笑女生",
+      "usage": "用于爆笑、绷不住的情景比喻",
+      "file": "ira_laugh0.png",
+      "sourceUrl": "https://www.irasutoya.com/2014/09/blog-post_798.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEg6qCl2_oHDej3MFg1XC3kKQmEbnI4At-EcnT5BT6mMz2niPQa2yVilS8Wo_4DMOGKQ0y_UHMVIX82JyRjXODZeMN_PXbCvJGWNApcNiIDYEblVvFaI_S40Rplsxt8_p03YxUNfz241-XE/s800/oowarai_woman.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "021b6fef3b2f5c80d3e1f1584fcfc1f7a4f09cc12ed90365d5bc1295da6abb3d",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "爆笑",
+        "绷不住"
+      ]
+    },
+    {
+      "id": "ira_laughman0",
+      "kind": "sticker",
+      "label": "大笑男生",
+      "usage": "用于大笑、笑场的情景比喻",
+      "file": "ira_laughman0.png",
+      "sourceUrl": "https://www.irasutoya.com/2014/09/blog-post_982.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgUeXIuIt9Ox2yi4eoVXReD6vCOWTAgIJcGtq210o_YWif25wb-bkxuO3oCQWJroJ0DQwzPKrJ0HWA6TL-ZfJvmbluUKS8eCw71uUqeA4OZlVj6pPsnrPJWt3juZAh2Ri_MvwLU73Lq7YA/s800/oowarai_man.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "ed2acc8c8af6e3e030dfab73268c2f7d22e956afa674e7de8172a94a66db8ad0",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "大笑",
+        "笑场"
+      ]
+    },
+    {
+      "id": "ira_mad0",
+      "kind": "sticker",
+      "label": "气鼓鼓（强度1/5）",
+      "usage": "用于生气、发火、急了的情景比喻，很轻",
+      "file": "ira_mad0.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/02/5_57.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEigfS2eZmtRb6pxKiofrbz3cdhEHR0wktdAYr-QPEKFsj9Uqrjz3dxM9j1m939JYmV2zv-n7fwIeb6h-QBub1AE8Su7wfB7Fx0fW-L6tM-d4LF4a8lTWZmGxo0-DIg-5wwLP2IxM6jcGOBl/s800/face_angry_woman1.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "c4ded783b74acfc0d2c75e52d4eee6d7dc0ac44613c83e2a1fd430b3d912b703",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "生气",
+        "发火",
+        "急了"
+      ]
+    },
+    {
+      "id": "ira_mad1",
+      "kind": "sticker",
+      "label": "气鼓鼓（强度2/5）",
+      "usage": "用于生气、发火、急了的情景比喻，轻微",
+      "file": "ira_mad1.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/02/5_57.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEi_hb1aZgY4ENKQLCB_vElOrufKEEvMA3jHPa7aHZ9E9GAxRS_U6myRIz0bnKr7ufqCwE3cv2O-dhfY3ZUgNbIX942Bbz8lgiRqX_mPNzXy78YRJgxUiJlMHjertfoWAVcddpO82lig1Ep3/s800/face_angry_woman2.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "19950c2193daf6e3b599528c09f16863fd0b4c2b8b7649c455dce165f2354e12",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "生气",
+        "发火",
+        "急了"
+      ]
+    },
+    {
+      "id": "ira_mad2",
+      "kind": "sticker",
+      "label": "气鼓鼓（强度3/5）",
+      "usage": "用于生气、发火、急了的情景比喻，中等",
+      "file": "ira_mad2.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/02/5_57.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhrbMphOm-T3y3U_YjYEgwXJFub47JvS9eKiXjCTnGKzvKBE2xH6bYZbj4m15OUux3kcphcYs3Poa_lBLQ_iQMNyhmSTUOanXT4F4h73TNxUkjPo_DbC6YpOm3BdmxWtDU4Tpqwdv1s37J2/s800/face_angry_woman3.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "1ec8d2abe910d0c7532b19a35e1cc8b95ec0f04d644af52131529d3ab30c749d",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "生气",
+        "发火",
+        "急了"
+      ]
+    },
+    {
+      "id": "ira_mad3",
+      "kind": "sticker",
+      "label": "气鼓鼓（强度4/5）",
+      "usage": "用于生气、发火、急了的情景比喻，强烈",
+      "file": "ira_mad3.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/02/5_57.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEibfuJ-8JcRu93EVD4dZnnLISmGXlBfKHSEC08Drp_nIz5hGHb2_XoImmxoZtzlUAHWEiIMBArLgHfHUIvGY4JAuYLP8rnisBbJOZibySqh5o_PHfi-0RQFkzq4p3tOrtseEPwy1XVDLQ4E/s800/face_angry_woman4.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "4dd75ddb1ff974108227935737e91ee3f69d272efd18c916312ac5ba73e35994",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "生气",
+        "发火",
+        "急了"
+      ]
+    },
+    {
+      "id": "ira_mad4",
+      "kind": "sticker",
+      "label": "气鼓鼓（强度5/5）",
+      "usage": "用于生气、发火、急了的情景比喻，极强",
+      "file": "ira_mad4.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/02/5_57.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjDlDicqtaVmvJmEHMXv4yYaH74nrusiDT4nfnbA03-Lnv_VI-Rz-ukqme8hEGmiJzukEfyjBs0Ah7Px0_3jiTIUvzXRDN8m3n8KaaOeFxIbtPn67j2CRI9xUMxPOHaHiVn6iCrv7p07naD/s800/face_angry_woman5.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "1272ed77fe916a75721e6acfc127425a8e677803fde1b689395d32e0fb370a06",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "生气",
+        "发火",
+        "急了"
+      ]
+    },
+    {
+      "id": "ira_otter0",
+      "kind": "sticker",
+      "label": "牵手海獭",
+      "usage": "用于贴贴、睡觉、晚安的情景比喻",
+      "file": "ira_otter0.png",
+      "sourceUrl": "https://www.irasutoya.com/2015/08/blog-post_444.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjIbYFzanFEG033Woe1rnovlcJC8D1LAEHpJYCv4AuM699vqQSANMwcG4GaIQxlsTmcUHYMw_QRJxPHqsfENTGtlwHV9Rb3pR76xWSEsyvMpt237fihHiQ_Zt0knmdLbgO50QSwvHTYN5s/s800/animal_rakko_tewotsunagu.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "63e34f8c0444fc8fef757fe04559ad36c166dd11e7cff59515d3a8e7d318087d",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "贴贴",
+        "睡觉",
+        "晚安"
+      ]
+    },
+    {
+      "id": "ira_pay0",
+      "kind": "sticker",
+      "label": "氪金上头",
+      "usage": "用于抽卡、氪金、游戏的情景比喻",
+      "file": "ira_pay0.png",
+      "sourceUrl": "https://www.irasutoya.com/2014/12/blog-post_555.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjKQ-MSBMMDKCbr8_V1hHj8F1eLYJZHDbj4x3hnIxYYjziUBWM_sJpavZGUxiQ1Mxmfwqia-a7TEFUw0CZyNSbpqX6v8o0sJaJPsRF5ZpbZb-v4NPRLhoagTTSzoNrVNY5m6aygBzIXdjLN/s800/game_kakin.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "ddf6adb9a620974c09e89277b04a8931c022cf72e184c487ae4e2b698b4e079c",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "抽卡",
+        "氪金",
+        "游戏"
+      ]
+    },
+    {
+      "id": "ira_pig0",
+      "kind": "sticker",
+      "label": "震惊小猪",
+      "usage": "用于震惊、惊讶、离谱的情景比喻",
+      "file": "ira_pig0.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/01/blog-post_692.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjfmwdRyQ0ubVKoCiQwNztTJN5S0-is1e3-qCTWg48sD94Un6ZnPKqpwcCf1ysMff903LVgdR8Mrw2LrW2atvsyiL1gLYNjQ5IZ0FqanzKVmf8ZnZA2ZG1VqeC8b3B5627Re03e-CRo0x4Z/s800/animal_buta_shock.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "f4b93994cef0b8a6af3f6ed44f2368d95396a6f3037835e0b558a83050ced5de",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "震惊",
+        "惊讶",
+        "离谱"
+      ]
+    },
+    {
+      "id": "ira_rage0",
+      "kind": "sticker",
+      "label": "暴怒",
+      "usage": "用于破防、暴怒的情景比喻",
+      "file": "ira_rage0.png",
+      "sourceUrl": "https://www.irasutoya.com/2016/08/blog-post_967.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjHP6Z99Wq0Hf3Ii9NZk1tUIlGBQKW7fKhHjtlIM9lUmiU_XIwwBCW_IRu91RKhlhBE0qMKWiNUq8ISkpgdER-nzCs8YEtseVITZD6V0B9f9kJ4OUtHzWVCiXpFrZ3QEjpAWzsVr9eEi8pQ/s800/pose_sugoi_okoru_man.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "ee51071d5496dac62c36e878fedbea20e24d61c3b7042b6cc9e9c318c2941323",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "破防",
+        "暴怒"
+      ]
+    },
+    {
+      "id": "ira_rumor0",
+      "kind": "sticker",
+      "label": "听到传闻",
+      "usage": "用于吃瓜、八卦、传闻的情景比喻",
+      "file": "ira_rumor0.png",
+      "sourceUrl": "https://www.irasutoya.com/2017/05/blog-post_115.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjWtj9gyqC-Z4PxIoU_5Gx6DvRlmUsn7E2UgSKWom3oFrhaTr34_gIJVnNPskP3nmjjohxErKKk7gEu2Si_nU-SjAlkCArrdWKcH5omm-CJ8uSeVwSbN8DvCjsbYdSgey2eihHiOSzhTnm8/s800/fake_news_bikkuri.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "b36e065ba30d58317ef1e7527379161891cbcf5c86a8f4bcbff594def46cb1a7",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "吃瓜",
+        "八卦",
+        "传闻"
+      ]
+    },
+    {
+      "id": "ira_snacks0",
+      "kind": "sticker",
+      "label": "偷吃零食",
+      "usage": "用于上班、摸鱼、零食的情景比喻",
+      "file": "ira_snacks0.png",
+      "sourceUrl": "https://www.irasutoya.com/2015/10/blog-post_675.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEiVW5k2tMmxcSZN5BtPRMWBjrusHIRj_HRDX0Jkwhj87KZ1DkT32t5e2H2ruThJXeXvV1K4EUOjctYWCOYzr1gkcMktWMWGhgmKSXdJQP5yU3CTO8gtByCg4J3jvDjyYqOU5p59S0nP_KA/s800/kaisya_snack_man.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "1b2a69bf3863692976eefc08085aac08e7e8150f1c75aaacaa8c76f969d259d3",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "上班",
+        "摸鱼",
+        "零食"
+      ]
+    },
+    {
+      "id": "ira_think0",
+      "kind": "sticker",
+      "label": "沉思",
+      "usage": "用于推理、思考、解谜的情景比喻",
+      "file": "ira_think0.png",
+      "sourceUrl": "https://www.irasutoya.com/2014/02/blog-post_28.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgcuypX2JbyiD4JVxLKSb-wEau7GHS1WjK4ITmIk2QYGzwwRhYGidjl1FWbb6OeBRYS2bJEQEDxjnMvsGuB895DBHn9bb_2L5BfBTnNRkkO2TTWu94h7TAHYt38pX2pwnBRfg9Npy9EUySq/s800/kangaeruhito.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "e37b9b6c286e3cae9e4bbfc3117bcd8bc1baa7ea935f9ad181c532fb4a4eda7d",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "推理",
+        "思考",
+        "解谜"
+      ]
+    },
+    {
+      "id": "ira_vr0",
+      "kind": "sticker",
+      "label": "体验VR（手柄）",
+      "usage": "用于游戏、虚拟现实的情景比喻",
+      "file": "ira_vr0.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/09/vr.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEj0kJmW-3cQ72cBYW9srCKizgp0WE_GCov0cxdNGybqKHCe_77Xx_h26jRrM4nxPPPAifH02Y107kllOhyMb_MAeN4wSb4lz3m_K2EyNlZqtWy1tzX0MPZGkkCJ8C3V773pqmN8L9zed95I/s800/vr_game_pad_woman.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "3b4dbb101efcc8872864bf5a282696b6827e154c59fcd6cb402a1bab2bd1ce8d",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "游戏",
+        "虚拟现实"
+      ]
+    },
+    {
+      "id": "ira_vr1",
+      "kind": "sticker",
+      "label": "体验VR（体感）",
+      "usage": "用于游戏、虚拟现实的情景比喻",
+      "file": "ira_vr1.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/09/vr.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhmBf8TDI7mdbVQn7kXdozmMTMH9_Pveg6OYr7MnhdPS9Mp6BVJc8vYswBjGhIdnMEx5cEAf5SL6Jgqk1jEzY_C60Kq5nC8KNhqt0cGF1cPs8EzoX4-av4IeobWBHDhrfqC30aSk-8U3lBK/s800/vr_game_motion_woman.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "3aa1d7612342ffc8a348157280ac628d0e99ce7fff49723b0dd338c24672a605",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "游戏",
+        "虚拟现实"
+      ]
+    },
+    {
+      "id": "ira_worry0",
+      "kind": "sticker",
+      "label": "一脸为难（强度1/5）",
+      "usage": "用于困惑、尴尬、无奈的情景比喻，很轻",
+      "file": "ira_worry0.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/09/5_10.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjvOMvJ0CdQn1-P7ywsHskvtQeJJL5HMQZFuSTLroStujq7YvLfLIY8mlREBsJJFFg51yjyhEPtvfsXf0Pnfk5pz_E-kb49dDJp6ozH8PY6yDEpct7FBPdY1pgmwIcDtGYXySnmSqwMj6_H/s800/necchusyou_face_girl1.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "c88e9e63e2e29b4b6d8adc7eac64246d667f9f03814f246ea5dd596073c7108a",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "困惑",
+        "尴尬",
+        "无奈"
+      ]
+    },
+    {
+      "id": "ira_worry1",
+      "kind": "sticker",
+      "label": "一脸为难（强度2/5）",
+      "usage": "用于困惑、尴尬、无奈的情景比喻，轻微",
+      "file": "ira_worry1.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/09/5_10.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEj5BCGzFkaQvlfAfd8HcVHuJgctWqU9anNvjrHQyNqtIlzfXaWg9gCOuRG2dLF6XGe8xr9sVFAuYePq_g546ZAVF9Wns2oJjE2JmXwCE0NBhL6f0EFFy1LwrObpeWvKBysDr87M-EixOUxd/s800/necchusyou_face_girl2.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "e7f14049344a24d06417949caadbed910e26b77a7ded0f3cacc36a6f39884799",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "困惑",
+        "尴尬",
+        "无奈"
+      ]
+    },
+    {
+      "id": "ira_worry2",
+      "kind": "sticker",
+      "label": "一脸为难（强度3/5）",
+      "usage": "用于困惑、尴尬、无奈的情景比喻，中等",
+      "file": "ira_worry2.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/09/5_10.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhddHR0YdovfPSuEJXnIHgCBt5hFk4gzvUlMoEaL4xOo8pRMZyHzd95NBtoNEF7AAln9kIC-tWM0gjBhe0Grw9fLt10L3reMmg0lz4hu7tYt6kspe544Zp7oUoRv_FZjF2M8aZz_pGKul1L/s800/necchusyou_face_girl3.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "3978ae5ab86975e26e895e45140f02a0c9c422beccfc47b700f1b94dec64b94d",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "困惑",
+        "尴尬",
+        "无奈"
+      ]
+    },
+    {
+      "id": "ira_worry3",
+      "kind": "sticker",
+      "label": "一脸为难（强度4/5）",
+      "usage": "用于困惑、尴尬、无奈的情景比喻，强烈",
+      "file": "ira_worry3.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/09/5_10.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEg8DtRMD4pLY6IrlRGFrumB4tyWDT4HiDer_jZdNVmbXgsmc5uVZZwQpR_Tqn7tEu2QCK3TQ8kr82znpN-0BVodSiWx0HYFtJWvCw59gKfb14yyLc7d-DbwJgzVg9zB_F3DPWyAtp9-ZFO9/s800/necchusyou_face_girl4.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "10e2b686f7cfb20d21f445f8f6135c147fca941011397bf7f62e08c92c624596",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "困惑",
+        "尴尬",
+        "无奈"
+      ]
+    },
+    {
+      "id": "ira_worry4",
+      "kind": "sticker",
+      "label": "一脸为难（强度5/5）",
+      "usage": "用于困惑、尴尬、无奈的情景比喻，极强",
+      "file": "ira_worry4.png",
+      "sourceUrl": "https://www.irasutoya.com/2018/09/5_10.html",
+      "downloadUrl": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEiZ6EVq0USx4-oGaTdG3-M-WaE8a7wKVHf0qI8FvKe4K3gZUEYsvpvUdZrFJe4QFRX-Vkc0KGA_OT5kJXG29sOVnn_ynYqBJkimekwItqixVIaZhlvyEFIxHGmVnUviV-S8t4bnBVG89Dr5/s800/necchusyou_face_girl5.png",
+      "license": "いらすとや 利用規約",
+      "licenseUrl": "https://www.irasutoya.com/p/terms.html",
+      "creator": "みふねたかし / いらすとや",
+      "sha256": "ecfd1f028e859ca5a43fc5fba15c8b52f348ec5fec9a95d98be5a3552c41718b",
+      "tags": [
+        "贴纸",
+        "いらすとや",
+        "困惑",
+        "尴尬",
+        "无奈"
+      ]
+    },
+    {
+      "id": "kenney_glass_004",
+      "kind": "sound",
+      "label": "玻璃轻响",
+      "usage": "提到碰杯或饮料时轻点",
+      "file": "glass_004.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/glass_004.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.712,
+      "gainDb": -10,
+      "sha256": "54dd436b826bed6360cc32c059776dc98942bb5abd35b036c8fda075482adef7",
+      "tags": [
+        "音效",
+        "玻璃",
+        "碰杯",
+        "饮料"
+      ]
+    },
+    {
+      "id": "kenney_minimize_005",
+      "kind": "sound",
+      "label": "收起",
+      "usage": "配合特写回到原画面",
+      "file": "minimize_005.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/minimize_005.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.547,
+      "gainDb": -10,
+      "sha256": "3786f60baddba2891eca440c1a538537bf4a037ab87de163c3c8630770d2328a",
+      "tags": [
+        "音效",
+        "退场",
+        "缩小",
+        "收尾"
+      ]
+    },
+    {
+      "id": "kenney_open_003",
+      "kind": "sound",
+      "label": "弹窗打开",
+      "usage": "揭示任务或观众提问时点一下",
+      "file": "open_003.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/open_003.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.316,
+      "gainDb": -10,
+      "sha256": "fc2abeb471373da2436aad5c78b466b6ee19ecb8852a5e829bb948c9ff48af4d",
+      "tags": [
+        "音效",
+        "弹窗",
+        "揭晓",
+        "提示"
+      ]
+    },
+    {
+      "id": "kenney_close_003",
+      "kind": "sound",
+      "label": "弹窗关闭",
+      "usage": "打断无效想法或关闭提示",
+      "file": "close_003.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/close_003.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.326,
+      "gainDb": -10,
+      "sha256": "89462a66c1d5fd580a1add174fcf836e511d866aaea5842d0bd63af24c587603",
+      "tags": [
+        "音效",
+        "结束",
+        "拒绝",
+        "关掉"
+      ]
+    },
+    {
+      "id": "kenney_scroll_002",
+      "kind": "sound",
+      "label": "飞速翻页",
+      "usage": "快速翻找记录或列表时使用",
+      "file": "scroll_002.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/scroll_002.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 1.011,
+      "gainDb": -10,
+      "sha256": "a6cf83057f2e66a6744cbfcef5dcb6705a875e2d86f908f4f6ef9cac5113999a",
+      "tags": [
+        "音效",
+        "滚动",
+        "翻页",
+        "刷屏"
+      ]
+    },
+    {
+      "id": "kenney_select_004",
+      "kind": "sound",
+      "label": "选中提示",
+      "usage": "作出最终选择时使用",
+      "file": "select_004.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/select_004.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.384,
+      "gainDb": -10,
+      "sha256": "50278d1229cebe4bc3a76bbc9e1ef829683e190d4971e4406e38cedbf8a31087",
+      "tags": [
+        "音效",
+        "选择",
+        "选中",
+        "确定"
+      ]
+    },
+    {
+      "id": "kenney_question_003",
+      "kind": "sound",
+      "label": "追问提示",
+      "usage": "连续追问只在最后一处使用",
+      "file": "question_003.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/question_003.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.341,
+      "gainDb": -10,
+      "sha256": "f56ca66770c2d22a522073ffe67b26354ae5b60a260019eb73de9ba5d373737c",
+      "tags": [
+        "音效",
+        "疑惑",
+        "追问",
+        "反问"
+      ]
+    },
+    {
+      "id": "kenney_confirmation_004",
+      "kind": "sound",
+      "label": "判断正确",
+      "usage": "答案获得核实后使用",
+      "file": "confirmation_004.wav",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Calinou/kenney-interface-sounds/4596a49eaf5a533948d49a47467f606bcdea70ff/addons/kenney_interface_sounds/confirmation_004.wav",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Kenney / WAV by Calinou",
+      "sampleStart": 0,
+      "sampleSeconds": 0.5,
+      "gainDb": -10,
+      "sha256": "b96886d049331b30203658b72278572cd9078d25ab9a88aedf872d0383a40d8c",
+      "tags": [
+        "音效",
+        "正确",
+        "确认",
+        "解答"
+      ]
     }
   ]
 }

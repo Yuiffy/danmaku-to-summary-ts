@@ -1,6 +1,6 @@
 ---
 name: sui-clip-queue
-description: Manage Sui livestream selection, queued clipping, subtitle correction/burning, AI precision editing and reviewed Bilibili publication. Use for 小岁/老岁 clips, livestream topic search, 精剪/精切 feedback, or improvements to post-stream automatic selection.
+description: Manage Sui livestream selection, queued clipping, subtitle correction/burning, AI precision editing and reviewed Bilibili publication. Use for 小岁/老岁 clips, livestream topic search, 精剪/精切 feedback, 富素材精切 by Codex from a Web ordinary clip ID, or improvements to post-stream automatic selection.
 ---
 
 # 岁己选材切片队列
@@ -60,6 +60,15 @@ Keep the dedicated collections separate from ordinary topic/highlight routing;
 do not enqueue each song or viewing P as a standalone short clip.
 
 ### Precision editing and feedback
+
+**富素材精切** is the user's name for a Codex-directed recut. When the user
+names it, refers to the 七个抖音 example, or picks an ordinary Web clip ID for
+Codex to re-edit, read [富素材精切](references/rich-asset-editing.md) first.
+The local `clips:style --mode 富素材精切 --id` helper only gathers evidence.
+Continue with the scene design, missing assets, edit, listening and preview
+yourself. Keep automatic jobs, existing IDs and published videos unchanged.
+For explicit automated precision retries or subtitle-only corrections use
+their dedicated paths below.
 
 For cross-room collab highlights (one primary POV with peer face/chat insets and
 independent muted-call cutaways), read `docs/cross-room-collab-clips.md` and use
@@ -132,6 +141,12 @@ to validate/register one submission and absorb its original members, then enqueu
 The command records user authorization without claiming human audio/visual review.
 
 ### Numeric candidate corrections
+
+For a finished, unregistered multi-room straight cut or verified local EDL export, use
+`npm run clips:register -- --input <export-directory-or-pending-local-JSON> --apply` for Web review.
+Omit `--apply` to check only. Do not hand-copy hashes, clocks or burned subtitle fields.
+See [single-source minimum fields](../../../docs/clip-precision-experiment.md#已完成精切的-web-登记)
+or [multi-room exports](../../../docs/cross-room-collab-clips.md#web-待审成片). This never authorizes publication.
 
 The admin “按意见修改并投稿” action applies feedback and publishes directly.
 Use the existing numeric `rebuild`, `cut`, or `approve-review` command with

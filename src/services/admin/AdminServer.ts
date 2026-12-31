@@ -31,6 +31,7 @@ import { AdminSuiButton } from './AdminSuiButton';
 import { AdminSuiButtonCatalog } from './AdminSuiButtonCatalog';
 
 export interface AdminAdapters {
+  aiUsage?: () => import("./AIUsageReport").AIUsageReport;
   configs: AdminConfigStore;
   clips: AdminClipStore;
   jobs: AdminJobs;
@@ -39,6 +40,7 @@ export interface AdminAdapters {
   feedback?: AdminFeedback;
   covers?: AdminCoverPreview;
   titles?: AdminTitles;
+  qwen?: import('./AdminQwenCheck').AdminQwenCheck;
   bilibiliLogin?: AdminBilibiliLogin;
   commentReplies?: AdminCommentReplies;
   commentFeedback?: AdminCommentFeedback;
@@ -66,6 +68,10 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   });
   app.use(express.json({ limit: '1mb' }));
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
+  app.get('/ai-usage', (_req, res) => {
+    if (!adapters.aiUsage) throw new AdminError('AI 用量统计未配置', 503);
+    res.json(adapters.aiUsage());
+  });
   app.get('/queues/ai-video', (req, res) => {
     if (!adapters.aiVideoQueue) throw new AdminError('AI 视频队列未配置', 503);
     res.json(adapters.aiVideoQueue.view(req.query));
@@ -227,6 +233,9 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
     if (action === 'reject') { suiButtons().assertRevision(id, req.body?.revision); res.json({ task: suiButtons().reject(id, req.body.note) }); return; }
     throw new AdminError('按钮任务操作无效');
   });
+  const qwen = () => { if (!adapters.qwen) throw new AdminError('本地校对未配置', 503); return adapters.qwen; };
+  app.get('/clips/:id/qwen-check', (req, res) => res.json(qwen().view(req.params.id)));
+  app.post('/clips/:id/qwen-check', (req, res) => res.status(202).json(qwen().start(req.params.id, req.body?.revision)));
   const titles = () => { if (!adapters.titles) throw new AdminError('标题候选未配置', 503); return adapters.titles; };
   app.get('/title-stats', (_req, res) => res.json(titles().stats()));
   app.get('/clips/:id/titles', (req, res) => res.json(titles().view(req.params.id)));
@@ -274,6 +283,10 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
     const validate = () => { if (adapters.clips.detail(id).revision !== revision) throw new AdminError('视频或审核内容已变化，请刷新后再操作', 409); };
     validate();
     const detail = adapters.clips.detail(id);
+    if (req.body.action === 'precision' && detail.category === 'clip') {
+      if (!adapters.feedback) throw new AdminError('精切前同题核查流程未配置', 503);
+      res.status(202).json(adapters.feedback.submitPrecision(id, req.body)); return;
+    }
     if (req.body.action === 'peer-coverage') {
       if (detail.category !== 'clip') throw new AdminError('只有普通切片支持手工同题核查', 400);
       if (['uploaded', 'queued', 'uploading', 'processing', 'cancelling', 'excluded', 'cancelled'].includes(detail.clip.status)) {

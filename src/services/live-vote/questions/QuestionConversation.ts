@@ -38,10 +38,17 @@ export const PLAYFUL_ROAST_PROMPT = `“找黑料/黑点/黑屁/吐槽”默认�
 有一件可核实小事就可以answer，不因不够“黑”或凑不齐数量而insufficient。用户要三个但只核实一个，就明确“先挖到一个小黑料”并回答这个，不拆分同一件事或编造凑数。每件事的事实核心必须有对应引用；幽默只加在评价和比喻上，不能添加没发生的动作、频率、后果或引语。
 回答自然接梗，可用“无伤大雅版黑料”“这也算小黑料”等表明玩笑，再把真实小事和一句轻松吐槽写在一起，避免只列事实或只解释不能造谣。shortAnswer也应保留真实核心和包袱。只找到观众说法时不能写成主播实锤；确实无可核实素材才insufficient。answer必须同时输出rankedEvidenceIds和evidenceIds，引用真正支持事实的原文ID。`;
 
+// Keep ambiguous counts on the evidence path. Only waive the quantity word itself.
+export function isGeneralEstimate(question: string): boolean {
+  return question.includes('多少') && /能量消耗|热量|千卡|卡路里|基础代谢|换算|等于多少/u.test(question) &&
+    !HISTORY.test(question.replaceAll('多少', '')) && !needsPublicEvidence(question) &&
+    !/(?:今天|本场|这场|直播|主播|岁己|小岁|老岁|SUI|录播|弹幕|字幕|她|他|吃了|喝了|提过|说的|这周|本月|今年|去年)/iu.test(question);
+}
+
 /** Uncited answers are for general conversation only, never claims about a livestream. */
 export function generalQuestionAnswer(content: string | null, question: string): QuestionAnswer | undefined {
   const social = isSocialQuestion(question);
-  if (!content || content.length > 3000 || HISTORY.test(question) || needsPublicEvidence(question) || !social &&
+  if (!content || content.length > 3000 || (HISTORY.test(question) && !isGeneralEstimate(question)) || needsPublicEvidence(question) || !social &&
       /(?:今天|本场|这场|直播|主播|岁己|小岁|老岁|SUI)/iu.test(question)) return undefined;
   try {
     const value = JSON.parse(content);

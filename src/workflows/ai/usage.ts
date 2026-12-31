@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { shortReviewReasons } from '../clipping/reviewDigest';
+import { costLabel, estimateRequest, summarizeEstimates } from './usagePricing';
 
 type Data = Record<string, unknown>;
 const tokenFields = ['promptTokens', 'completionTokens', 'cachedTokens', 'cacheWriteTokens', 'reasoningTokens',
@@ -12,14 +13,44 @@ export type UsageEvent = Data & { phase: string; event: 'request' | 'cache' | 'l
 export interface UsageRun {
     id: string; kind: string; startedAt: string; finishedAt?: string; elapsedMs?: number; status: string;
     events: UsageEvent[]; error?: string; outcome?: Data; persistenceError?: string;
+    nativeFinals?: Array<{ video: string; state: 'started' | 'clear' | 'flagged' }>;
     notification?: { status: string; error?: string };
 }
 export interface UsageLedger {
     version: 1; mediaPath: string; kind: string; recording: Data; runs: UsageRun[];
     summary?: ReturnType<typeof summarizeUsage>;
 }
-interface Context { run: UsageRun; phase: string; changed: () => void }
+interface Context { run: UsageRun; ledger: UsageLedger; phase: string; changed: () => void }
 const scope = new AsyncLocalStorage<Context>();
+export function hasUsageRun() { const current = scope.getStore(); return !!current && !current.run.persistenceError; }
+
+/** A prior clear result only avoids duplicate spend. It is never publication authority. */
+export function nativeFinalEligibility(video: string, maximum: number) {
+    const context = scope.getStore();
+    if (!context || context.run.persistenceError || !/^[a-f0-9]{64}$/u.test(video)
+        || !Number.isSafeInteger(maximum) || maximum < 0 || maximum > 20) {
+        throw new Error('Invalid native review reservation');
+    }
+    const previous = context.ledger.runs.flatMap(run => run.nativeFinals || []);
+    const last = previous.filter(row => row.video === video).at(-1);
+    if (last && last.state !== 'clear') throw new Error('Previous native review unresolved for this render');
+    return last ? 'already_checked' : previous.length >= maximum ? 'stage_limit' : 'eligible';
+}
+/** One logical cross-check may involve several billed HTTP requests. Recheck
+ * and reserve synchronously so concurrent clips and resumed runs share one limit. */
+export function reserveNativeFinal(video: string, maximum: number) {
+    if (nativeFinalEligibility(video, maximum) !== 'eligible') return;
+    const context = scope.getStore()!;
+    const reservation: NonNullable<UsageRun['nativeFinals']>[number] = { video, state: 'started' };
+    (context.run.nativeFinals ??= []).push(reservation);
+    context.changed();
+    if (context.run.persistenceError) throw new Error('Cannot save native review reservation');
+    return (state: 'clear' | 'flagged') => {
+        reservation.state = state;
+        context.changed();
+        if (context.run.persistenceError) throw new Error('Cannot save native review outcome');
+    };
+}
 function metric(value: unknown): number | null {
     if (!['number', 'string'].includes(typeof value) || String(value).trim() === '') return null;
     const number = Number(value);
@@ -29,20 +60,23 @@ function safeText(value: unknown): string { return String(value || '').slice(0, 
 
 /** Normalize both Gemini native and OpenAI chat usage without inventing missing fields. */
 export function mediaUsage(usage: Data = {}): Data {
-    const prompt = usage.prompt_tokens_details as Data | undefined;
-    const output = usage.completion_tokens_details as Data | undefined;
+    const prompt = (usage.prompt_tokens_details || usage.input_tokens_details) as Data | undefined;
+    const writes = prompt?.cache_write_tokens_details as Data | undefined;
+    const output = (usage.completion_tokens_details || usage.output_tokens_details) as Data | undefined;
     const modalities = Array.isArray(usage.promptTokensDetails) ? usage.promptTokensDetails as Data[] : null;
     const modality = (name: string) => {
         const rows = modalities?.filter(row => row.modality === name);
         return rows && rows.every(row => metric(row.tokenCount) !== null)
             ? rows.reduce((sum, row) => sum + Number(row.tokenCount), 0) : null;
     };
-    return { promptTokens: metric(usage.promptTokenCount ?? usage.prompt_tokens),
-        completionTokens: metric(usage.candidatesTokenCount ?? usage.completion_tokens),
+    return { promptTokens: metric(usage.promptTokenCount ?? usage.prompt_tokens ?? usage.input_tokens),
+        completionTokens: metric(usage.candidatesTokenCount ?? usage.completion_tokens ?? usage.output_tokens),
         cachedTokens: metric(usage.cachedContentTokenCount ?? prompt?.cached_tokens),
+        cacheWriteTokens: metric(prompt?.cache_write_tokens),
+        cacheWrite30mTokens: metric(writes?.ttl_30m_tokens), cacheWrite12hTokens: metric(writes?.ttl_12h_tokens),
         reasoningTokens: metric(usage.thoughtsTokenCount ?? output?.reasoning_tokens),
         totalTokens: metric(usage.totalTokenCount ?? usage.total_tokens),
-        inputAudioTokens: modality('AUDIO'), inputImageTokens: modality('IMAGE') };
+        inputAudioTokens: metric(prompt?.audio_tokens) ?? modality('AUDIO'), inputImageTokens: metric(prompt?.image_tokens) ?? modality('IMAGE') };
 }
 
 /** Called at the provider boundary, exactly once for each actual attempt. */
@@ -50,19 +84,23 @@ export function recordAiUsage(attempt: Data): void {
     const context = scope.getStore();
     if (!context) return;
     const identity = attempt.responseId || attempt.requestId;
-    if (identity && context.run.events.some(event => event.event === 'request' && event.provider === attempt.provider
+    if (identity && context.run.events.some(event => event.event === 'request' && event.provider === (attempt.provider || null)
         && (event.responseId || event.requestId) === identity)) return;
     // Copy only accounting fields. Prompts, API keys, URLs and raw responses never enter this ledger.
     const event: UsageEvent = { event: 'request', phase: context.phase, at: new Date().toISOString(),
         provider: attempt.provider || null, model: attempt.model || null, status: attempt.status || 'success',
+        responseModel: typeof attempt.responseModel === 'string' ? attempt.responseModel : null,
+        cacheWrite30mTokens: metric(attempt.cacheWrite30mTokens), cacheWrite12hTokens: metric(attempt.cacheWrite12hTokens),
         requestStarted: attempt.requestStarted !== false, usageFinal: attempt.usageFinal ?? null,
-        usageUnknown: attempt.usageUnknown === true || attempt.usageFinal === false
+        ...(attempt.outcomeUnknown === true ? { outcomeUnknown: true } : {}),
+        usageUnknown: attempt.usageUnknown === true || attempt.usageFinal === false || attempt.outcomeUnknown === true
             || metric(attempt.promptTokens) === null || metric(attempt.completionTokens) === null,
         requestId: attempt.requestId || null, responseId: attempt.responseId || null,
         elapsedMs: metric(attempt.elapsedMs), httpStatus: metric(attempt.httpStatus),
         inputImages: metric(attempt.inputImages), inputAudioSeconds: metric(attempt.inputAudioSeconds),
         inputAudioFiles: metric(attempt.inputAudioFiles),
         ...Object.fromEntries(tokenFields.map(field => [field, metric(attempt[field])])) };
+    Object.assign(event, estimateRequest(event));
     context.run.events.push(event);
     context.changed();
 }
@@ -95,7 +133,7 @@ function totals(events: UsageEvent[]) {
     const knownTokens = Object.fromEntries(tokenFields.map(field => [field, sumKnown(requests, field)])) as Record<TokenField, number | null>;
     const missingTokens = Object.fromEntries(tokenFields.map(field => [field,
         requests.filter(row => metric(row[field]) === null || row.usageFinal === false).length])) as Record<TokenField, number>;
-    return { requests: requests.length, failedRequests: requests.filter(row => row.status === 'failure').length,
+    return { requests: requests.length, ...summarizeEstimates(requests), failedRequests: requests.filter(row => row.status === 'failure').length,
         unknownUsageRequests: requests.filter(row => row.usageUnknown === true).length,
         cacheHits: events.filter(row => row.event === 'cache').length, knownTokens, missingTokens,
         inputImages: sumKnown(requests, 'inputImages'), inputAudioSeconds: sumKnown(requests, 'inputAudioSeconds'),
@@ -125,18 +163,19 @@ export function usageMarkdown(ledger: UsageLedger, run: UsageRun, ledgerPath: st
         `本次请求 ${summary.requests} 次（失败 ${summary.failedRequests}，用量不完整 ${summary.unknownUsageRequests}）；本地缓存复用 ${summary.cacheHits} 次`,
         `已知 token：输入 ${count(summary.knownTokens.promptTokens)}，输出 ${count(summary.knownTokens.completionTokens)}，缓存命中 ${count(summary.knownTokens.cachedTokens)}，推理 ${count(summary.knownTokens.reasoningTokens)}`,
         `已知图片输入 ${count(summary.inputImages)} 张；已知远程原音频 ${count(summary.inputAudioSeconds)} 秒；本地 ASR ${summary.localAsrRuns} 次 / ${count(summary.localAsrAudioSeconds)} 秒（复用 ${summary.localAsrCacheHits} 次）`];
+    lines.push(`本次 API ${costLabel(summary)}（OpenAI 标准美元标价，实际以渠道账单为准）`);
     for (const stage of summary.stages) {
         if (!stage.requests && !stage.cacheHits && !stage.localAsrRuns && !stage.localAsrCacheHits) continue;
-        lines.push(`- ${stage.phase}${stage.model ? ` / ${stage.model}` : ''}：请求 ${stage.requests}，失败 ${stage.failedRequests}，输入 ${count(stage.knownTokens.promptTokens)} / 输出 ${count(stage.knownTokens.completionTokens)}，未知 ${stage.unknownUsageRequests}，复用 ${stage.cacheHits}`);
+        lines.push(`- ${stage.phase}${stage.model ? ` / ${stage.model}` : ''}：请求 ${stage.requests}，失败 ${stage.failedRequests}，输入 ${count(stage.knownTokens.promptTokens)} / 输出 ${count(stage.knownTokens.completionTokens)}，未知 ${stage.unknownUsageRequests}，复用 ${stage.cacheHits}，${costLabel(stage)}`);
     }
-    if (ledger.runs.length > 1) lines.push(`该录播累计 ${all.requests} 次请求；已知输入 ${count(all.knownTokens.promptTokens)} / 输出 ${count(all.knownTokens.completionTokens)}；用量不完整 ${all.unknownUsageRequests} 次`);
+    if (ledger.runs.length > 1) lines.push(`该录播累计 ${all.requests} 次请求；已知输入 ${count(all.knownTokens.promptTokens)} / 输出 ${count(all.knownTokens.completionTokens)}；用量不完整 ${all.unknownUsageRequests} 次，${costLabel(all)}`);
     if (run.error) lines.push(`失败原因：${run.error}`);
     if (run.persistenceError) lines.push(`用量明细写入未确认：${run.persistenceError}`);
     if (run.outcome) lines.push(`结果：${safeText(run.outcome.status)}${run.outcome.submissions !== undefined ? `，${run.outcome.submissions} 个投稿包` : ''}${run.outcome.parts !== undefined ? `，${run.outcome.parts} 段` : ''}`);
     for (const result of Array.isArray(run.outcome?.publicationResults) ? run.outcome.publicationResults : []) lines.push(
         `- ${result.id ? `ID ${result.id} ` : ''}${safeText(result.title)}：${safeText(result.status)}`,
         ...(result.reviewBrief || (result.issues?.length ? [`理由：${shortReviewReasons(result.issues).join('；')}`] : [])).map((line: string) => safeText(line)));
-    lines.push('仅累计服务商已返回的 token；未返回的字段保留未知，缓存 / 推理 token 为明细，不与输入输出重复相加。未按 token 估算账单。', `明细：${ledgerPath}`);
+    lines.push('缓存和推理 token 已计入输入或输出。缺少缓存明细时按普通输入估算，未说明时长的缓存写入按 30 分钟估算。', `明细：${ledgerPath}`);
     return lines.join('\n');
 }
 
@@ -158,6 +197,7 @@ const defaultIO: UsageIO = {
 };
 interface RunOptions {
     kind: string; directory: string; mediaPath: string; recording?: Data; webhookUrl?: string; notifyEnabled?: boolean;
+    onUsage?(summary: ReturnType<typeof summarizeUsage>, runId: string): void;
     sendMarkdown?: (webhook: string, markdown: string, requestOptions?: { timeout: number }) => Promise<boolean>;
     io?: Partial<UsageIO>;
 }
@@ -176,6 +216,7 @@ export async function runClipUsage<T extends Data>(options: RunOptions, work: ()
     io.write(ledgerPath, ledger);
     const persist = () => {
         ledger.summary = summarizeUsage(ledger.runs.flatMap(item => item.events));
+        try { options.onUsage?.(summarizeUsage(run.events), run.id); } catch { /* progress display is optional */ }
         try { io.write(ledgerPath, ledger); }
         catch (error) {
             run.persistenceError = safeText(error instanceof Error ? error.message : error);
@@ -184,7 +225,7 @@ export async function runClipUsage<T extends Data>(options: RunOptions, work: ()
     };
     let result: T | undefined, failure: unknown;
     try {
-        result = await scope.run({ run, phase: 'setup', changed: persist }, work);
+        result = await scope.run({ run, ledger, phase: 'setup', changed: persist }, work);
         run.status = 'completed';
         run.outcome = Object.fromEntries(['status', 'submissions', 'parts', 'events', 'pendingReview', 'reviewPath', 'planPath', 'publicationResults']
             .filter(key => result?.[key] !== undefined).map(key => [key, result?.[key]]));

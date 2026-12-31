@@ -165,3 +165,16 @@ test('GPT cannot substitute invented lyrics, sibling audio, background playback 
     expect(() => bindLocalReply(response(changed), batch, evidence)).toThrow();
   }
 });
+
+test('native song packets preserve every citable chunk and timed phrase while leaving local markup, hashes and paths offline', () => {
+  const prompt = localBoundaryPrompt(batch, { audio: [{ start: 100, end: 116, energy: { rmsDb: [] } }], frames: [] },
+    evidence, { streamerName: '主播' }, [{ id: 'T1', source: 'audio_transcript', start: 101, end: 103,
+      text: '现在开始', speaker: '主播', diagnostics: { path: 'hidden-path' } }], true);
+  const line = prompt.split('\n').find(s => s.startsWith('Independent local decoders: '))!;
+  expect(JSON.parse(line.slice(line.indexOf('{'))).audio).toEqual([{ audioIndex: 1,
+    chunks: [[1, 0, 8, 'original sung lyric', ['en', 'BGM']], [2, 8, 16, '唱得怎么样呀', ['zh', 'Speech']]],
+    transcript: [[1, 2, 6, 'original sung lyric']] }]);
+  expect(prompt).toContain('["T1",101,103,"现在开始","主播"]');
+  expect(prompt).not.toMatch(/source-audio|hidden-path|<\|en\|>|original\.flv/);
+  expect(prompt).toContain('original AUDIO clips');
+});

@@ -634,6 +634,15 @@ describe('topic_clipper', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  test('hides wrapped scores, preserves stage cues and follows retimed speakers', () => {
+    const { visibleDialogue, projectSpeakers } = require('./clipping/speakerPresentation');
+    expect(visibleDialogue('[UNKNOWN 0.\n67] 你好')).toBe('你好');
+    expect(visibleDialogue('[音乐] 你好')).toBe('[音乐] 你好');
+    const source = [{ start: 15, end: 16, speaker: '犬绒' }, { start: 16, end: 17, speaker: '岁己' }];
+    expect(projectSpeakers([{ start: 0, end: 1 }, { start: 0, end: 2 }], source, 10, (t: number) => t + 5))
+      .toEqual([{ speaker: '犬绒' }, {}]);
+  });
+
   test('removes speaker review prefixes and colors speakers in burned ASS', () => {
     const dir = makeTempDir();
     const inputSrtPath = path.join(dir, 'source.speaker.srt');
@@ -674,7 +683,9 @@ describe('topic_clipper', () => {
     expect(assContent).not.toContain('[栞栞 0.86]');
     expect(assContent).toContain('Style: Speaker_');
     expect(assContent).toMatch(/Dialogue: 0,0:00:01\.00,0:00:02\.00,Speaker_/);
-    expect(assContent).toContain('Dialogue: 0,0:00:03.00,0:00:04.00,Speaker_UNKNOWN');
+    expect(assContent).toContain('Dialogue: 0,0:00:03.00,0:00:04.00,Default');
+    expect(assContent).not.toContain('UNKNOWN');
+    expect(assContent).toMatch(/Style: Speaker_.*&H00FFC1DB,&H000000FF,&H00000000/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

@@ -21,7 +21,12 @@ it.each(['发点温情的话温暖岁己', '给七海说一句晚安祝福', '�
   expect(generalQuestionAnswer(response(), question)).toMatchObject({ basis: 'general' });
 });
 
-it.each(['找到岁己的黑点吐槽她一下', '岁己开播后多久开始说话', '岁己以前玩过法环吗',
+it.each(['一千焦换算成多少千卡', '成年女性每天消耗多少热量'])('allows a general estimate: %s', question => {
+  expect(generalQuestionAnswer(response('可以按单位换算。'), question)?.basis).toBe('general');
+});
+
+it.each(['岁己每天消耗多少热量', '她吃了多少千卡', '昨天的热量是多少', '吃了多少个蛋挞', '汇率换算是多少',
+  '找到岁己的黑点吐槽她一下', '岁己开播后多久开始说话', '岁己以前玩过法环吗',
   '说出岁己3个黑料', '给七海说个黑料', '用七海的黑料写一句晚安祝福',
   '根据岁己昨天说过的话鼓励她', '祝福一下，再统计主播这个月的开播时间', '按直播内容给七海写祝福'])
 ('keeps factual and mixed requests on the evidence path: %s', question => {

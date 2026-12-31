@@ -80,6 +80,28 @@ test.each(['ai_disabled','budget_zero','oversized','changed','bad_schema'])('%s 
     if(['ai_disabled','budget_zero','oversized'].includes(failure))expect(request).not.toHaveBeenCalled();
 });
 
+test('dense packets retain every comment, every utterance and both boundary warnings within the same budget', async () => {
+    const context = input();
+    const items = Array.from({ length: 150 }, (_, i) => ({ start: i + .1, end: i + .9, text: `第${i}句原话` }));
+    const audience = Array.from({ length: 380 }, (_, i) => ({ time: i / 3 + 1, text: `观众评论${i}` }));
+    const cues = [{ id: 'G1', start: .1, end: 149.9, items, text: items.map(row => row.text).join(' ') }];
+    const request = jest.fn(async (prompt: string) => {
+        const packet = JSON.parse(prompt.split('\n').at(-1)!).packets[0];
+        expect(prompt.length).toBeLessThanOrEqual(36000);
+        expect(packet.audience).toEqual(audience.map(row => [row.time, row.text]));
+        expect(packet.retainedSpeech.map(({ start, end, text }) => ({ start, end, text }))).toEqual(items);
+        expect(packet.retainedSpeech[0].clippedAtStart).toBe(true);
+        expect(packet.retainedSpeech.at(-1).clippedAtEnd).toBe(true);
+        expect(packet.retainedSpeech[1].clippedAtEnd).toBeUndefined();
+        return { text: JSON.stringify({ reviews: [{ clipId: 's1', status: 'needs_review',
+            checks: { content: false, subtitles: false, policy: true }, issues: ['首尾字幕不完整'] }] }) };
+    });
+    const [result] = await reviewOwnSourceCandidates([{ ...clips[0], start: .5, end: 149.5 }],
+        { ...context, cues, audience }, { snapshot: () => 'source', request });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(result.sourceReview.status).toBe('needs_review');
+});
+
 test('oversized combined source evidence is reviewed individually without dropping speech or approving a failed sibling', async () => {
     const context = input();
     context.cues[0].text = '金额不明确'.repeat(2400);

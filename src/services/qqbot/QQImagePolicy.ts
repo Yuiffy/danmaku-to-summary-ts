@@ -1,4 +1,5 @@
 import { QQImageInput } from './QQImageInputPolicy';
+import { QQResetNotice, qqResetStatus } from './QQReset';
 import { qqImagePacking, qqImagePackingPrompt } from './QQImagePacking';
 import type { QQDiagnostic } from '../../core/admin/qqDiagnostics';
 import type { QQImageFormat } from '../../core/qqImageFormat';
@@ -10,6 +11,8 @@ export interface QQImageConfig {
   enabled: boolean; model: string; quality: 'low' | 'medium' | 'high';
   gifModel?: string;
   background?: boolean;
+  autoResetBonus?: boolean;
+  resetNotice?: QQResetNotice;
   dailyLimit: number; userDailyLimit: number; timeoutMs: number;
   registryConfigPath?: string;
   characters?: QQImageCharacter[];
@@ -29,7 +32,7 @@ export function qqResolveImageCharacter(name: string, characters: readonly QQIma
   if (candidates.length !== 1) throw new Error('角色素材名称有歧义，请查询后选择完整素材名。');
   return candidates[0];
 }
-export interface QQImageResult { file: string; model: string; sha256: string; prompt: string; sourceHashes?: string[]; format?: QQImageFormat; collageNotice?: string; reference?: true }
+export interface QQImageResult { file: string; model: string; sha256: string; prompt: string; sourceHashes?: string[]; format?: QQImageFormat; collageNotice?: string; reference?: true; clipAsset?: { buffer: Buffer; sound: boolean } }
 export interface QQImageCommand { mode: 'create' | 'edit'; instruction: string; characters: string[] }
 export interface QQImageToolResult { status: 'generated' | 'pending' | 'blocked' | 'failed'; message: string; queued?: boolean; background?: boolean; collageNotice?: string; duplicate?: QQImageResult }
 export interface QQImageDelivery { text: string; image?: QQImageResult }
@@ -39,7 +42,7 @@ export const QQ_IMAGE_CONFIRM_PREFIX = '确认按描述生图：';
 export const QQ_IMAGE_DUPLICATE_CONFIRM_PREFIX = '确认重生成';
 export const qqImageDuplicateConfirmed = (text: string) => text.normalize('NFKC').trim().startsWith(QQ_IMAGE_DUPLICATE_CONFIRM_PREFIX);
 export const QQ_IMAGE_SOURCE_REPLY = '请引用要修改的图片，或把原图和修改要求一起发来并艾特我；这次没有拿到原图，暂时无法改图。';
-export const QQ_IMAGE_QUOTE_MISSING_REPLY = '我这边看不到你引用的表情包或图片。请把它作为图片发来，再艾特我。';
+export const QQ_IMAGE_QUOTE_MISSING_REPLY = '我这边拿不到你引用的原图，这次没法处理了。';
 export const QQ_IMAGE_SOURCE_DOWNLOAD_REPLY = '引用图片没能下载成功。请重新引用，或把原图另存为 JPG 或 PNG 后发送。';
 export const QQ_IMAGE_SOURCE_DECODE_REPLY = '引用图片已经收到，但当前无法解码。请把原图另存为 JPG 或 PNG 后重新发送。';
 export const QQ_IMAGE_SOURCE_SIZE_REPLY = '引用图片超过当前可处理的大小或像素上限，请压缩成 JPG 或 PNG 后重新发送。';
@@ -75,15 +78,22 @@ export function qqImageFailureReply(failure?: QQDiagnostic, options: { sourceInp
   return `图片生成失败：${failure.code}。${QQ_IMAGE_FAILURE_RETRY}`;
 }
 
+type ImageBudget = Pick<QQImageConfig, 'userDailyLimit' | 'dailyLimit' | 'autoResetBonus' | 'resetNotice'>;
+export function qqImageLimits(now: number, config: ImageBudget, operator = false) {
+  if (operator) return QQ_MEDIA_OPERATOR_LIMITS;
+  const multiplier = config.autoResetBonus && qqResetStatus(now, config.resetNotice).doubled ? 2 : 1;
+  return { userDailyLimit: Math.min(config.dailyLimit, config.userDailyLimit * multiplier),
+    userWindowImages: QQ_IMAGE_LIMITS.userWindowImages * multiplier };
+}
+
 /** Current-day counters are supplied by the ledger owner; all retry times use Shanghai time. */
-export function qqImageQuota(now: number, config: Pick<QQImageConfig, 'userDailyLimit' | 'dailyLimit'>,
+export function qqImageQuota(now: number, config: ImageBudget,
   user: { images?: number; imageStarts?: readonly number[] }, state: { images?: number; lastImageAt?: number }, operator = false) {
   const dayMs = 86400000, zoneMs = 8 * 3600000;
   const day = Math.floor((now + zoneMs) / dayMs);
   const midnight = (day + 1) * dayMs - zoneMs;
   const starts = (user.imageStarts || []).filter(at => now - at < QQ_IMAGE_LIMITS.userWindowMs).sort((a, b) => a - b);
-  const windowLimit = operator ? QQ_MEDIA_OPERATOR_LIMITS.userWindowImages : QQ_IMAGE_LIMITS.userWindowImages;
-  const dailyLimit = operator ? QQ_MEDIA_OPERATOR_LIMITS.userDailyLimit : config.userDailyLimit;
+  const { userWindowImages: windowLimit, userDailyLimit: dailyLimit } = qqImageLimits(now, config, operator);
   const limits: Array<{ reason: 'user_daily' | 'user_window' | 'global_daily'; until: number }> = [];
   if ((user.images || 0) >= dailyLimit) limits.push({ reason: 'user_daily', until: midnight });
   if (starts.length >= windowLimit) limits.push({ reason: 'user_window',
@@ -101,7 +111,7 @@ export function qqImageQuota(now: number, config: Pick<QQImageConfig, 'userDaily
     `今天大家的生图次数用完了，请在${when}后再尝试吧～`;
   return { reason, retryAt, message };
 }
-type ImageRequest = { text: string; imageInput?: QQImageInput; mediaIntent?: QQMediaIntent };
+type ImageRequest = { text: string; imageInput?: QQImageInput; mediaIntent?: QQMediaIntent; missingImageQuote?: true; quoteText?: string };
 
 /** A bound image, exact catalogue name and optional preservation instruction are explicit. */
 export function qqExplicitCharacterReplacement(request: ImageRequest, characters: readonly QQImageCharacter[]): QQImageCharacter | undefined {
@@ -154,6 +164,10 @@ export const qqImageReferenceCreationRequested = (text: string) => {
     !!qqVideoFrameSelection(value).frame && /(?:参考|照着|参照|按).{0,40}(?:绘制|画|生成.{0,16}(?:图片|照片|插画))/u.test(value) ||
     /(?:扣出来|抠出来|提取出来|单独(?:画|生成|做)|做(?:一个|成)|画(?:一个|成)).{0,40}(?:正视图|立视图|立绘|单独图|新图)/u.test(value);
 };
+// Match the leading command together with its first role mapping before splitting clauses.
+const roleReplacement = (text: string) =>
+  /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*变\s*[,，]\s*[^，,。！？!?\s]{1,32}\s*(?:变成?|换成|改成)\s*[^，,。！？!?\s]+/u.test(text) &&
+  !/(?:什么|怎么|如何|意思|吗|么|[？?])/u.test(text);
 /** Requests for an existing catalogue asset are passive delivery, never image creation. */
 export const qqImageReferenceRequested = (text: string): boolean => {
   const value = text.normalize('NFKC').trim();
@@ -164,12 +178,14 @@ export const qqImageReferenceRequested = (text: string): boolean => {
 };
 export const qqImageEditRequested = (text: string) => /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*(?:改(?:成|为|图|一下)|修改(?:这|原|图|照片)|编辑(?:这|原|图|照片)|(?:把|将).{1,80}(?:改|换|变|去掉|移除|删|加|做成)|让.{1,80}动起来|(?:去掉|移除|删除|加上|添加|换成|变成|调整|替换|重画|重绘).+)/u.test(instruction(text)) ||
   /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*(?:加入|添加|新增|增添|增加|补上|补充|补(?:一个|个|一名|位)|放入|放进|塞进|插入).+/u.test(instruction(text)) ||
+  roleReplacement(instruction(text)) ||
   /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*变\s*[^\s，,。！？!?]{1,80}(?:[，,。！!].*|\s+(?:保持|保留|维持).+)?$/u.test(instruction(text)) &&
     !/(?:什么|怎么|如何|意思|吗|么|[？?])/u.test(instruction(text));
 
 /** Decide from the current user's own text, before any quoted or recent image is read or selected. */
 export function qqImageActionRequested(text: string): boolean {
   if (confirmed(text)) return !!instruction(text);
+  if (roleReplacement(text.trim())) return true;
   if (qqVideoFrameSelection(text).frame && qqImageReferenceCreationRequested(text)) return true;
   // A quoted phrase can be the subject of a request, but cannot supply its action.
   const clauses = text.normalize('NFKC').replace(/“[^”]*”|「[^」]*」|"[^"]*"/gu, '…').split(/[,。!?;\r\n]/u);
@@ -185,15 +201,17 @@ export function qqImageActionRequested(text: string): boolean {
       /^.{1,80}(?:忘了|忘记)(?:去掉|移除|删除|加上|补上|换成)|^.{1,80}(?:按|照)(?:这个|这个要求|原样|这样).{0,10}(?:调整|修改|重画)$/u.test(action);
   });
 }
-export function qqMissingImageQuoteReply(request: ImageRequest & { missingImageQuote?: true }): string | undefined {
+export function qqMissingImageQuoteReply(request: ImageRequest): string | undefined {
   if (!request.missingImageQuote || request.imageInput) return undefined;
   const text = instruction(request.text);
+  if (/(?:保持|保留|维持|还原)\s*(?:原图|参考图)/u.test(text)) return QQ_IMAGE_QUOTE_MISSING_REPLY;
   const asksAboutQuotedImage = /^[这那]是什么(?:表情包|图片|图)[。！!？?\s]*$/u.test(text) ||
     /^[这那][个张幅]?(?:表情包|图片|图)(?![库像鉴])(?:[，。！!？?\s]*$|.{0,30}(?:什么|是谁|哪里|哪儿|哪来|怎么样|好不好|看得到|能看到))/u.test(text) ||
     /^(?:(?:请|帮我|麻烦|能不能)\s*)*(?:看看|看一下|看一眼|描述|点评|识别)\s*(?:这|那|引用的|上面那)(?:[个张幅]?(?:表情包|图片|图))(?![库像鉴])/u.test(text);
   if (asksAboutQuotedImage) return QQ_IMAGE_QUOTE_MISSING_REPLY;
   if (request.mediaIntent === 'image_edit' ||
-    (request.mediaIntent === 'image_create' && qqImageExplicitReferenceRequested(request.text)) ||
+    (request.mediaIntent === 'image_create' && (qqImageExplicitReferenceRequested(request.text) ||
+      (!qqImageCreationConfirmed(request.text) && (!request.quoteText || qqImageEditRequested(request.text))))) ||
     (request.mediaIntent === undefined && qqImageActionRequested(request.text) &&
       (qqImageExplicitReferenceRequested(request.text) ||
         (qqImageEditRequested(request.text) && !qqImageCreationConfirmed(request.text))))) return QQ_IMAGE_QUOTE_MISSING_REPLY;
@@ -232,6 +250,7 @@ export function validateQQImageConfig(config: QQImageConfig): void {
     !['low', 'medium', 'high'].includes(config.quality) || !Number.isInteger(config.dailyLimit) || config.dailyLimit < 1 || config.dailyLimit > 300 ||
     !Number.isInteger(config.userDailyLimit) || config.userDailyLimit < 1 || config.userDailyLimit > config.dailyLimit ||
     config.background !== undefined && typeof config.background !== 'boolean' ||
+    config.autoResetBonus !== undefined && typeof config.autoResetBonus !== 'boolean' ||
     !Number.isInteger(config.timeoutMs) || config.timeoutMs < 1000 || config.timeoutMs > (config.background ? 900000 : 180000) ||
     (!config.registryConfigPath && !Array.isArray(config.characters)) ||
     config.registryConfigPath !== undefined && (typeof config.registryConfigPath !== 'string' || !config.registryConfigPath.trim()) ||
@@ -326,6 +345,8 @@ export function qqImagePlan(request: ImageRequest, config: QQImageConfig, source
 
 /** Model-selected intent, with original request consent and server-owned source identity enforced locally. */
 export function qqImageCommandReply(request: ImageRequest, command: QQImageCommand, config: QQImageConfig): string | undefined {
+  const missingQuote = qqMissingImageQuoteReply(request);
+  if (missingQuote) return missingQuote;
   if (!command || !['create', 'edit'].includes(command.mode) || typeof command.instruction !== 'string' ||
     !command.instruction.trim() || command.instruction.length > 1500 || !Array.isArray(command.characters) ||
     command.characters.some(name => typeof name !== 'string' || name.length > 80)) return '图片参数不合法，请修正。';

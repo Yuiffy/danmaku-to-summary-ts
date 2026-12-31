@@ -9,7 +9,7 @@ import { createQQImageTools } from './QQImageTools';
 import { createQQImageGenerator } from './QQImage';
 import { createQQAnswerer } from './QQAgent';
 import { QQInbound, QQRequest, QQ_PRIVATE_REPLY, qqDigest, qqRequest } from './QQPolicy';
-import { QQImageConfig, QQ_IMAGE_QUOTE_MISSING_REPLY } from './QQImagePolicy';
+import { QQImageConfig, QQ_IMAGE_QUOTE_MISSING_REPLY, qqImageCommandReply, qqMissingImageQuoteReply } from './QQImagePolicy';
 import { QQWorker } from './QQWorker';
 import { QQImageJobs } from './QQImageJobs';
 import { QQImageQueueInputs } from './QQImageQueueInputs';
@@ -120,6 +120,29 @@ test('explicit source images take priority and never fall back to historical can
   expect(recent.read).not.toHaveBeenCalled();
 });
 
+test.each(['element', 'scene'])('binds both merged-forward originals from the quoted %s without leaking signed URLs', async mode => {
+  const f = fixture();
+  const urls = ['https://gchat.qpic.cn/older?token=a', 'https://gchat.qpic.cn/second?token=b'];
+  const content = '[群聊的聊天记录] ' + urls.map((url, i) => `=== 消息 ${i + 1} === [附件1] 类型:图片 URL:${url}`).join(' ');
+  if (mode === 'scene') await f.recent.capture(message('forward', { msgIdx: 'root', content, attachments: undefined }));
+  await f.recent.capture(message('unrelated'));
+  const request = question('全部变礼墨，保持参考图服装、神态、文字对话框', {
+    msgType: 103, refMsgIdx: 'child', messageScene: { ext: ['ref_msg_idx=root'] },
+    msgElements: [{ msg_idx: 'child', content: mode === 'element' ? content : '[群聊的聊天记录]' }]
+  });
+  expect(request.quoteText).toBeUndefined();
+  await f.recent.resolveQuote(request);
+  expect(request.imageInput?.urls).toEqual(urls);
+  expect(await f.inputs.load(request, signal())).toEqual([png, other]);
+});
+
+test('missing merged-forward reference cannot silently become a text-only creation', async () => {
+  const f = fixture();
+  const request = question('全部变礼墨，保持参考图服装、神态、文字对话框', { msgType: 103, refMsgIdx: 'missing' });
+  await f.recent.resolveQuote(request);
+  expect(qqMissingImageQuoteReply(request)).toBe(QQ_IMAGE_QUOTE_MISSING_REPLY);
+});
+
 test.each(['message-id', 'message-index'])('recovers the exact quoted attachment by %s even when newer images exist', async (reference) => {
   const f = fixture();
   await f.recent.capture(message('older', { msgIdx: reference === 'message-index' ? 'message-index' : undefined,
@@ -137,7 +160,7 @@ test.each(['message-id', 'message-index'])('recovers the exact quoted attachment
   expect(otherGroup.missingImageQuote).toBe(true);
 });
 
-test.each(['变岁己', '这个表情包画了什么？', '帮我看看这张图', '这是什么表情包？', '参考这个表情包画一张岁己'])
+test.each(['变岁己', '变,女主变岁己,男主变饼干岁,闺蜜变栞栞', '这个表情包画了什么？', '帮我看看这张图', '这是什么表情包？', '参考这个表情包画一张岁己'])
 ('an attachment-free sticker quote asks for the image without using an unrelated recent result (%s)', async content => {
   const f = fixture();
   const original = question('生成星空图片');
@@ -152,10 +175,14 @@ test.each(['变岁己', '这个表情包画了什么？', '帮我看看这张图
     sleep: async () => {}, report: () => {}, semanticMediaRouting: true,
     resolveImageQuote: request => f.recent.resolveQuote(request)
   });
-  const event = { msgType: 0, refMsgIdx: 'unavailable-sticker' };
+  const event = !content.includes('女主') ? { msgType: 0, refMsgIdx: 'unavailable-sticker' } :
+    { msgType: 103, refMsgIdx: 'unavailable-sticker', msgElements: [
+    { msg_idx: 'unavailable-sticker', attachments: [{ content_type: 'other', url: 'https://example.invalid/unavailable' }] }
+  ] };
   expect(worker.receive(message('missing-image', { ...event, rawEventType: 'GROUP_AT_MESSAGE_CREATE', attachments: undefined, content }))).toBe(true);
   await worker.idle();
-  expect(send).toHaveBeenCalledWith(expect.anything(), '我这边看不到你引用的表情包或图片。请把它作为图片发来，再艾特我。', undefined);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith(expect.anything(), '我这边拿不到你引用的原图，这次没法处理了。', undefined);
   expect(answer).not.toHaveBeenCalled();
   expect(acknowledge).not.toHaveBeenCalled();
   expect(generate).not.toHaveBeenCalled();
@@ -170,6 +197,14 @@ test.each(['变岁己', '这个表情包画了什么？', '帮我看看这张图
     available: false, message: QQ_IMAGE_QUOTE_MISSING_REPLY
   });
   expect(f.download).not.toHaveBeenCalled();
+});
+
+test('a missing source cannot become a new illustration through the semantic creation route', () => {
+  const request: QQRequest = { ...question('女主变岁己，男主变饼干岁'), missingImageQuote: true, mediaIntent: 'image_create' };
+  expect(qqMissingImageQuoteReply(request)).toBe(QQ_IMAGE_QUOTE_MISSING_REPLY);
+  expect(qqImageCommandReply(request, { mode: 'create', characters: [], instruction: '替换角色' }, config))
+    .toBe(QQ_IMAGE_QUOTE_MISSING_REPLY);
+  expect(qqMissingImageQuoteReply({ ...request, text: '变成弥月来说这些话', quoteText: '大家好' })).toBeUndefined();
 });
 
 test('a late bot image pickup indexes the original job file and can be found by another member', async () => {

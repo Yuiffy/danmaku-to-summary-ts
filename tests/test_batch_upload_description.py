@@ -6,6 +6,7 @@ from pathlib import Path
 from src.scripts.batch_upload import (
     build_desc,
     is_submission_rate_limit_error,
+    load_description_source,
     load_generated_description,
     parse_upload_manifest,
     record_title_conflict,
@@ -16,6 +17,26 @@ from src.scripts.batch_upload import (
 
 
 class BatchUploadDescriptionTests(unittest.TestCase):
+    def test_bound_editorial_description_uses_source_range_not_shortened_playback(self):
+        window = {'start': 60.9, 'end': 159.35}
+        plan = {'mode': 'editorial', 'sourceWindow': window}
+        data = {'mode': 'local_review', 'copy': {'description': '片内内容'}, 'editPlan': plan,
+                'ownStreamHumanReview': {'status': 'approved', 'verifiedEditPlan': plan, 'artifactWindow': window},
+                'manualRevisionSource': {'kind': 'verified_editorial', 'editPlan': plan}}
+        with tempfile.TemporaryDirectory() as tmp:
+            metadata = Path(tmp) / 'edit.json'
+            clip = {'metadataPath': str(metadata), 'duration': '00:00:30'}
+            metadata.write_text(json.dumps(data), encoding='utf-8')
+            body, bounds = load_description_source(clip)
+            self.assertEqual((body, bounds), ('片内内容', (60, 159)))
+            desc = build_desc('标题', '主播 2026-07-27 23:58:00', '00:01:01', clip['duration'], body, source_range=bounds)
+            self.assertIn('切片时间：23:59:00 - 00:00:39', desc)
+            self.assertEqual(clip['duration'], '00:00:30')
+            self.assertEqual(load_description_source({'path': str(metadata.with_suffix('.mp4'))}), (body, None))
+            data['editPlan'] = {**plan, 'sourceWindow': {'start': 60.9, 'end': 177.5}}
+            metadata.write_text(json.dumps(data), encoding='utf-8')
+            self.assertEqual(load_description_source(clip), (body, None))
+
     def test_json_series_title_keeps_its_reviewed_empty_prefix(self):
         self.assertEqual(resolve_upload_prefix('', ''), '')
         self.assertEqual(resolve_upload_prefix('', '【快乐小岁】'), '【快乐小岁】')

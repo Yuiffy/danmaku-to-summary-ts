@@ -11,6 +11,19 @@ export async function writeCoverageJson(file: string, value: unknown): Promise<v
     finally { await fs.rm(temporary, { force: true }); }
 }
 
+/** Some v1 files ended with the two literal characters backslash + n.
+ * Accept only that suffix after a complete object. Never reset a damaged journal. */
+export function parseSupportJournal(text: string) {
+    const state = JSON.parse(text.replace(/^\uFEFF/u, '').replace(/\}\\n\s*$/u, '}'));
+    const record = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value);
+    if (state?.version !== 1 || !record(state.accounts)
+        || Object.values(state.accounts).some((account: any) => !record(account?.entries)
+            || Object.values(account.entries).some((entry: any) => !record(entry?.actions)))) {
+        throw new Error('Invalid peer support journal');
+    }
+    return state;
+}
+
 /** The account/video/action receipt survives restarts. An uncertain POST is never automatically replayed. */
 export async function supportPeer(video: PeerVideo, settings: CoverageSettings, api: PeerApi, file: string, now = Date.now): Promise<unknown> {
     const policy = coverageSettings(settings);
@@ -21,9 +34,13 @@ export async function supportPeer(video: PeerVideo, settings: CoverageSettings, 
     try {
         const uid = await api.accountId();
         let state: any;
-        try { state = JSON.parse(await fs.readFile(file, 'utf8')); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; state = { version: 1, accounts: {} }; }
-        if (state.version !== 1 || !state.accounts || typeof state.accounts !== 'object') throw new Error('Invalid peer support journal');
+        try { state = parseSupportJournal(await fs.readFile(file, 'utf8')); }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+                return { status: 'unavailable', reason: '无法读取互动记录，已暂停写入，请检查 clip_peer_support.json' };
+            }
+            state = { version: 1, accounts: {} };
+        }
         const account = state.accounts[uid] ||= { entries: {} };
         if (account.suspendedUntil > now()) return { status: 'deferred', reason: '平台互动暂停中' };
         if (!video.complete || video.ownerId === uid) throw new Error('Invalid peer support target');

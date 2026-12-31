@@ -11,7 +11,7 @@ import { QQMediaAccess, qqMediaOperator, QQ_MEDIA_OPERATOR_LIMITS } from './QQMe
 import { QQ_VIDEO_CUT_HELP, QQ_VIDEO_REFERENCE_MAX_MS, qqVideoCutRequested } from './QQVideoCutPolicy';
 
 export interface QQVideoDraft { prompt: string; creativeText: string; materials: string[]; sourceCount: number; videoSourceCount?: number; command: QQVideoCommand }
-export interface QQVideoQueueReply { status: string; taskId?: string; failureCode?: string; file?: string; requiredCredits?: number; draft?: QQVideoDraft; images?: string[]; videos?: QQVideoSource[]; limitReason?: string; retryAt?: number }
+export interface QQVideoQueueReply { status: string; taskId?: string; failureCode?: string; file?: string; requiredCredits?: number; draft?: QQVideoDraft; images?: string[]; videos?: QQVideoSource[]; limitReason?: string; retryAt?: number; daily?: number; window?: number; active?: number }
 export interface QQVideoQueueIO {
   bridge(payload: unknown, signal: AbortSignal): Promise<QQVideoQueueReply>;
   account(signal: AbortSignal): Promise<unknown>;
@@ -194,6 +194,13 @@ export class QQVideoQueue {
     if (!qqCanvasAccount(await this.io.account(signal))) return { status: 'blocked', message: QQ_VIDEO_AUTH_REPLY };
     return this.delivery(await this.io.bridge({ action: 'approve', owner: this.owner(request), admission: this.admission(request) }, signal));
   }
+  async quota(request: QQRequest, signal: AbortSignal) {
+    const limits = this.admission(request);
+    const result = await this.io.bridge({ action: 'quota', owner: this.owner(request), admission: limits }, signal);
+    const { daily, window, active, retryAt, limitReason } = result;
+    if (result.status !== 'quota' || ![daily, window, active].every(n => Number.isSafeInteger(n) && n! >= 0)) throw new Error('Invalid video quota');
+    return { daily: daily!, window: window!, active: active!, limits, retryAt, limitReason };
+  }
   async collect(request: QQRequest, signal: AbortSignal): Promise<QQVideoDelivery> {
     if (request.scope !== 'group' || !this.config.enabled) return { status: 'blocked', message: '请在群里领取视频。' };
     const result = await this.io.bridge({ action: 'status', owner: this.owner(request) }, signal);
@@ -232,6 +239,8 @@ export class QQVideoQueue {
     }
     if (result.failureCode === 'insufficient_credits') return { status: 'failed', message: QQ_VIDEO_CREDIT_REPLY };
     if (result.failureCode === 'account_unavailable') return { status: 'failed', message: QQ_VIDEO_AUTH_REPLY };
+    if (result.failureCode === 'audio_copyright_failed') return { status: 'failed', message: '生成的音频未通过版权校验（20114），没有可领取的视频。可以换用无配乐的参考视频，或在新请求里注明“不要背景音乐”。不会自动重试。' };
+    if (result.failureCode === 'provider_rejected') return { status: 'failed', message: '视频生成失败，任务记录里没有更具体的原因。不会自动重试。' };
     if (result.failureCode === 'invalid_request') return { status: 'failed', message: '视频任务参数未通过校验，已暂停，请管理员检查配置；不会重复生成。' };
     if (result.failureCode === 'provider_unavailable') return { status: 'failed', message: '视频生成服务暂时不可用，任务已暂停，请管理员检查；不会重复生成。' };
     if (['confirmation_required', 'billing_unavailable'].includes(result.failureCode || '')) return { status: 'blocked',

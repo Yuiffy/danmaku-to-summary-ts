@@ -6,6 +6,7 @@ import { AdminClipStore } from './AdminClipStore';
 import { AdminJobs } from './AdminJobs';
 import { AdminError, atomicJson, digest, readJson } from './AdminFiles';
 import { parseTitleOptions, titleEvidence, titlePrompt, titleSetId, TITLE_VERSION } from './AdminTitlePolicy';
+import type { TitlePair } from '../../workflows/clipping/titleMemory';
 
 interface SavedSet extends Omit<TitleView, 'revision' | 'job'> {
   shown: string[];
@@ -15,7 +16,8 @@ interface SavedTitles { sets: SavedSet[] }
 /** Sole writer of optional title drafts/choice history, never clip metadata or upload queues. */
 export class AdminTitles {
   constructor(private readonly directory: string, private readonly clips: Pick<AdminClipStore, 'detail' | 'hasActiveUpload'>,
-    private readonly jobs: AdminJobs, private readonly generate: (prompt: string) => Promise<string>) {}
+    private readonly jobs: AdminJobs, private readonly generate: (prompt: string) => Promise<string>,
+    private readonly history?: () => Promise<TitlePair[]>) {}
 
   private file(id: string): string {
     if (!/^[1-9]\d{0,8}$/u.test(id)) throw new AdminError('视频 ID 无效');
@@ -98,7 +100,9 @@ export class AdminTitles {
     };
     return this.jobs.submitOperation('title-options', id, { revision: set.id }, async output => {
       let raw: string;
-      try { raw = await this.generate(titlePrompt(detail)); }
+      const pairs = detail.clip.roomId === '25788785' && this.history ? await this.history().catch(() => []) : [];
+      if (this.history) validate();
+      try { raw = await this.generate(titlePrompt(detail, pairs)); }
       catch { throw new AdminError('候选生成服务暂时不可用，默认标题和已保存选择不受影响'); }
       validate();
       const latest = this.current(id); // Preserve a choice saved while the model was running.

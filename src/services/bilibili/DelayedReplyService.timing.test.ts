@@ -75,6 +75,28 @@ describe('delayed reply timing and late events', () => {
     return restored;
   }
 
+  it('sends a temporary event goodnight only to the live dynamic, without a summary mirror', async () => {
+    task.recordingEventId = 'game';
+    task.comicImagePath = undefined;
+    jest.mocked(BilibiliConfigHelper.getSummaryDynamicSettings).mockReturnValue({ enabled: true, dynamicId: 'mirror' });
+    await service.executeDelayedReply(task);
+    expect(publishComment).toHaveBeenCalledTimes(1);
+    expect(publishComment).toHaveBeenCalledWith(expect.objectContaining({ dynamicId: 'dynamic' }));
+    expect(task.status).toBe('completed');
+  });
+
+  it('retains the event restriction after restart and never falls back to an old post', async () => {
+    await store.updateTask(task.taskId, { recordingEventId: 'game' });
+    const restored = await restoreService();
+    const saved = restored.getTasks()[0];
+    expect(saved.recordingEventId).toBe('game');
+    getDynamics.mockResolvedValue([dynamic(530, 'old')]);
+    await restored.executeDelayedReply(saved);
+    expect(publishComment).not.toHaveBeenCalled();
+    expect(saved.status).toBe('completed');
+    expect(saved.error).toContain('活动场次');
+  });
+
   it('waits beyond five checks on an old fallback dynamic, including after restart', async () => {
     getDynamics.mockResolvedValue([dynamic(530, '1245034366844796937')]);
     task.comicWaitCount = 5;

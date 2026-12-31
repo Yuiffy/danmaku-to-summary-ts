@@ -244,3 +244,18 @@ describe('selection usage accounting', () => {
     } finally { generate.mockRestore(); fs.rmSync(directory, { recursive: true, force: true }); }
   });
 });
+
+test('a text repair can use the configured cheaper model without changing global selection or independent review', async () => {
+  const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: 'ok', meta: {} });
+  const config = { ai: { rankThenEdit: { enabled: true, model: 'gpt-6-luna', repairModel: 'gpt-6.2-sol', reasoningEffort: 'high' } } };
+  try {
+    for (const phase of ['detail-1', 'detail-1-topic-repair', 'detail-1-topic-repair-topic-repair',
+      'source-boundary-repair', 'final-boundary-repair', 'detail-1-topic-repair-boundary-review']) {
+      await requestSelectionText('text only', { primaryModel: 'base' }, config,
+        { ai: { text: { provider: 'daiYu' } } }, {}, phase, {}, () => true);
+    }
+    expect(generate.mock.calls.map(([, opts]) => opts.primaryModel)).toEqual([
+      'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6.2-sol', 'base'
+    ]);
+  } finally { generate.mockRestore(); }
+});

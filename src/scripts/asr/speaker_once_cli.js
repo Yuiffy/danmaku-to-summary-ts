@@ -111,6 +111,7 @@ function printUsage() {
     console.log('  npm run asr:speaker-once -- attach-recording <直播间ID|主播名> --media 录播 --srt 字幕 --participants 名字1,名字2');
     console.log('  npm run asr:speaker-once -- cancel <直播间ID|主播名>');
     console.log('  npm run asr:speaker-once -- status [直播间ID|主播名] [--json]');
+    console.log('  npm run asr:speaker-once -- events [直播间ID|主播名] [--json]');
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -198,6 +199,16 @@ function main(argv = process.argv.slice(2)) {
             ? `✅ 已取消一次性说话人识别: ${resolved.roomName || 'room'} (${resolved.roomId})`
             : `ℹ️  当前没有待生效开关: ${resolved.roomName || 'room'} (${resolved.roomId})`);
         return request;
+    }
+
+    if (action === 'events') {
+        const config = configLoader.getConfig();
+        const room = target ? resolveRoom(target, config).roomId : undefined;
+        const events = require('./recording_event.ts').inspectSpeakerEvents(config, room);
+        if (flags.json) console.log(JSON.stringify(events, null, 2));
+        else if (!events.length) console.log('当前没有预约的多人录播活动');
+        else events.forEach(row => console.log(`${row.id} ${row.host} (${row.roomId}) ${row.startsAt} ~ ${row.endsAt} ${row.status} ${row.referenceCount} 条声纹 ${row.roster.join(',')}`));
+        return events;
     }
 
     if (action === 'status' || action === 'list') {

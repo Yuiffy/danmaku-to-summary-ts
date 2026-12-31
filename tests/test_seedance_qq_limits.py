@@ -22,6 +22,17 @@ def task(index, at, user=OWNER["user"], status="completed"):
 
 
 class QQVideoLimitTests(unittest.TestCase):
+    def test_rejection_still_counts_toward_usage_and_uncertain_work_keeps_slot(self):
+        rejected = dict(task(1, NOW - 61, status="paused"), failure_code="provider_rejected")
+        limits = dict(DEFAULT_LIMITS, userWindowLimit=1)
+        audio = dict(rejected, failure_code="audio_copyright_failed")
+        self.assertIsNone(admission([audio], OWNER, DEFAULT_LIMITS, NOW))
+        self.assertEqual(admission([audio], OWNER, limits, NOW)["limitReason"], "user_window")
+        self.assertEqual(admission([rejected], OWNER, limits, NOW)["limitReason"], "user_window")
+        for extra in (dict(inflight=[{}]), dict(submission_reservations=[{"state": "needs_review"}]),
+                      dict(failure_code="confirmation_required"), dict(failure_code="provider_unavailable")):
+            self.assertEqual(admission([{**rejected, **extra}], OWNER, limits, NOW), {"status": "busy"})
+
     def test_regular_video_matches_image_window_day_and_global_interval(self):
         self.assertEqual(admission([task(1, NOW - 2, "d" * 64)], OWNER, DEFAULT_LIMITS, NOW),
                          dict(status="limited", limitReason="interval", retryAt=(NOW + 58) * 1000))

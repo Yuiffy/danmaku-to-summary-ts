@@ -249,6 +249,7 @@ async function rebuildExpandedSource(baseline, original, context, request, depen
         }] };
     validateSourceExpansion(proof, { ...context.clip, ...bounds(original.window) }, subtitleEvidence, plan.window, request.sourceId);
     const window = { ...baseline.window, ...plan.window, duration: round(plan.window.end - plan.window.start) };
+    const coverage = await execution?.recheck?.(baseline, window);
     const approved = topic.parseTopicSrt(original.output.srtPath).segments;
     const srtPath = path.join(directory, 'expanded.srt'), mediaPath = path.join(directory, 'expanded.mp4');
     fs.writeFileSync(srtPath, require('./creative_subtitles').srtText(expandedSubtitles(cues, approved, original.window, window)), 'utf8');
@@ -269,7 +270,7 @@ async function rebuildExpandedSource(baseline, original, context, request, depen
     if (await creativeSourceIdentity(source, options) !== request.sourceId) throw new Error('Creative source changed during expansion');
     writeJsonAtomic(path.join(directory, 'source-expansion.json'), proof);
     console.log(`CREATIVE_SOURCE_EXPANDED: ${baseline.window.start}-${baseline.window.end} -> ${window.start}-${window.end}`);
-    return { ...baseline, window, copy: expandedCopy(baseline, window), sourceExpansion: proof, output: { ...baseline.output, mediaPath, srtPath,
+    return { ...baseline, ...coverage, window, copy: expandedCopy(baseline, window), sourceExpansion: proof, output: { ...baseline.output, mediaPath, srtPath,
         srtSegmentCount: topic.parseTopicSrt(srtPath).segments.length, burnedSubtitles: true,
         subtitleVideoEncoder: rendered.subtitleVideoEncoder || config.subtitleVideoEncoder,
         subtitleBurnFallbackUsed: rendered.fallbackUsed, subtitleHwaccel: rendered.subtitleHwaccel === null ? null : config.subtitleHwaccel } };

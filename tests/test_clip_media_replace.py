@@ -11,6 +11,39 @@ from src.scripts.clip_media_replace import (edit_payload, unchanged_archive, rec
 
 
 class SubtitleReplacementRevisionTests(unittest.TestCase):
+    def test_confirmed_speaker_revision_updates_admin_subtitles(self):
+        from src.scripts.clip_media_replace import sync_speaker_subtitles
+        row = dict(candidateSrtPath='old.srt', candidateSrtSha256='original')
+        sync_speaker_subtitles(row, dict(output=dict(srtPath='new.srt'),
+                                         ownStreamHumanReview=dict(digests=dict(subtitles='new'))))
+        self.assertEqual(row, dict(candidateSrtPath='new.srt', candidateSrtSha256='new'))
+
+    def test_speaker_revision_binds_timing_archive_and_clean_dialogue(self):
+        from src.scripts.clip_media_replace import validate_speaker_revision
+        from src.scripts.clip_qa import _file_digest, validate_visible_subtitles
+        with tempfile.TemporaryDirectory() as root, patch('src.scripts.clip_media_replace.validate_replacement_review') as review:
+            path, srt, new, video = [Path(root) / name for name in ('old.json', 'old.srt', 'new.srt', 'old.mp4')]
+            video.write_bytes(b'video')
+            timing = '1\n00:00:00,000 --> 00:00:01,000\n'
+            srt.write_text(timing + '[UNKNOWN 0.\n67] 你好', encoding='utf8')
+            new.write_text(timing + '[音乐] 你好', encoding='utf8')
+            old = dict(mode='own_stream_fun_review', ownStreamHumanReview=dict(clipId=7),
+                       output=dict(mediaPath=str(video), srtPath=str(srt), coverPath='a.jpg'))
+            path.write_text(json.dumps(old), encoding='utf8')
+            updated = {**old, 'output': dict(old['output'], srtPath=str(new), mediaPath='new.mp4', burnedSubtitles=True),
+                       'speakerPresentationRevision': dict(version=1, clipId=7, bvid='BV7', speakers=['犬绒'],
+                           previousMetadataSha256=_file_digest(path), previousMediaSha256=_file_digest(video),
+                           previousSubtitleSha256=_file_digest(srt))}
+            validate_speaker_revision(path, updated, 7, 'BV7')
+            self.assertEqual(review.call_count, 2)
+            with self.assertRaises(ValueError):
+                validate_speaker_revision(path, updated, 7, 'BV8')
+            with self.assertRaises(ValueError):
+                validate_visible_subtitles({'parts': [old['output']]})
+            new.write_text(timing.replace('01,000', '02,000') + '你好', encoding='utf8')
+            with self.assertRaises(ValueError):
+                validate_speaker_revision(path, updated, 7, 'BV7')
+
     def test_published_history_ignores_pending_rebuilds_that_retain_the_old_media_path(self):
         with tempfile.TemporaryDirectory() as temporary:
             history = Path(temporary) / 'subtitle_revisions/7/history'

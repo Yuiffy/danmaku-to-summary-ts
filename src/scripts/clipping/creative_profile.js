@@ -44,7 +44,9 @@ function rotateLaughter(raw, assets, settings = {}, moments = [], profile = null
         const eligible = alternatives.length ? alternatives : pool;
         const requested = row.sound?.intensity;
         const ordered = [...eligible].sort((a, b) => (counts.get(key(a)) || 0) - (counts.get(key(b)) || 0)
-            || Number(b.intensity === requested) - Number(a.intensity === requested));
+            || Number(b.intensity === requested) - Number(a.intensity === requested)
+            || (a.recentCount || 0) - (b.recentCount || 0)
+            || Number(b.id === soundId(row.sound)) - Number(a.id === soundId(row.sound)));
         const chosen = ordered[0]; previous = key(chosen); counts.set(previous, (counts.get(previous) || 0) + 1);
         assigned.set(row.momentId, { ...(typeof row.sound === 'object' ? row.sound : {}), id: chosen.id });
     }

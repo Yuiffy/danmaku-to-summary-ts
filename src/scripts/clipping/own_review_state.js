@@ -125,11 +125,11 @@ function saveReviewState(reviewPath, results, metadata, buildReviewMarkdown) {
     Object.assign(metadata, presentation.preserveDeferredSelection(previous, metadata));
     const display = presentation.reviewDisplayRows(results);
     fs.writeFileSync(reviewPath, buildReviewMarkdown(display, metadata) + '\n' + require('../workflow-runtime').loadWorkflow('clipping/reviewDigest').deferredReviewLines(metadata, display).join('\n'), 'utf8');
-    fs.writeFileSync(statePath, `${JSON.stringify({
+    require('./candidate_subtitles').writeJsonAtomic(statePath, {
         version: 1, type: 'own_stream_review_state', metadata,
         entries: results.map(result => ({ reviewIndex: result.reviewIndex ?? result.window?.index,
             metadataPath: result.output.metadataPath }))
-    }, null, 2)}\n`, 'utf8');
+    });
 }
 
 module.exports = { prepareReviewResults, saveReviewState };

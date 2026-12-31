@@ -214,13 +214,12 @@ export class DelayedReplyService implements IDelayedReplyService {
       );
       this.logger.info(`[延迟回复] 尝试添加任务: roomId=${roomId}, goodnightTextPath=${goodnightTextPath}, comicImagePath=${comicImagePath}`);
       
-      // 获取延迟回复配置
-      const delayedReplySettings = BilibiliConfigHelper.getDelayedReplySettings(roomId);
+      const delayedReplySettings = BilibiliConfigHelper.getDelayedReplySettings(roomId, goodnightTextPath, liveEndTime);
       if (!delayedReplySettings) {
         this.logger.warn('⚠️  延迟回复未启用，跳过添加任务', { roomId });
         return '';
       }
-      this.logger.info(`✅ 延迟回复配置已加载: enabled=${delayedReplySettings.enabled}, anchorEnabled=${delayedReplySettings.anchorEnabled}, delayMinutes=${delayedReplySettings.delayMinutes}`);
+      if (delayedReplySettings.recordingEventId) { liveContentSummaryPath = undefined; comicImagePath = undefined; }
 
       // 检查是否已有待处理或处理中的任务（去重逻辑）
       const now = new Date();
@@ -413,6 +412,7 @@ export class DelayedReplyService implements IDelayedReplyService {
 
       const task: DelayedReplyTask = {
         taskId: crypto.randomUUID(),
+        recordingEventId: delayedReplySettings.recordingEventId,
         roomId,
         goodnightTextPath,
         comicImagePath,
@@ -651,6 +651,7 @@ export class DelayedReplyService implements IDelayedReplyService {
     liveContentSummaryPath: string,
     deliveryMode: LiveContentSummaryDeliveryMode
   ): Promise<void> {
+    if (task.recordingEventId) return;
     task.liveContentSummaryPath = path.normalize(liveContentSummaryPath);
     task.liveContentSummaryDeliveryMode = deliveryMode;
 
@@ -1204,7 +1205,7 @@ export class DelayedReplyService implements IDelayedReplyService {
         uid: task.uid
       });
 
-      const resolvedPaths = this.artifactResolver.resolve(task.roomId, task.goodnightTextPath, task.comicImagePath);
+      const resolvedPaths = task.recordingEventId ? task : this.artifactResolver.resolve(task.roomId, task.goodnightTextPath, task.comicImagePath);
       if (resolvedPaths.goodnightTextPath !== task.goodnightTextPath || resolvedPaths.comicImagePath !== task.comicImagePath) {
         task.goodnightTextPath = resolvedPaths.goodnightTextPath;
         task.comicImagePath = resolvedPaths.comicImagePath;
@@ -1251,7 +1252,7 @@ export class DelayedReplyService implements IDelayedReplyService {
         return;
       }
       
-      // 如果找到了目标动态，使用它；否则降级到最新动态
+      if (task.recordingEventId && !targetDynamic) return this.suppressStaleTask(task, '活动场次未找到对应动态，停止回复');
       let finalDynamic: BilibiliDynamic | null = null;
       
       if (targetDynamic) {
@@ -1261,7 +1262,6 @@ export class DelayedReplyService implements IDelayedReplyService {
         });
         finalDynamic = targetDynamic;
       } else {
-        // 超时或没有直播时间信息，降级到最新动态
         if (task.checkCount >= MAX_CHECK_COUNT) {
           this.logger.warn(`⏰ 已达到最大检查次数，降级到最新动态`, {
             taskId: task.taskId,

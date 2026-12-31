@@ -39,7 +39,7 @@ def load_queued_upload_clips(ids_text, job_id, *, api=None):
     indices = [int(clip["reviewIndex"]) for clip in clips]
     if len(set(indices)) != len(indices):
         raise ValueError("queue input has ambiguous review indices")
-    errors = api.validate_groups([clips])
+    errors = api.validate_groups([clips], job=job)
     if errors:
         raise ValueError("; ".join(errors))
     return [{**clip, "idx": int(clip["reviewIndex"]), "path": clip["mediaPath"],

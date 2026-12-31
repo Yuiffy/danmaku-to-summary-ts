@@ -1,3 +1,6 @@
+import { journal } from '../../core/config/UsageJournal';
+import { findSecretsPath } from '../../core/config/ConfigLayers';
+import { modelTransport } from '../../core/config/ModelTransport';
 import * as fs from 'fs';
 import * as path from 'path';
 import { GoogleGenerativeAI } from '@google/generative-ai';
@@ -281,7 +284,7 @@ export class AITextGenerator implements IAITextGenerator {
         };
       }
 
-      const response = await fetch(apiUrl, {
+      const response = await modelTransport(fetch, 'service-text')(apiUrl, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${apiKey}`,
@@ -363,7 +366,7 @@ export class AITextGenerator implements IAITextGenerator {
         agent = new HttpsProxyAgent(proxy);
       }
 
-      const response = await fetch(apiUrl, {
+      const response = await modelTransport(fetch, 'service-text')(apiUrl, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${tuziConfig.apiKey}`,
@@ -717,6 +720,7 @@ export class AITextGenerator implements IAITextGenerator {
       const generatePromise = model.generateContent(prompt);
       const result = await Promise.race([generatePromise, timeoutPromise]);
       const response = await result.response;
+      journal(findSecretsPath(), 'service-text', 'gemini', modelName, 200, response);
       const text = response.text();
 
       // 恢复原始fetch

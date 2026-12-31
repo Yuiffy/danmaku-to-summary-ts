@@ -57,7 +57,7 @@ export function createQuestionReadFactory(runtime: QuestionRuntime, config: Ques
     try {
       const selected = questionScope(questions, config.roomId, request.text, maxRooms);
       scope = `本次查询资料范围：${JSON.stringify(selected.map(({ roomId, name }) => ({ roomId, name })))}。回答与引用必须分清来源。`
-        + streamerKnowledge(selected.map(room => room.roomId));
+        + streamerKnowledge(selected.map(room => room.roomId), request.text);
       // Filtering the configured roots first would silently attribute a disallowed subject to the default room.
       restricted = !config.allConfiguredRooms && questionScope(runtime.questions, config.roomId, request.text, maxRooms)
         .some(room => !allowed.has(room.roomId));

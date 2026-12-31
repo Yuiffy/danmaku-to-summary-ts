@@ -11,10 +11,12 @@ function resolveRoomConfig(base, roomId, recordedAt, now, manualReview) {
             rankThenEdit: { ...base.ai?.rankThenEdit, ...override.ai?.rankThenEdit } } };
     }
     const start = Date.parse(campaign.startsAt), end = Date.parse(campaign.endsAt);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw new Error('Invalid clip campaign dates');
+    const processEnd = Date.parse(campaign.processUntil ?? campaign.endsAt);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || !(processEnd >= end)) throw new Error('Invalid clip campaign dates');
     // Recording filenames use Shanghai local time. Unknown dates fail closed at the actual source entry.
-    const sourceTime = recordedAt === undefined ? now : Date.parse(String(recordedAt || '').replace(' ', 'T') + '+08:00');
-    if (!(sourceTime >= start && sourceTime < end && (manualReview || now >= start && now < end))) return { ...base, enabled: false };
+    const sourceTime = Date.parse(String(recordedAt || '').replace(' ', 'T') + '+08:00');
+    const admitted = recordedAt === undefined ? now >= start && now < processEnd : sourceTime >= start && sourceTime < end;
+    if (!(admitted && (manualReview || now >= start && now < processEnd))) return { ...base, enabled: false };
     const settings = campaign.settings || {};
     return { ...base, ...settings, roomIds: [...new Set([...(base.roomIds || []).map(String), room])],
         ...(campaign.requiredGames ? { campaignContentGate: { id: campaign.id, requiredGames: campaign.requiredGames,

@@ -1,7 +1,8 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const childProcess = require('child_process');
+const { writeJsonAtomic } = require('./candidate_subtitles');
 const ownReview = require('./own_review_report');
 const { resolvePythonBin } = require('./python_bin');
 
@@ -43,7 +44,7 @@ function isOwnClipUploadEligible(result) {
     return ownReview.uploadEligible(result);
 }
 
-function writeOwnUploadManifest(manifestPath, reviewPath, results, metadata) {
+function writeOwnUploadManifest(manifestPath, reviewPath, results, metadata, append = false) {
     const settings = buildOwnUploadSettings(metadata, results[0]?.copy || {});
     const indices = results.map((result, index) => ownReview.reviewIndex(result, index));
     if (new Set(indices).size !== indices.length) throw new Error('Duplicate review indices; refusing ambiguous ID registration');
@@ -63,16 +64,23 @@ function writeOwnUploadManifest(manifestPath, reviewPath, results, metadata) {
             metadataPath: result.output?.metadataPath || null
         }))
     };
-    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    if (append && fs.existsSync(manifestPath)) {
+        const existing = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        if (existing.reviewPath !== reviewPath || !Array.isArray(existing.clips)
+            || existing.clips.some(old => !manifest.clips.some(row => row.reviewIndex === old.reviewIndex && row.metadataPath === old.metadataPath))) {
+            throw new Error('Cannot remove or replace an existing incremental manifest entry');
+        }
+    }
+    writeJsonAtomic(manifestPath, manifest);
     return manifestPath;
 }
 
-function registerReviewForUpload(reviewPath, results, metadata) {
+function registerReviewForUpload(reviewPath, results, metadata, append = false) {
     if (!reviewPath || !results.length) return null;
     const settings = buildOwnUploadSettings(metadata, results[0]?.copy || {});
     const manifestPath = metadata.uploadManifestPath
         || path.join(path.dirname(reviewPath), `${path.basename(reviewPath, path.extname(reviewPath))}_UPLOAD_MANIFEST.json`);
-    writeOwnUploadManifest(manifestPath, reviewPath, results, metadata);
+    writeOwnUploadManifest(manifestPath, reviewPath, results, metadata, append);
     const scriptPath = path.join(__dirname, '../clip_upload_registry.py');
     const args = [
         scriptPath,
@@ -86,14 +94,24 @@ function registerReviewForUpload(reviewPath, results, metadata) {
         '--tid', '21',
         '--label', `${metadata.streamerName || '主播'} ${metadata.recordedAt || ''}`.trim()
     ];
-    const result = spawnSync(resolvePythonBin('python'), args, {
+    const options = {
         cwd: path.resolve(__dirname, '../../..'),
         encoding: 'utf8',
         windowsHide: true,
         shell: false,
         env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
-        stdio: ['ignore', 'pipe', 'pipe']
-    });
+        maxBuffer: 4 * 1024 * 1024
+    };
+    if (append) {
+        return new Promise(resolve => childProcess.execFile(resolvePythonBin('python'), [...args, '--append-only'],
+            { ...options, timeout: 120000 }, (error, stdout, stderr) => resolve(registryReceipt({
+                status: error ? 1 : 0, stdout, stderr: stderr || error?.message
+            }, results, metadata))));
+    }
+    return registryReceipt(childProcess.spawnSync(resolvePythonBin('python'), args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] }), results, metadata);
+}
+
+function registryReceipt(result, results, metadata) {
     const output = `${result.stdout || ''}${result.stderr || ''}`.trim();
     if (result.status !== 0) {
         metadata.registrationError = output || `registry process exit ${result.status}`;
@@ -115,6 +133,7 @@ function registerReviewForUpload(reviewPath, results, metadata) {
         metadata.registrationError = 'Registry returned missing or ambiguous candidate IDs';
         return null;
     }
+    delete metadata.registrationError;
     return registered;
 }
 

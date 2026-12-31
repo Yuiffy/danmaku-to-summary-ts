@@ -159,6 +159,45 @@ RESULT.json 始终 `status: pending_review`、`uploadReady: false`。技术检�
 第一版也不自动等齐四个直播间、不启动录制、不修改后台自动切片设置。若要自动化，需要
 单独设计四路会合、超时降级、去重与跨源审核绑定；不能复用单直播间的已审状态。
 
+## Web 待审成片
+
+成片目录已有技术检查、剪辑方案、标题、简介、封面文字和封面时，可以直接登记。
+一个目录放一条，也可以指定上级目录，按各子目录名的数字顺序整批检查和登记。
+
+```powershell
+npm run clips:register -- --input "D:\clips\联动成片" --apply
+```
+
+省略 `--apply` 只在内存里检查，不写成片目录或登记表。登记成功后在 Web 里核对成片、
+挑标题并决定是否投稿。已有登记、改过的标题、已审核过的元数据不会被覆盖。
+同一批中发现缺件会先汇总问题，不先导入前面几条。已有编号的反馈重试沿用原编号。
+
+- 编辑导出使用 `RESULT.json`、`PLAN.json`、`剪辑时间线.json`，视频旁同名 SRT，
+  以及 `封面.jpg`、`cover.jpg` 或 `cover.png`。标题、简介和封面文字从导出或时间线读取。
+- `clips:collab render` 的 `RESULT.json` 已关联原素材清单、镜头方案和内嵌时间线。
+  对早期未记录路径的版本可用 `--dossier`、`--plan` 指定原文件。使用内嵌版本时仍要有
+  主视角和其他已使用机位的原字幕。仅支持每个镜头使用一个机位的顺切。
+- 单条可用 `--title`、`--description`、`--cover-text`、`--cover` 补充缺少的文案或封面；
+  不会由文件名猜测对白或人物。整批共用的来源、标签、标题前缀用 `--source`、
+  `--tags "标签一,标签二"`、`--prefix`。缺省时使用主视角名称和联动标签，标题开头的
+  `【…】` 作为前缀保留一次。文案仍可在 Web 里改。
+
+### 维护登记格式
+
+命令生成 `COLLAB_REVIEW.json`，多条时另存 `WEB_REVIEW_MANIFEST.json`，再调用
+`import-json --include-pending --new-only`。不需要手填以下内部字段。
+多机位顺切保留 `type` 和 `mode` 为
+`cross_room_collab`、`qaRequired: true`、成片时长以及 `source.multiSource: true`。
+`source` 中的 `primaryId`、`inputs`、`dossierPath` 和 `dossierSha256` 对应本次素材清单。
+`collab` 保存 `planPath`、`timelinePath`、`technicalReviewPath` 和 `sha256.media/srt`。
+每个镜头须能还原到一个原录播区间，当前审核入口不接受叠画或未使用的机位。
+
+`output` 记录成片、封面、`srtPath` 和 `burnedSubtitles: true`。在 `collab.burnedSubtitles`
+中保留 `mode: "burned"`、原 SRT 的 `path` 和 `sha256`。旧导入缺少输出路径或烧录标记时，
+审核会从这份绑定还原，若有候选字幕也须与烧录版本一致。普通候选字幕不能代替烧录凭据。
+人工确认后才写入当前成片的审核记录。投稿前同题核查读取剪辑后时间轴的字幕，
+本地重复片段检查按每个机位在原录播的实际镜头区间比较。
+
 代码归属：`workflows/clipping/collabPolicy` 负责纯规则和时间轴；`collabSync` 负责有界
 能量搜索；`collabRuntime` 负责素材绑定、证据与待审版本编排，并注入媒体适配器；
 `tools/clipping/collab` 负责本地 CLI、现有媒体运行器、ASS 与原声检查的连接。

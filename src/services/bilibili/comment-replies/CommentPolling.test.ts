@@ -105,3 +105,16 @@ test('HTTP 200 HTML is distinguished from explicit HTTP frequency control withou
     expect(JSON.stringify((error as CommentFeedError).diagnostic)).not.toMatch(/SESSDATA|private/u);
   }
 });
+
+test('private read resets back off without advancing earlier sessions or retrying auth failures', async () => {
+  const transport = jest.fn().mockResolvedValueOnce(response(200, { code: 0, data: { session_list: [
+    { talker_id: 10, max_seqno: 4 }, { talker_id: 11, max_seqno: 5 }
+  ] } })).mockRejectedValueOnce(Object.assign(new Error(cookie), { code: 'ECONNRESET' }))
+    .mockResolvedValueOnce(response(403, {}));
+  const api = new CommentApi('99', () => cookie, transport as unknown as typeof fetch);
+  const sessions = { '11': { seqno: 2 } };
+  const read = () => api.privateEvents(['10', '11'], sessions, new AbortController().signal);
+  await expect(read()).rejects.toMatchObject({ retryable: true, diagnostic: { feed: 'private', transportCode: 'ECONNRESET' } });
+  expect(sessions).toEqual({ '11': { seqno: 2 } });
+  await expect(read()).rejects.toThrow('Comment context blocked');
+});

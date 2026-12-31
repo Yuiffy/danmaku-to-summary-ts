@@ -1,6 +1,11 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+jest.mock('./failed_job_notify', () => ({
+  ...jest.requireActual('./failed_job_notify'),
+  notifyFailedJob: jest.fn(async () => true)
+}));
+const { notifyFailedJob } = require('./failed_job_notify');
 const backgroundClipQueue = require('./background_clip_queue');
 
 describe('background_clip_queue', () => {
@@ -15,6 +20,7 @@ describe('background_clip_queue', () => {
   let savedEnv: Record<string, string | undefined>;
 
   beforeEach(() => {
+    notifyFailedJob.mockClear();
     queueDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'danmaku-background-clip-queue-test-'));
     savedEnv = {};
     for (const key of envKeys) {
@@ -82,6 +88,25 @@ describe('background_clip_queue', () => {
     expect(order).toEqual(['room-one', 'room-two']);
     expect(results.reduce((sum, result) => sum + result.processed, 0)).toBe(2);
     expect(backgroundClipQueue.countQueueEntries(queueDirectory)).toBe(0);
+  });
+
+  test('same-millisecond enqueues keep FIFO order even with descending random suffixes', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const suffixes = jest.spyOn(require('node:crypto'), 'randomBytes')
+      .mockImplementationOnce(() => Buffer.alloc(6, 255))
+      .mockImplementationOnce(() => Buffer.alloc(4))
+      .mockImplementationOnce(() => Buffer.alloc(6, 0));
+    try {
+      enqueue('first');
+      enqueue('second');
+    } finally {
+      suffixes.mockRestore();
+      now.mockRestore();
+    }
+    const processed: string[] = [];
+    await backgroundClipQueue.runQueueWorker({ directory: queueDirectory, pollMs: 1, idleGraceMs: 0, staleLockMs: 1000 },
+      async (entry: { roomId: string }) => { processed.push(entry.roomId); });
+    expect(processed).toEqual(['first', 'second']);
   });
 
   test('requeues a working job left by a worker that exited', async () => {
@@ -163,6 +188,8 @@ describe('background_clip_queue', () => {
     const failed = JSON.parse(fs.readFileSync(job.pendingPath.replace('.pending.', '.failed.'), 'utf8'));
     expect(failed.attempts).toBe(3);
     await run(); expect(fail).toHaveBeenCalledTimes(3);
+    expect(notifyFailedJob).toHaveBeenCalledTimes(1);
+    expect(notifyFailedJob).toHaveBeenCalledWith(expect.objectContaining({ entry: failed }));
   });
 
   test('the same explicit activity identity cannot recreate an already completed job', async () => {
@@ -184,7 +211,8 @@ describe('background_clip_queue', () => {
       queue.runQueueWorker({directory: process.argv[2], idleGraceMs: 0, staleLockMs: 1000},
         async () => process.exit(77));`;
     const child = require('child_process').spawnSync(process.execPath,
-      ['-e', script, require.resolve('./background_clip_queue'), queueDirectory], { timeout: 10000, windowsHide: true });
+      ['-e', script, require.resolve('./background_clip_queue'), queueDirectory],
+      { env: { ...process.env }, timeout: 10000, windowsHide: true });
     expect(child.status).toBe(77);
     expect(fs.existsSync(job.pendingPath.replace('.pending.', '.working.'))).toBe(true);
     const expired = new Date(Date.now() - 2000);

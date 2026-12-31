@@ -41,11 +41,11 @@ test('a bubble danmaku is drawn with a background box above the subtitle bar', (
         moments(), 'source', 60, limits, {}, { audience });
     const ass = stickerAss(plan, 1280, 720);
     expect(ass).toContain('Style: Bubble,');
-    // 气泡底是一层 \p1 圆角矩形，颜色和透明度都由行内覆盖决定。
-    expect(ass).toMatch(/\{\\an7\\pos\(\d+,\d+\)\\p1\\bord0\\shad0\\1c&H0E0A07&\\1a&H34&/);
+    expect(ass).toMatch(/\{\\an7\\move\(\d+,\d+,\d+,\d+,0,135\)\\fad\(65,125\)\\p1\\bord\d+\\shad0\\3c&H35182E&\\1c&HF4FCFF&/);
     expect(ass).toMatch(/\}m \d+ \d+ l \d+ \d+ b /);
     expect(ass).toContain('不会这都是走吧');
-    expect(ass).not.toContain('\\move(');
+    expect(ass).toMatch(/\\fs71\\bord0/);
+    expect(plan.effects[0].sound).toEqual({ id: 'bubble_pop', offsetSeconds: 0, levelDb: -6 });
 });
 
 test('a long quoted line wraps inside the bubble instead of a hair-thin banner', () => {
@@ -57,11 +57,13 @@ test('a long quoted line wraps inside the bubble instead of a hair-thin banner',
     // 折行靠 \N，两行以上时底框也要跟着变高，否则文字会溢出气泡。
     const bubbleText = ass.split('\n').find(row => row.includes('Style: Bubble')).length ? ass.split('\n').filter(row => row.includes(',Bubble,')).at(-1) : '';
     expect(bubbleText).toContain('\\N');
-    const boxHeight = Number(/\}m \d+ \d+ l (\d+) \d+ b /.exec(ass)?.[1]);
+    const { bubbleGeometry } = require('./quoteBubble.ts');
+    const boxHeight = bubbleGeometry(plan.effects[0].danmaku, 1920, 1080).h;
     const single = stickerAss(validateCreativePlan({ effects: [{ momentId: 'M1', frameIds: ['M1F0', 'M1F1', 'M1F2'], visualConfirmed: true,
         reason: '观众反应', danmaku: { text: '跳下去再上去', style: 'bubble', y: .14, size: 1 } }] },
         moments(), 'source', 60, limits, {}, { audience: [{ time: 2, text: '跳下去再上去' }] }), 1920, 1080);
-    const singleHeight = Number(/\}m \d+ \d+ l (\d+) \d+ b /.exec(single)?.[1]);
+    expect(single).toContain('跳下去再上去');
+    const singleHeight = bubbleGeometry({ text: '跳下去再上去', y: .14 }, 1920, 1080).h;
     expect(boxHeight).toBeGreaterThan(singleHeight);
     // 每一行都要自己过一遍转义，拼接处不能把 {} 带进 ASS 覆盖块。
     expect(bubbleText).not.toMatch(/\{[^}]*\{/);

@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { visibleDialogue, speakerFill, placeholder } = require('./speakerPresentation.ts');
 const asrBackends = require('../asr/asr_backends');
 const { getOverlappingSegments, clamp } = require('./topic_selection');
 function formatSrtTimestamp(seconds) {
@@ -70,7 +71,8 @@ function writeClipSrt(segments = [], window, outputPath, options = {}) {
     for (const segment of clipSegments) {
         const start = clamp(Number(segment.start) - window.start, 0, window.duration);
         const end = clamp(Number(segment.end) - window.start, 0, window.duration);
-        const rawText = String(segment.text || '').trim();
+        const row = options.speakerReview ? parseSpeakerReviewText(segment.text) : segment;
+        const rawText = visibleDialogue(String(row.text || ''));
         const text = options.stripPunctuation
             ? asrBackends.stripSubtitlePunctuation(rawText)
             : rawText;
@@ -84,6 +86,7 @@ function writeClipSrt(segments = [], window, outputPath, options = {}) {
         lines.push('');
         writtenSegments.push({
             ...segment,
+            ...row,
             start,
             end,
             text: wrappedText
@@ -118,17 +121,6 @@ function assEscapeText(text) {
         .replace(/\u007f/g, '');
 }
 
-const SPEAKER_OUTLINE_COLORS = [
-    '#ff66cc',
-    '#66ccff',
-    '#66e6a3',
-    '#ffcc66',
-    '#b388ff',
-    '#ff7777',
-    '#66d9ff',
-    '#d9d966'
-];
-
 function rgbHexToAssColor(value) {
     const match = String(value || '').trim().match(/^#?([0-9a-f]{6})$/i);
     if (!match) return '&H00000000';
@@ -145,7 +137,7 @@ function buildSpeakerStyles(speakerSegments = []) {
     const speakers = Array.from(new Set(
         speakerSegments
             .map(segment => String(segment?.speaker || '').trim())
-            .filter(Boolean)
+            .filter(label => label && !placeholder.test(label))
     )).sort((a, b) => a.localeCompare(b));
     const styles = new Map();
     const usedNames = new Set(['Default']);
@@ -157,7 +149,7 @@ function buildSpeakerStyles(speakerSegments = []) {
         usedNames.add(name);
         styles.set(speaker, {
             name,
-            outlineColour: rgbHexToAssColor(SPEAKER_OUTLINE_COLORS[index % SPEAKER_OUTLINE_COLORS.length])
+            fill: rgbHexToAssColor(speakerFill(speaker, index))
         });
     });
     return styles;
@@ -189,7 +181,7 @@ function buildBurnAssContentFromSrt(srtContent, style = {}) {
         const match = timeLine.match(/^(\d{2}:\d{2}:\d{2},\d{3})\s+-->\s+(\d{2}:\d{2}:\d{2},\d{3})$/);
         if (!match) return;
         const shouldRewrap = Number.isFinite(maxCharsPerLine) && maxCharsPerLine > 0;
-        const rawText = lines.slice(2).join(shouldRewrap ? '' : '\n').trim();
+        const rawText = visibleDialogue(lines.slice(2).join(shouldRewrap ? '' : '\n'));
         const text = shouldRewrap
             ? wrapSubtitleText(rawText, maxCharsPerLine)
             : rawText;
@@ -201,7 +193,7 @@ function buildBurnAssContentFromSrt(srtContent, style = {}) {
 
     const defaultStyle = `Style: Default,${fontName},${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H00000000,${bold},0,0,0,100,100,0,0,1,${outline},${shadow},${alignment},${marginL},${marginR},${marginV},1`;
     const speakerStyleLines = Array.from(speakerStyles.values()).map(speakerStyle =>
-        `Style: ${speakerStyle.name},${fontName},${fontSize},&H00FFFFFF,&H000000FF,${speakerStyle.outlineColour},&H00000000,${bold},0,0,0,100,100,0,0,1,${outline},${shadow},${alignment},${marginL},${marginR},${marginV},1`
+        `Style: ${speakerStyle.name},${fontName},${fontSize},${speakerStyle.fill},&H000000FF,&H00000000,&H00000000,${bold},0,0,0,100,100,0,0,1,${outline},${shadow},${alignment},${marginL},${marginR},${marginV},1`
     );
 
     return [

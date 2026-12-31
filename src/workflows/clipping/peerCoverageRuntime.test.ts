@@ -1,7 +1,7 @@
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { curateClipWindows, runPeerCuration } from './peerCoverageRuntime';
+import { bindBoundaryAssessment, createWindowRecheck, curateClipWindows, runPeerCuration, verifyPrecisionCoverage } from './peerCoverageRuntime';
 import type { PeerApi } from './peerCoverageApi';
 
 function apiFixture(): PeerApi {
@@ -83,7 +83,7 @@ test('one batch reuses recent searches across different source candidates', asyn
         const api = apiFixture();
         const candidates = ['1', '2'].map(id => ({ id, title: `事件${id}`, roomId: '2', host: '栞栞', source: 'source.mp4',
             start: 0, end: 5, cues: [{ id: 'S1', start: 0, end: 4, text: '完整源字幕' }] }));
-        const results = await runPeerCuration({ candidates, settings: { maxSearchQueries: 2 }, cookie: '', support: false,
+        const results = await runPeerCuration({ candidates, settings: { maxSearchQueries: 2, candidateConcurrency: 2 }, cookie: '', support: false,
             skipEditorialAssessment: true, rerankPeers: true, evidencePath: path.join(root, 'evidence.json'),
             statePath: path.join(root, 'support.json') }, jest.fn(), api);
         expect(results.map(row => row.status)).toEqual(['original', 'original']);
@@ -134,6 +134,45 @@ test('own facade preserves all candidates, prioritizes model scores, and creates
         expect(first[1].curation).toMatchObject({ status: 'original', score: 76, sourceWindow: { start: 10, end: 18 } });
         expect(first[2].curation.status).toBe('budget');
         const before = await fs.readFile(first[1].curation.evidencePath, 'utf8');
+        const verify = row => verifyPrecisionCoverage(row, 'own', input.config.clipCuration, input.info.roomId);
+        const baseline = { ...first[1], window: { start: 10, end: 18 }, source: { srtPath: sourceSrt, mediaPath: input.sourceMedia } };
+        await verify(baseline);
+        await expect(verify({ ...baseline, curation: first[2].curation })).rejects.toThrow('精切前');
+        await expect(verify({ ...baseline, window: { start: 10, end: 19 } })).rejects.toThrow('窗口');
+        await expect(verify({ ...baseline, curation: { ...baseline.curation, score: 99 } })).rejects.toThrow('报告');
+        const check = jest.fn(async row => (await curateClipWindows([row], input, request, api))[0]);
+        const recheck = createWindowRecheck('own', input.config.clipCuration, input.info.roomId, check)!;
+        await recheck(baseline, baseline.window);
+        expect(check).not.toHaveBeenCalled();
+        // Rendered metadata stores the selection source in candidate, unlike the plan.
+        const rendered = { ...baseline, selectionSource: undefined, candidate: { selectionSource: 'model_global_rerank' },
+            publication: { selected: true, score: 95 } };
+        let now = Date.parse(JSON.parse(before).checkedAt) + 899999;
+        const newer = jest.fn(async row => (await curateClipWindows([row], input, request, api))[0]);
+        const fresh = createWindowRecheck('own', input.config.clipCuration, input.info.roomId, newer, () => now)!;
+        await fresh(rendered, baseline.window, undefined, true);
+        expect(newer).not.toHaveBeenCalled();
+        now++;
+        await fresh(rendered, baseline.window); // offline replay
+        expect(newer).not.toHaveBeenCalled();
+        const refreshed = await fresh(rendered, baseline.window, undefined, true);
+        expect(refreshed.curation.status).toBe('original');
+        expect(refreshed.curation.evidencePath).not.toBe(first[1].curation.evidencePath);
+        expect(newer).toHaveBeenCalledWith(expect.objectContaining({ selectionSource: 'model_global_rerank' }), rendered.source);
+        newer.mockResolvedValueOnce({ curation: { status: 'covered', reason: '排队期间已有人发布', support: { status: 'recorded' } } });
+        expect(await fresh(rendered, baseline.window, undefined, true)).toMatchObject({
+            publication: { selected: false, reason: 'curation_covered' }, curation: { status: 'covered', support: { status: 'recorded' } } });
+        expect(rendered.publication.selected).toBe(true);
+        const expanded = { start: 0, end: 18 };
+        const proof = await recheck(rendered, expanded);
+        expect(proof.curation.evidencePath).not.toBe(first[1].curation.evidencePath);
+        await verify({ ...baseline, ...proof, window: expanded });
+        check.mockResolvedValueOnce({ curation: { status: 'covered', reason: '他人已完整覆盖' } });
+        await expect(recheck(baseline, expanded)).rejects.toThrow('他人已完整覆盖');
+        await fs.writeFile(sourceSrt, 'new evidence');
+        await expect(recheck(baseline, expanded)).rejects.toThrow('字幕');
+        expect(check).toHaveBeenCalledTimes(2);
+        await fs.writeFile(sourceSrt, 'source evidence');
         const second = await curateClipWindows(clips, input, request, api);
         expect(second[1].curation.evidencePath).not.toBe(first[1].curation.evidencePath);
         expect(await fs.readFile(first[1].curation.evidencePath, 'utf8')).toBe(before);
@@ -183,5 +222,33 @@ test('keyword topics in another room use the same covered decision and explicit 
         expect(api.search).toHaveBeenCalledTimes(1); expect(api.act).not.toHaveBeenCalled();
         const report = JSON.parse(await fs.readFile(result.curation.evidencePath, 'utf8'));
         expect(report.decisions[0].status).toBe('covered');
+    } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('reuses a fresh independent assessment only for identical retained speech, title and room; search remains mandatory', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bound-assessment-'));
+    try {
+        const sourceSrt = path.join(root, 'source.srt'); await fs.writeFile(sourceSrt, 'evidence');
+        const segments = [{ start: 1, end: 4, text: '我拿到了礼物' }, { start: 5, end: 8, text: '居然是只兔子' }];
+        const assessment = { worthPublishing: true, score: 95, reason: '揭晓礼物内容', queries: ['主播 礼物 兔子'] };
+        const raw = { start: 0, end: 9, title: '收到兔子', selectionSource: 'model_global_rerank', globalSelection: { score: 94 },
+            boundaryReview: { approved: true, assessment } };
+        const clip = bindBoundaryAssessment(raw, '2', [{ id: 'G1', items: segments }], new Set(['G1']));
+        const api = apiFixture();
+        const request = jest.fn(async () => JSON.stringify({ ...assessment, score: 60, worthPublishing: false }));
+        const evaluate = async (row: any, cues = segments, roomId = '2') => (await curateClipWindows([row], {
+            kind: 'own', config: { clipCuration: { enabled: true, roomIds: ['2', '3'], ownMinAssessmentScore: 75 } },
+            info: { roomId, streamerName: '主播' }, sourceSrt, sourceMedia: 'source.mp4', outputRoot: root,
+            statePath: path.join(root, 'support.json'), segments: cues
+        }, request, api))[0].curation;
+        expect(await evaluate({ ...clip, end: 10 })).toMatchObject({ status: 'original', score: 95, assessmentSource: 'boundary_review' });
+        expect(request).not.toHaveBeenCalled();
+        expect(api.search).toHaveBeenCalled();
+        expect(await evaluate({ ...clip, title: '改标题' })).toMatchObject({ status: 'rejected' });
+        expect(await evaluate(clip, [{ ...segments[0], text: '改字幕' }, segments[1]])).toMatchObject({ status: 'rejected' });
+        expect(await evaluate(clip, segments, '3')).toMatchObject({ status: 'rejected' });
+        expect(await evaluate(JSON.parse(JSON.stringify(clip)))).toMatchObject({ status: 'rejected' });
+        expect(await evaluate(bindBoundaryAssessment(raw, '2', [{ id: 'G1', items: segments }], new Set()))).toMatchObject({ status: 'rejected' });
+        expect(request).toHaveBeenCalledTimes(5);
     } finally { await fs.rm(root, { recursive: true, force: true }); }
 });

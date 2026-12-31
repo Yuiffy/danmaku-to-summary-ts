@@ -5,7 +5,7 @@ import { AdminError } from './AdminFiles';
 import { bundleCommand, clipCommand, OperatorCommand } from './AdminCommandPolicy';
 import { FeedbackPlan, missingFeedbackFields, parseFeedbackPlan } from './AdminFeedbackPolicy';
 import { activityRepairCommand } from './AdminWorkflowPolicy';
-import { PreUploadPeerCoverageGate } from './AdminPreUploadPeerCoverage';
+import { PeerCheckpoint, PreUploadPeerCoverageGate, requirePeerClearance } from './AdminPreUploadPeerCoverage';
 import { assertEditorialFulfilled, editorialRequest } from './AdminFeedbackEditorial';
 import * as path from 'path';
 
@@ -147,11 +147,17 @@ export class AdminFeedbackSession {
       metadata.coordinateCommentApproval?.authority === 'feedback'
         && !!metadata.copy?.commentSuggestions?.length);
   }
+  private checkPeers(checkpoint: PeerCheckpoint) {
+    return requirePeerClearance({ clips: this.clips, gate: this.peerCoverageGate, id: this.id, checkpoint,
+      output: this.output, update: this.update, validate: () => this.validate(), directFeedback: this.directFeedback,
+      note: this.note, override: this.peerCoverageOverride });
+  }
   private async applyEditorial(plan: FeedbackPlan): Promise<void> {
     if (!plan.precision && !plan.coordinateComment) return;
     if (!this.directFeedback) throw new AdminError('精切选用与坐标评论需要明确的反馈投稿授权');
     let precisionSelected = false;
     if (plan.precision) {
+      await this.checkPeers('precision');
       this.update({ phase: '正在按反馈精切并检查成片' });
       let captured = '';
       const command = clipCommand(this.id, { action: 'precision', style: 'compact', note: this.note });
@@ -203,6 +209,10 @@ export class AdminFeedbackSession {
     this.update({ plan: { ...plan, ...(humanReview ? { reviewMode: 'human' } : {}) } });
     if (initial.category === 'clip') {
       const record = this.clips.record(this.id), metadata = this.clips.metadata(record);
+      const collab = this.clips.collabOutput(record, metadata);
+      if (collab && (plan.start !== undefined || plan.end !== undefined || plan.corrections?.length || plan.precision)) {
+        throw new AdminError('这条多视角成片需要按原剪辑时间线重制画面或字幕，意见已保存，未投稿');
+      }
       const tags: string[] = Array.isArray(this.edits.tags) ? [...this.edits.tags] : [...initial.tags];
       if (!this.edits.tags && tags.length > 10) {
         // Older feedback renders split compound game names. Restore only exact adjacent
@@ -222,13 +232,13 @@ export class AdminFeedbackSession {
       this.requestedTitle = copy.title as string;
       const sourceKind = plan.sourceKind || initial.evidence.sourceKind || (this.directFeedback ? 'live_speech' : undefined);
       if (!sourceKind && !record.pendingCut) throw new AdminError('需根据现有证据确认发言、转述或播放内容的归属');
-      if (humanReview || this.directFeedback && initial.media && !metadata.selectionRejection && !initial.pendingRebuild && !record.pendingCut
+      if (humanReview || collab && this.directFeedback || this.directFeedback && initial.media && !metadata.selectionRejection && !initial.pendingRebuild && !record.pendingCut
         && plan.start === undefined && !plan.corrections?.length
         // A title edit changes public copy and the reviewed cover, not video timing.
         // In particular, highlight-first subtitles use the composed timeline.
         && ['description', 'coverText'].every(key => !plan[key as keyof FeedbackPlan] || plan[key as keyof FeedbackPlan] === initial[key as keyof typeof initial])) {
         if (initial.pendingRebuild) throw new AdminError('存在待制作修订，不能批准旧成片；请先完成该修订');
-        if (!initial.media || !initial.mediaSubtitles || record.pendingCut) throw new AdminError('尚无完整成片可供人工确认；请先制作并核对');
+        if (!initial.media || (!initial.mediaSubtitles && !collab) || record.pendingCut) throw new AdminError('尚无完整成片可供人工确认；请先制作并核对');
         const approve = clipCommand(this.id, { action: 'approve-review', note: this.note, ...copy, sourceKind });
         if (this.directFeedback) approve.args.push('--feedback-authorized');
         await this.step(this.directFeedback ? '正在保存反馈直投授权' : '正在保存人工审核并校验成片', approve);
@@ -298,35 +308,7 @@ export class AdminFeedbackSession {
     if (this.queued) throw new AdminError('本次已加入投稿队列');
     if (!this.ready()) throw new AdminError(`成片复核尚未通过，未入队：${this.clips.detail(this.id).clip.issues.join('；') || '尚未完成当前版本复核或标题与修改计划不一致'}`);
     const final = this.clips.record(this.id), detail = this.clips.detail(this.id);
-    if (detail.category === 'clip' && this.peerCoverageGate) {
-      const peer = await this.peerCoverageGate.check(this.id, detail, this.output, value => this.update(value));
-      if (peer.status === 'covered' && !this.peerCoverageOverride) {
-        this.update({ phase: '投稿前同题核查未通过（已暂停投稿）' });
-        throw new AdminError(`已确认 B 站存在同题成片，已执行支持并暂停投稿：${peer.reason}`);
-      }
-      if (peer.status === 'needs_review') {
-        if (this.directFeedback && peer.decision?.failureKind === 'platform_unavailable') {
-          this.output(`\n投稿前 B 站同题核查调用失败，按本次反馈投稿授权继续入队：${peer.reason}\n`);
-        } else if (this.peerCoverageOverride && peer.decision?.failureKind !== 'platform_unavailable') {
-          // A human operator already inspected the listed peers and decided they are not a
-          // same-event substitute. Keep the evidence and the decision on an audit trail.
-          this.clips.recordPeerCoverageOverride(this.id, { status: peer.status, reason: peer.reason, note: this.note,
-            bvids: (peer.decision?.matches || []).map((match: any) => String(match?.bvid || '')).filter(Boolean) });
-          this.output(`\n人工已复核同题待核证据，按二次授权继续投稿：${peer.reason}\n`);
-        } else if (this.peerCoverageOverride) {
-          this.update({ phase: '投稿前同题核查不可用（不能人工放行）' });
-          throw new AdminError(`投稿前 B 站同题核查没有可用证据（检索或登录态不可用），不能人工放行，已暂停投稿：${peer.reason}`);
-        } else {
-          this.update({ phase: '投稿前同题核查待人工复核（已暂停投稿）' });
-          throw new AdminError(`投稿前 B 站同题核查未完成，已暂停投稿：${peer.reason}`);
-        }
-      }
-      if (peer.status === 'covered' && this.peerCoverageOverride) {
-        this.clips.recordPeerCoverageOverride(this.id, { status: peer.status, reason: peer.reason, note: this.note,
-          bvids: (peer.decision?.matches || []).map((match: any) => String(match?.bvid || '')).filter(Boolean) });
-        this.output('\n人工已复核同题结果，按二次授权继续投稿。\n');
-      }
-    }
+    await this.checkPeers('upload');
     const command = detail.category === 'clip' ? clipCommand(this.id, { action: 'enqueue', note: this.note, publishApproved: true })
       : bundleCommand(this.id, { action: 'enqueue', note: this.note, publishApproved: true }, detail.category,
         this.clips.checkedInput(final.metadataPath, ['.json']));

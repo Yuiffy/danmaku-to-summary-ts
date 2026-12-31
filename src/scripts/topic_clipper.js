@@ -9,7 +9,7 @@ const { runTopicShadowReview, topicReviewLines } = require('./clipping/topic_rev
 const { buildPreflightEvidence } = require('./clipping/preflight_evidence');
 const { ensureCandidateDraft } = require('./clipping/candidate_subtitles');
 const { ensureCandidatePreview, reusablePreview, previewReviewLines } = require('./clipping/candidate_preview');
-const { isPreflightEnabled, prepareTopicGroup, preflightSelections, sourceFileHash, persistPreflightPlan } = require('./clipping/preflight_runner');
+const { isPreflightEnabled, prepareTopicGroups, sourceFileHash } = require('./clipping/preflight_runner');
 const { selectTopicCandidates, isPendingTopicResult } = require('./clipping/topic_failure_details');
 const { resolvePythonBin } = require('./clipping/python_bin');
 const {
@@ -765,20 +765,14 @@ async function cutClipMedia(source, window, srtPath, outputPath, config = {}) {
                     // rough clips), causing subtitle misalignment. trim+setpts is sample-accurate.
                     const trimStart = String(offsetInRoughClip);
                     const trimEnd = String(Number(offsetInRoughClip) + Number(duration));
-                    await runFfmpeg([
-                        '-y',
-                        ...buildSubtitleBurnInputArgs(config, { forceCpu: config.editCpuFallbackAttempted === true }),
-                        '-i', tempPath,
-                        ...(creativeInputs?.args || []),
-                        '-filter_complex', creative ? creative.buildCreativeFilter(config.creativePlan, videoRes, Number(trimStart), Number(trimEnd), burnAssPath, stickerPath, creativeInputs.bindings, overlay)
+                    await require('./clipping/creativeRender.ts').renderFilterGraph(runFfmpeg,
+                        buildSubtitleBurnInputArgs(config, { forceCpu: config.editCpuFallbackAttempted === true }),
+                        tempPath, creativeInputs?.args || [],
+                        creative ? creative.buildCreativeParts(config.creativePlan, videoRes, Number(trimStart), Number(trimEnd), burnAssPath, stickerPath, creativeInputs.bindings, overlay)
                             : edit ? edit.buildEditFilter(config.editPlan, actualRoughStart, escapeSubtitlePathForFfmpegFilter(burnAssPath), overlay)
                             : `[0:v]trim=start=${trimStart}:end=${trimEnd},setpts=PTS-STARTPTS[sub_v];[0:a]atrim=start=${trimStart}:end=${trimEnd},asetpts=PTS-STARTPTS[sub_a];[sub_v]${burnFilter}[vout]`,
-                        '-map', '[vout]',
-                        '-map', '[sub_a]',
-                        ...buildSubtitleBurnVideoArgs(config, { forceCpu: config.editCpuFallbackAttempted === true }),
-                        '-movflags', '+faststart',
-                        outputPath
-                    ], ffmpegOptions);
+                        buildSubtitleBurnVideoArgs(config, { forceCpu: config.editCpuFallbackAttempted === true }),
+                        outputPath, { ...ffmpegOptions, progressSeconds: creative ? config.creativePlan.duration : edit ? config.editPlan.duration : window.duration });
                     if (config.preserveCoverSource === true) {
                         keepTempForCover = true;
                         coverSourcePath = tempPath;
@@ -1336,15 +1330,15 @@ async function generateTopicClips(options = {}) {
     const aiModelsUsed = new Set();
     const failures = [];
     const diagnostics = { requests: [], failures };
+    const planGroup = usePreflight && prepareTopicGroups(planningGroups, editorialEvidence, config, aiConfig,
+        { ...info, streamerName, mediaPath: source.mediaPath, srtPath: options.srtPath }, diagnostics,
+        { danmaku, bursts, competitionIO: options.competitionIO, concurrency: publicationActive ? publicationConfig.concurrency : 1 });
     if (useEditorial) console.log(`📝 ${bursts.length} 个关键词候选合为 ${allPlanningGroups.length} 组完整上下文,本次处理 ${planningGroups.length} 组`);
     for (const burst of planningGroups) {
         try {
             console.log(`  🔍 [${formatClock(burst.matchStart)}] 命中 ${burst.matchCount} 次,上下文窗口 ${formatClock(burst.start)}-${formatClock(burst.end)}`);
 
-            const segments = usePreflight
-                ? preflightSelections(await prepareTopicGroup(burst, editorialEvidence, config, aiConfig,
-                    { ...info, streamerName, mediaPath: source.mediaPath, srtPath: options.srtPath }, diagnostics, { danmaku, competitionIO: options.competitionIO, recallMatches: bursts.flatMap(item => item.matchSegments) }), burst, config)
-                : useEditorial
+            const segments = usePreflight ? await planGroup(burst) : useEditorial
                 ? await planTopicEventGroup(burst, editorialEvidence, config, aiConfig, streamerName, info, diagnostics)
                 : await segmentBurstWithAI(burst, parsed, streamerName, info, aiConfig);
 
@@ -1630,7 +1624,7 @@ async function generateTopicClips(options = {}) {
 
     await require('./clipping/editorial_styles').finishTopicStylesAndReview(results, {
         config, rootConfig: options.config || {}, info, streamerName, publicationConfig, clipResourceConfig, options,
-        parsed, danmaku, publicationActive
+        parsed, danmaku, publicationActive, outputRoot
     }, { parseTopicSrt, buildPreflightEvidence, parseDanmakuXml, runFfmpeg, resolveFfprobePath,
         coverGenerator, generateClipCover: coverGenerator, getVideoResolution, calculateSubtitleStyle, buildBurnAssContentFromSrt, cutClipMedia, isPendingTopicResult, writeCopyMarkdown });
 

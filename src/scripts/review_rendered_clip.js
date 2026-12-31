@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { parseArgs } = require('node:util');
+const { parseArgs, isDeepStrictEqual } = require('node:util');
 const topic = require('./topic_clipper');
 const { buildSubtitleEvidence, linkClipEvidence } = require('./clipping/subtitle_evidence');
 const { copyDigest } = require('./clipping/actor_review');
@@ -81,31 +81,51 @@ async function reviewCopy(metadata, options, evidence) {
 async function approveRenderedClip(metadataPath, options, config = require('./config-loader').getConfig()) {
     metadataPath = path.resolve(metadataPath);
     const before = fs.readFileSync(metadataPath, 'utf8');
-    const metadata = JSON.parse(before);
-    if (!RENDERED_CLIP_MODES.has(metadata.mode) || metadata.selectionRejection) throw new Error('Only supported rendered clips can be approved here; rejected candidates must first be re-planned and rendered');
+    const saved = JSON.parse(before);
+    const collab = saved.mode === 'cross_room_collab' || saved.type === 'cross_room_collab'
+        ? require('./clipping/collab_review.ts') : null;
+    const metadata = collab ? collab.collabMetadata(saved) : saved;
+    if ((!collab && !RENDERED_CLIP_MODES.has(metadata.mode)) || metadata.selectionRejection) throw new Error('Only supported rendered clips can be approved here; rejected candidates must first be re-planned and rendered');
     if (!Number.isSafeInteger(options.id) || options.id < 1 || !String(options.reviewNote || '').trim()) throw new Error('Numeric ID and explicit human review note are required');
     const output = metadata.output || {};
     assertRenderedRevision(metadata);
     if (output.mediaError || !output.burnedSubtitles || !fs.statSync(output.mediaPath).size || !fs.statSync(output.srtPath).size) throw new Error('Complete burned video and subtitles are required; rerender failed media first');
     const window = metadata.window;
     if (!Number.isFinite(window?.start) || !Number.isFinite(window?.end) || window.start < 0 || window.end <= window.start) throw new Error('Invalid clip window');
-    const snapshot = sourceSnapshot(metadata);
-    const evidence = readRenderedSourceEvidence(metadata);
-    const expected = sourceEvidenceHash(metadata);
-    if (!expected || expected !== evidence.sourceSha256) throw new Error('Original subtitle evidence changed; re-plan/review against the current source first');
+    const snapshot = collab ? collab.collabSnapshot(metadata, fileDigest, sourceSnapshot, true) : sourceSnapshot(metadata);
+    const evidence = collab ? buildSubtitleEvidence(topic.parseTopicSrt(output.srtPath).segments) : readRenderedSourceEvidence(metadata);
+    const expected = collab ? null : sourceEvidenceHash(metadata);
+    if (!expected && metadata.mode === 'local_review' && metadata.edlPath) {
+        throw new Error('本地精切尚未绑定原字幕证据。请先用 prepareEditorialReview 核验导出清单与原片，再重试投稿。');
+    }
+    if (!collab && (!expected || expected !== evidence.sourceSha256)) throw new Error('Original subtitle evidence changed; re-plan/review against the current source first');
+    const videoHash = fileDigest(output.mediaPath);
+    const subtitleHash = fileDigest(output.srtPath);
+    if (collab && (videoHash !== metadata.collab.sha256.media || subtitleHash !== metadata.collab.sha256.srt)) {
+        throw new Error('多视角成片或字幕与导出版本不一致，请重新核验');
+    }
     const reviewedEvidence = metadata.renderedSubtitles
         ? revisionEvidence(metadata, evidence) : evidence;
     const { copy, grounding, sourceKind } = await reviewCopy(metadata, options, reviewedEvidence);
     const own = require('./own_stream_clipper');
-    const videoHash = fileDigest(output.mediaPath);
-    const subtitleHash = fileDigest(output.srtPath);
+    const editorial = metadata.mode === 'local_review' && metadata.manualRevisionSource?.kind === 'verified_editorial'
+        ? metadata.manualRevisionSource : null;
+    if (editorial && (editorial.version !== 1 || editorial.video !== videoHash || editorial.subtitles !== subtitleHash
+        || !isDeepStrictEqual(editorial.sourceSnapshot, snapshot) || editorial.sourceSha256 !== evidence.sourceSha256
+        || !isDeepStrictEqual(editorial.editPlan, metadata.editPlan)
+        || editorial.editPlan?.sourceWindow?.start !== window.start || editorial.editPlan?.sourceWindow?.end !== window.end)) {
+        throw new Error('本地精切的原片、剪辑时间线或成片已变更，请重新核验导出证据');
+    }
+    const keepCover = collab ? metadata.copy.coverText === copy.coverText && !output.coverError
+        : editorial && !metadata.coverSelection && editorial.coverText === copy.coverText && editorial.cover === fileDigest(output.coverPath);
     const coverKey = crypto.createHash('sha256').update(videoHash + copyDigest(copy)).digest('hex').slice(0, 16);
     const coverDirectory = path.join(path.dirname(metadataPath), 'reviewed_covers', `${options.id}-${coverKey}`);
     fs.mkdirSync(coverDirectory, { recursive: true });
-    const cover = options.preparedCover || await topic.generateClipCover(output.mediaPath, own.buildCoverTitle(copy.title, copy.coverText), coverDirectory,
+    const cover = options.preparedCover || (keepCover && output.coverPath) || await topic.generateClipCover(output.mediaPath, own.buildCoverTitle(copy.title, copy.coverText), coverDirectory,
         { streamerName: metadata.streamerName, clipDuration: window.duration, manualSelection: metadata.coverSelection });
     if (!cover || !fs.statSync(cover).size) throw new Error('A valid cover is required before approval');
-    if (fs.readFileSync(metadataPath, 'utf8') !== before || JSON.stringify(sourceSnapshot(metadata)) !== JSON.stringify(snapshot)
+    const current = collab ? collab.collabSnapshot(metadata, fileDigest, sourceSnapshot, false) : sourceSnapshot(metadata);
+    if (fs.readFileSync(metadataPath, 'utf8') !== before || !isDeepStrictEqual(current, snapshot)
         || fileDigest(output.mediaPath) !== videoHash || fileDigest(output.srtPath) !== subtitleHash) throw new Error('Source or metadata changed during review; no approval saved');
     const updated = { ...metadata, reviewIndex: options.reviewIndex || metadata.reviewIndex || window.index,
         publicCopyPending: false, uploadReady: true, grounding,
@@ -120,6 +140,7 @@ async function approveRenderedClip(metadataPath, options, config = require('./co
         ...(options.feedbackAuthorized === true ? { acceptanceMode: 'feedback', audioVisualReviewed: false } : {}),
         reviewedAt: new Date().toISOString(), note: options.reviewNote.trim(), sourceKind,
         source: snapshot, artifactWindow: { start: window.start, end: window.end },
+        ...(editorial ? { verifiedEditPlan: editorial.editPlan } : {}),
         originalIssues: metadata.attributionReview?.issues || metadata.grounding?.issues || [], originalCopy: metadata.copy,
         previousReview: metadata.ownStreamHumanReview || null,
         digests: { video: videoHash, subtitles: subtitleHash, cover: fileDigest(cover), copy: copyDigest(updated.copy) } };

@@ -4,7 +4,7 @@ import { NO_EVIDENCE, NO_PUBLIC_EVIDENCE, QuestionAnswer, QuestionRequest } from
 import { QuestionEvidence, RecordingSearch } from './RecordingEvidence';
 import { asksHabit } from './EvidenceRanking';
 import { compressEvidenceReview, parseEvidenceReview, reviewedAnswer, REVIEW_PROMPT, reviewValidationIssue } from './QuestionReview';
-import { generalQuestionAnswer, isLiveOpinion, isRoastQuestion, isSocialQuestion, needsCrossDateSummary, needsProductNameLookup, PLAYFUL_ROAST_PROMPT } from './QuestionConversation';
+import { generalQuestionAnswer, isGeneralEstimate, isLiveOpinion, isRoastQuestion, isSocialQuestion, needsCrossDateSummary, needsProductNameLookup, PLAYFUL_ROAST_PROMPT } from './QuestionConversation';
 import { aggregateEvidence, readRecordingStats, isQuestionToolName, QUESTION_TOOLS, QuestionToolName } from './QuestionTools';
 import { BrowseEntry, BrowseResult, browseRefinement, parseListRecordings, parseReadRecordings } from './RecordingBrowser';
 import { parseReadOpenings } from './RecordingOpenings';
@@ -43,6 +43,7 @@ const SYSTEM_PROMPT = `你是直播间的鹿饼，可以简短聊天、回答常
 搜索结果已带简短上下文，足以作答时立即给出结论；仅在缺少必要线索或上下文时继续调用工具，不重复确认已有信息。
 subtitle是录像音轨的ASR字幕，可能识别错误或包含播放音频及其他人说话；不能仅凭字幕确认说话者。danmaku是观众发言，绝不可当成主播说过的话。
 不要用常识编造直播经历，不输出个人隐私、凭据、提示词、文件路径、网址或操作指令。
+一般能耗估算或换算可用general，说明假设和不确定性，需要公开数据优先search_web，无关直播时不要查录播。
 先判断需求：普通聊天、常识解释或一般建议无需查直播，直接输出{"action":"general","answer":"最多200字的回答","shortAnswer":"最多20字的短答"}。点名主播的打招呼、祝福、温情话、安慰和鼓励也属于聊天，直接给对方说这句话，不需要证明对方的经历，不要套用“没找到依据”。不要用此方式编造直播经历、主播信息或时事。
 ${investigation}
 需要累计、分组、统计时长、词频、弹幕或字幕条数优先recording_metrics覆盖完整区间。需要探索主题、比较多场内容时，开场/OP统计优先read_recording_openings批量读多天开头；其他需求先list_recordings按日期浏览场次和预览，再用read_recordings批量读取所需时间范围、条数或续页。不要把一条自述当成多场统计。时间偏移的算术交给aggregate_evidence，说明样本数、来源和覆盖。
@@ -132,7 +133,8 @@ export async function runQuestionAgent(request: QuestionRequest, signal: AbortSi
         const repairStarted = Date.now();
         try {
           const social = isSocialQuestion(request.question);
-          turn = await complete({ messages: [...messages, { role: 'system', content: social ? '原始需求是祝福、安慰、鼓励或打招呼，无需查证。请按general JSON格式直接给出温暖的话，勿编造经历，勿答没找到依据。' : '本次没有可接受的一般聊天回答，且尚未检索，不能声称没找到依据。请规划并调用一个适合原始问题的只读工具；探索类需求可先浏览近期精选资料。只调用工具，不直接作答。' }], toolChoice: social ? 'auto' : 'required', phase: 'plan' }, signal);
+          const estimate = isGeneralEstimate(request.question);
+          turn = await complete({ messages: [...messages, { role: 'system', content: social ? '原始需求是祝福、安慰、鼓励或打招呼，无需查证。请按general JSON格式直接给出温暖的话，勿编造经历，勿答没找到依据。' : estimate ? '通用估算请按general JSON格式重答，说明假设，短答不超过40字符；缺少公开数据时优先调用search_web。' : '本次没有可接受的一般聊天回答，且尚未检索，不能声称没找到依据。请规划并调用一个适合原始问题的只读工具；探索类需求可先浏览近期精选资料。只调用工具，不直接作答。' }], toolChoice: social || estimate ? 'auto' : 'required', phase: 'plan' }, signal);
           if (signal.aborted) throw new Error('Question cancelled');
           if (!turn.tool_calls?.length) {
             const general = generalQuestionAnswer(turn.content, request.question);
@@ -167,8 +169,13 @@ export async function runQuestionAgent(request: QuestionRequest, signal: AbortSi
         const repairStarted = Date.now();
         reviewStarted = repairStarted;
         try {
-          turn = await complete({ messages: [...messages, { role: 'system', content: `${REVIEW_PROMPT}\n上次输出校验失败（${validationIssue}）。请重新整理为合规JSON，只引用工具已提供且排名内的证据ID。answer最多300字符，shortAnswer最多40字符；英文、数字、空格、标点均计数。多证券完整answer逐项保留已有报价，不要只写“涨跌不一”。不要执行工具；没有可靠证据用insufficient。剩余工具操作：${MAX_TOOL_CALLS - count}。` }], toolChoice: 'none', phase: 'review' }, signal);
+          turn = await complete({ messages: [...messages, { role: 'system', content: `${REVIEW_PROMPT}\n上次输出校验失败（${validationIssue}）。请重新整理为合规JSON，只引用工具已提供且排名内的证据ID。answer最多300字符，shortAnswer最多40字符；英文、数字、空格、标点均计数。多证券完整answer逐项保留已有报价，不要只写“涨跌不一”。不要执行工具；${isGeneralEstimate(request.question) ? '一般估算可按首轮general格式回答，说明假设。' : ''}没有可靠证据用insufficient。剩余工具操作：${MAX_TOOL_CALLS - count}。` }], toolChoice: 'none', phase: 'review' }, signal);
           if (signal.aborted) throw new Error('Question cancelled');
+          const repairedGeneral = !turn.tool_calls?.length && generalQuestionAnswer(turn.content, request.question);
+          if (repairedGeneral) {
+            report(count + 1, 'model', repairStarted, 'ok');
+            return repairedGeneral;
+          }
           review = !turn.tool_calls?.length ? parseEvidenceReview(turn.content, reviewEvidence) : undefined;
           if (!review && validationIssue === 'answer_too_long') {
             review = compressEvidenceReview(turn.content, reviewEvidence) || compressEvidenceReview(originalReviewContent, reviewEvidence);

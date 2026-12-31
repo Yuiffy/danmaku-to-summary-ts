@@ -15,6 +15,7 @@
     "gifModel": "gpt-image-2.6-sunburst",
     "quality": "high",
     "background": true,
+    "autoResetBonus": true,
     "dailyLimit": 150,
     "userDailyLimit": 8,
     "timeoutMs": 900000,
@@ -67,6 +68,31 @@
         "skin": "小猫帽",
         "referenceImage": "public/reference_images/岁己SUI小猫帽带饼干岁紫色外套双马尾.png",
         "description": "岁己的小猫帽皮肤，白发红瞳双马尾、黑紫色猫耳帽、紫色外套与黑色内搭、黑色厚底长靴和蝙蝠小翅膀；参考图的饼干岁只在用户要求时加入。"
+      },
+      {
+        "name": "岁己·小猫帽无帽版",
+        "aliases": [
+          "小猫帽无帽版",
+          "小猫帽无帽",
+          "小猫帽去帽版",
+          "小猫帽去帽",
+          "小猫帽摘帽版",
+          "小猫帽不戴帽子",
+          "无帽小猫帽",
+          "无帽版小猫帽",
+          "无帽版的小猫帽",
+          "去帽版小猫帽",
+          "去帽版的小猫帽",
+          "没帽子的小猫帽",
+          "没有帽子的小猫帽",
+          "不戴帽子的小猫帽",
+          "岁己小猫帽无帽版",
+          "小猫帽无帽版岁己"
+        ],
+        "baseCharacter": "岁己SUI",
+        "skin": "小猫帽无帽版",
+        "referenceImage": "public/reference_images/sui_cat_hat_no_hat.png",
+        "description": "岁己的小猫帽无帽版，头上没有帽子或兜帽，银白色长卷发、黑色蝴蝶结与星形发夹、金瞳、金色光环，黑色心形镂空上衣和短裤、左右不对称的网袜和长袜。原立绘没有紫色外套。"
       },
       {
         "name": "岁己·JK单马尾无外套",

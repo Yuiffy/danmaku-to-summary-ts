@@ -7,36 +7,58 @@ const { probeMediaDuration } = require('./video_probe');
 const {
     applyFfmpegProcessPriority,
     getFfmpegResourceConfig,
+    isAsrClaimActive,
     startResourcePeakMonitor,
     waitForAsrAvailability,
     waitForCpuAvailability,
     withFfmpegResourceLimits
 } = require('../ffmpeg_resource');
 
-async function runFfmpeg(args, options = {}) {
+const { trackStep, mediaWait, mediaProgress } = require('./clipTelemetry.ts');
+const { admitMedia, frameAtMinimum } = require('./frameBatch.ts');
+
+function runFfmpeg(args, options = {}) {
+    const batch = options.frameBatch;
+    return trackStep(batch ? 'frames' : args.includes('-xerror') ? 'decode' : 'media',
+        () => runMediaProcess(args, options), batch ? { frame: batch.index + 1, total: batch.total } : {});
+}
+
+async function runMediaProcess(args, options) {
+    const capture = options.stdoutLimit;
+    if (capture !== undefined && (args.at(-1) !== 'pipe:1' || !Number.isSafeInteger(capture)
+        || capture < 1 || capture > 32 * 1024 * 1024)) throw new Error('Invalid bounded FFmpeg output');
     const resourceConfig = {
         ...(options.resourceConfig || getFfmpegResourceConfig(configLoader.getConfig())),
-        ...(Number.isFinite(Number(options.threads)) ? { threads: Number(options.threads) } : {})
+        ...(Number.isFinite(Number(options.threads ?? options.ffmpegThreads)) ? { threads: Number(options.threads ?? options.ffmpegThreads) } : {}),
+        ...(process.env.DANMAKU_CLIP_ARCHIVE_WORKER === '1' ? { threads: 1, priority: 'idle', hardThreadLimit: true } : {})
     };
     const stage = options.stage || '话题切片 ffmpeg';
-    const asrState = await waitForAsrAvailability(stage, resourceConfig);
+    const asrState = await admitMedia(args, resourceConfig, options.frameBatch,
+        config => waitForAsrAvailability(stage, config, { onWait: () => mediaWait(0, 'asr') }),
+        () => isAsrClaimActive(resourceConfig), capture ? options.nativeBatch : undefined);
     const effectiveResourceConfig = { ...resourceConfig };
-    if (asrState.asrActive && Number(effectiveResourceConfig.threads) > 0) {
+    if (asrState.asrActive) {
+        effectiveResourceConfig.hardThreadLimit = true;
         const overlapThreads = Math.max(1, Number(effectiveResourceConfig.asrGuard?.overlapThreads) || 1);
         effectiveResourceConfig.threads = Math.min(
-            Number(effectiveResourceConfig.threads),
+            Number(effectiveResourceConfig.threads) || overlapThreads,
             overlapThreads
         );
         console.log(`[resource] ${stage} 与 ASR 重叠，FFmpeg threads=${effectiveResourceConfig.threads}`);
     }
-    const cpuState = await waitForCpuAvailability(stage, effectiveResourceConfig);
-    Object.assign(effectiveResourceConfig, cpuState.resourceOverrides);
+    if (frameAtMinimum(args, options.frameBatch, effectiveResourceConfig)) effectiveResourceConfig.hardThreadLimit = true;
+    else {
+        const cpuState = await waitForCpuAvailability(stage, effectiveResourceConfig);
+        Object.assign(effectiveResourceConfig, cpuState.resourceOverrides);
+    }
+    mediaWait(asrState.waitedMs, asrState.asrActive ? 'overlap' : effectiveResourceConfig.cpuBusy ? 'cpu' : undefined);
     return new Promise((resolve, reject) => {
         const ffmpegPath = options.ffmpegPath || 'ffmpeg';
-        const commandArgs = withFfmpegResourceLimits(args, effectiveResourceConfig);
+        const progress = !capture && mediaProgress(args, options.progressSeconds);
+        const commandArgs = withFfmpegResourceLimits(progress ? ['-progress', 'pipe:1', ...args] : args, effectiveResourceConfig);
         const timeoutMs = Math.max(1, Number(options.timeoutMs) || DEFAULT_CLIP_TOPICS_CONFIG.ffmpegTimeoutMs);
         const child = spawn(ffmpegPath, commandArgs, {
-            stdio: ['ignore', 'ignore', 'pipe'],
+            stdio: ['ignore', capture || progress ? 'pipe' : 'ignore', 'pipe'],
             windowsHide: true,
             shell: false
         });
@@ -74,6 +96,18 @@ async function runFfmpeg(args, options = {}) {
                 finish(() => reject(new Error(`ffmpeg timed out after ${timeoutMs}ms and could not be terminated`)));
             }
         }, timeoutMs);
+        const chunks = [];
+        let bytes = 0;
+        if (progress) child.stdout.on('data', progress);
+        if (capture) child.stdout.on('data', chunk => {
+            if (bytes > capture) return;
+            bytes += chunk.length;
+            if (bytes > capture) {
+                child.kill('SIGKILL');
+                return;
+            }
+            chunks.push(chunk);
+        });
         child.stderr.on('data', chunk => {
             stderr = `${stderr}${chunk.toString()}`.slice(-32768);
         });
@@ -84,8 +118,12 @@ async function runFfmpeg(args, options = {}) {
                     reject(new Error(`ffmpeg timed out after ${timeoutMs}ms`));
                     return;
                 }
+                if (capture && bytes > capture) {
+                    reject(new Error('FFmpeg exceeded bounded output'));
+                    return;
+                }
                 if (code === 0) {
-                    resolve({ stderr, resourcePeak });
+                    resolve({ stderr, resourcePeak, ...(capture ? { stdout: Buffer.concat(chunks, bytes) } : {}) });
                     return;
                 }
                 reject(new Error(`ffmpeg exited with code ${code}: ${stderr.slice(-500)}`));

@@ -183,6 +183,7 @@ async function waitForAsrAvailability(stage, resourceConfig = {}, dependencies =
     while (active()) {
         if (!announced) {
             announced = true;
+            dependencies.onWait?.();
             log(`[resource] ASR 正在使用资源，延后 ${stage} 启动`);
         }
         if (maxWaitMs > 0 && waitedMs >= maxWaitMs) {
@@ -392,7 +393,7 @@ function startResourcePeakMonitor(stage, options = {}) {
 
 function withFfmpegResourceLimits(args, resourceConfig = {}) {
     const threads = normalizeThreads(resourceConfig.threads, DEFAULT_THREADS);
-    if (resourceConfig.cpuBusy && threads > 0) {
+    if ((resourceConfig.cpuBusy || resourceConfig.hardThreadLimit) && threads > 0) {
         const limitedArgs = [...args];
         const threadFlag = flag => /^-threads(?::[av](?::\d+)?)?$/.test(flag);
         const filterFlag = flag => ['-filter_threads', '-filter_complex_threads'].includes(flag);

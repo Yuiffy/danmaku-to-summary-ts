@@ -112,7 +112,7 @@ test('unselected local-only topics receive a short label in the existing ranking
         expect(diagnostics.ranking.skipped[0]).toMatchObject({ candidateIndex: 1, title: '原话中的话题1', score: 40, reason: '看点偏弱' });
         const item = rankResponseFormat(candidates).schema.properties.decisions.items;
         expect(item.required).toContain('topic');
-        expect(item.properties.topic.maxLength).toBe(24);
+        expect(item.properties.topic.maxLength).toBe(10);
         expect(item.properties.reason.maxLength).toBe(36);
     } finally { generate.mockRestore(); }
 });

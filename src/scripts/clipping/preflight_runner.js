@@ -66,6 +66,19 @@ function requestMatches(result, settings) {
         && (!actual.reasoningEffortReturned || actual.reasoningEffortReturned === settings.reasoningEffort));
 }
 
+function prepareTopicGroups(groups, evidence, config, rootConfig, source, diagnostics, options) {
+    const recallMatches = options.bursts.flatMap(item => item.matchSegments);
+    const parallel = options.concurrency >= 2 && (config.review.strategy || 'single') === 'single'
+        && process.env.CLIP_TOPIC_PREFETCH !== '0' && !options.competitionIO
+        && !require('../workflow-runtime').loadWorkflow('clipping/topicRecovery').competitionGuardEnabled?.(source);
+    return require('./topicPlanning.ts').orderedTopicPlanner(groups, diagnostics, parallel, async (group, local, previous) => {
+        if (previous) console.log(`  并行预审关键词组 ${group.index}，按原顺序合并结果`);
+        const prepared = await prepareTopicGroup(group, evidence, config, rootConfig, { ...source }, local,
+            { ...options, recallMatches, previous, recordingDiagnostics: diagnostics });
+        return preflightSelections(prepared, group, config);
+    });
+}
+
 async function prepareTopicGroup(group, evidence, config, rootConfig, source, diagnostics, options = {}) {
     const competitionPolicy = require('../workflow-runtime').loadWorkflow('clipping/topicRecovery');
     let competitionEvidence;
@@ -102,7 +115,8 @@ async function prepareTopicGroup(group, evidence, config, rootConfig, source, di
     };
     if (options.retainedContext) fitContext();
     if (competitionPolicy.competitionGuardEnabled?.(source)) {
-        const io = options.competitionIO || { capture: (time, file) => require('./media_runtime').runFfmpeg([
+        const capture = require('./frameBatch.ts').serialFrameRunner(require('./media_runtime').runFfmpeg);
+        const io = options.competitionIO || { capture: (time, file) => capture([
             '-y', '-ss', String(time), '-i', source.mediaPath, '-frames:v', '1',
             '-vf', 'scale=min(1920\\,iw):-2', '-q:v', '2', file
         ], { ffmpegPath: rootConfig.ffmpegPath || 'ffmpeg', timeoutMs: 30000, threads: 2,
@@ -114,10 +128,12 @@ async function prepareTopicGroup(group, evidence, config, rootConfig, source, di
     let input = buildInput(group);
     if ((!options.retainedContext || contextBudget) && config.review.audioChecks?.enabled === true
         && input.hits.some(hit => hit.recall?.requiresSemanticConfirmation && hit.recall.kind !== 'meme_reference')) {
+        // Local decoding and both window/time budgets stay in source order.
+        if (options.previous) await options.previous;
         const { getAsrConfig, resolvePythonCommand } = require('../asr/asr_backends');
         const backend = getAsrConfig(rootConfig).fun_asr_nano;
         const audio = require('../workflow-runtime').loadWorkflow('clipping/topicRecovery');
-        input.audioChecks = audio.prepareTopicAudio ? await audio.prepareTopicAudio(input, config, source, diagnostics, {
+        input.audioChecks = audio.prepareTopicAudio ? await audio.prepareTopicAudio(input, config, source, options.recordingDiagnostics || diagnostics, {
             python: resolvePythonCommand(backend), pathMap: backend.python_path_map,
             scriptPath: require('path').resolve(__dirname, '../python/topic_audio_checks.py'),
             model: backend.model, vadModel: backend.vad_model || 'fsmn-vad', device: backend.device,
@@ -187,10 +203,11 @@ async function prepareTopicGroup(group, evidence, config, rootConfig, source, di
         try {
             normalized = normalize(result.text);
             if ((phase === 'single' || phase === 'plan') && config.review.audioChecks?.enabled === true) {
+                if (options.previous) await options.previous;
                 const recovery = require('../workflow-runtime').loadWorkflow('clipping/topicRecovery');
                 const { getAsrConfig, resolvePythonCommand } = require('../asr/asr_backends');
                 const backend = getAsrConfig(rootConfig).fun_asr_nano;
-                const audio = recovery.prepareBoundaryAudio ? await recovery.prepareBoundaryAudio(normalized, phaseInput, config, source, diagnostics, {
+                const audio = recovery.prepareBoundaryAudio ? await recovery.prepareBoundaryAudio(normalized, phaseInput, config, source, options.recordingDiagnostics || diagnostics, {
                     python: resolvePythonCommand(backend), pathMap: backend.python_path_map,
                     scriptPath: require('path').resolve(__dirname, '../python/ordinary_subtitle_audio.py'),
                     model: backend.model, sensevoiceModel: 'iic/SenseVoiceSmall', vadModel: backend.vad_model || 'fsmn-vad',
@@ -363,4 +380,4 @@ function preflightSelections(plan, group, config) {
     });
 }
 
-module.exports = { isPreflightEnabled, preflightRequestOptions, prepareTopicGroup, preflightSelections, sourceFileHash, persistPreflightPlan, persistPreparedPlan, requestMatches };
+module.exports = { isPreflightEnabled, preflightRequestOptions, prepareTopicGroup, prepareTopicGroups, preflightSelections, sourceFileHash, persistPreflightPlan, persistPreparedPlan, requestMatches };

@@ -36,6 +36,7 @@ function getQueueConfig(rawConfig = {}, env = process.env) {
             true
         ),
         directory: path.resolve(String(configuredDirectory)),
+        separateArchives: normalizeBoolean(raw.separateArchives, true),
         pollMs: normalizeInteger(env.DANMAKU_BACKGROUND_CLIP_QUEUE_POLL_MS ?? raw.pollMs, DEFAULT_POLL_MS, 100),
         idleGraceMs: normalizeInteger(
             env.DANMAKU_BACKGROUND_CLIP_QUEUE_IDLE_GRACE_MS ?? raw.idleGraceMs,
@@ -54,8 +55,12 @@ function ensureQueueDirectory(directory) {
     fs.mkdirSync(directory, { recursive: true });
 }
 
+let lastJobStamp = 0;
 function createJobId() {
-    return `${Date.now()}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+    // claimNextEntry sorts filenames. Two jobs on the same clock tick must
+    // not race on their random suffixes. enqueuedAt still uses wall time.
+    lastJobStamp = Math.max(Date.now(), lastJobStamp + 1);
+    return `${lastJobStamp}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
 }
 
 function enqueueJob(job, config = {}) {
@@ -341,17 +346,34 @@ function recoverWorkingEntries(directory) {
     }
 }
 
-function claimNextEntry(directory) {
+function recordingResources(payloadPath) {
+    const paths = [payloadPath];
+    try {
+        const payload = JSON.parse(fs.readFileSync(payloadPath, 'utf8'));
+        paths.push(payload.originalMediaPath, payload.processedMediaPath, payload.activityOptions?.mediaPath, payload.videoPathToDelete);
+    } catch { /* Malformed payloads fail in the normal runner. */ }
+    return paths.filter(file => typeof file === 'string' && file).map(file => {
+        let full = path.resolve(file);
+        try { full = fs.realpathSync(full); } catch { /* The source may already have been archived. */ }
+        return process.platform === 'win32' ? full.toLowerCase() : full;
+    });
+}
+
+function claimNextEntry(directory, lane, busy) {
     const pendingFiles = fs.readdirSync(directory)
         .filter(file => /\.pending\.json$/i.test(file))
         .sort();
 
     for (const file of pendingFiles) {
         const pendingPath = path.join(directory, file);
+        let resources;
         try {
             const pending = JSON.parse(fs.readFileSync(pendingPath, 'utf8'));
             if (Number(pending.nextAttemptAt || 0) > Date.now()) continue;
-        } catch { /* Claim malformed entries so they become visible failures. */ }
+            if (lane && (pending.lane === 'archive') !== (lane === 'archive')) continue;
+            resources = lane ? recordingResources(pending.payloadPath) : [];
+            if (resources.some(key => busy.has(key))) continue;
+        } catch { if (lane === 'archive') continue; /* Primary claims malformed entries. */ }
         const workingPath = pendingPath.replace(/\.pending\.json$/i, '.working.json');
         try {
             fs.renameSync(pendingPath, workingPath);
@@ -363,6 +385,7 @@ function claimNextEntry(directory) {
         try {
             return {
                 entryPath: workingPath,
+                resources,
                 entry: JSON.parse(fs.readFileSync(workingPath, 'utf8'))
             };
         } catch (error) {
@@ -411,23 +434,22 @@ async function runQueueWorker(config, processJob, options = {}) {
         clearWorkerLaunchMarker(queueConfig.directory);
         log(`[background-clip-queue] worker acquired pid=${process.pid} directory=${queueConfig.directory}`);
         recoverWorkingEntries(queueConfig.directory);
-        let emptySince = null;
-
-        while (true) {
-            const claimed = claimNextEntry(queueConfig.directory);
-            if (!claimed) {
-                if (emptySince === null) emptySince = Date.now();
-                if (!options.keepAlive && Date.now() - emptySince >= queueConfig.idleGraceMs) break;
-                await delay(queueConfig.pollMs);
-                continue;
-            }
-
-            emptySince = null;
+        const separate = queueConfig.separateArchives && typeof options.archiveWorker === 'function';
+        const { writeJsonAtomic } = require('./clipping/candidate_subtitles');
+        const processClaim = async (claimed, lane) => {
             try {
                 if (claimed.error) {
                     throw new Error(`无法读取队列任务: ${claimed.error.message}`);
                 }
-                await processJob(claimed.entry);
+                const result = lane === 'archive' ? await options.archiveWorker(claimed.entry)
+                    : separate ? await processJob(claimed.entry, { deferArchives: true }) : await processJob(claimed.entry);
+                if (separate && lane === 'highlights' && result?.archiveContinuation) {
+                    const next = { ...claimed.entry, status: 'pending', lane: 'archive',
+                        archiveContinuation: result.archiveContinuation, updatedAt: new Date().toISOString() };
+                    writeJsonAtomic(claimed.entryPath, next);
+                    fs.renameSync(claimed.entryPath, claimed.entryPath.replace(/\.working\.json$/i, '.pending.json'));
+                    return;
+                }
                 processed += 1;
                 fs.renameSync(claimed.entryPath, claimed.entryPath.replace(/\.working\.json$/i, '.done.json'));
             } catch (error) {
@@ -436,7 +458,12 @@ async function runQueueWorker(config, processJob, options = {}) {
                 log(`[background-clip-queue] ${logMessage}`);
                 const failed = require('./workflow-runtime').loadWorkflow('clipping/activityRecovery')
                     .failedJob(claimed.entry || { attempts: 2 }, error, Date.now());
-                require('./clipping/candidate_subtitles').writeJsonAtomic(claimed.entryPath, failed);
+                if (failed.archiveContinuation?.ownFailure) {
+                    // The next attempt must retry the failed highlight, unless held by recovery policy.
+                    delete failed.lane;
+                    delete failed.archiveContinuation;
+                }
+                writeJsonAtomic(claimed.entryPath, failed);
                 fs.renameSync(claimed.entryPath, claimed.entryPath.replace(/\.working\.json$/i, `.${failed.status}.json`));
                 // A settled job used to leave only a temp-directory marker nobody watched.
                 if (failed.status === 'failed') {
@@ -447,7 +474,12 @@ async function runQueueWorker(config, processJob, options = {}) {
                     }
                 }
             }
-        }
+        };
+        await require('./background_clip_lanes.ts').drainClipLanes({
+            ...queueConfig, separate, keepAlive: options.keepAlive,
+            claim: (lane, busy) => claimNextEntry(queueConfig.directory, separate ? lane : null, busy),
+            run: processClaim
+        });
     } finally {
         lock.release();
     }

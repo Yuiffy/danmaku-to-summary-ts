@@ -14,7 +14,7 @@ import { qqVideoPlan } from './QQVideoPolicy';
 
 const project = path.resolve(__dirname, '../../..');
 const skins = [
-  '小红帽', '小花帽', '小蓝帽', '小猫帽', 'JK单马尾无外套', '地雷双马尾黑外套', '地雷长发双啾啾',
+  '小红帽', '小花帽', '小蓝帽', '小猫帽', '小猫帽无帽版', 'JK单马尾无外套', '地雷双马尾黑外套', '地雷长发双啾啾',
   'JK小揪揪外套', 'JK小粉帽外套玩手机', 'JK小粉帽无外套', '黑皮运动岁己露肩晒痕版', '黑皮运动岁己外套版'
 ];
 let root: string, config: QQImageConfig;
@@ -65,13 +65,22 @@ test.each(skins)('queries %s as a skin of 岁己 without generating or exposing 
   const find = tools.find(tool => tool.name === 'find_image_characters')!;
   const result = await find.execute({ query: skin });
   const outfit = config.characters!.find(item => item.skin === skin)!;
-  expect(result).toMatchObject({ characters: [{ name: outfit.name, baseCharacter: '岁己SUI', skin }] });
+  const expected = [{ name: outfit.name, baseCharacter: '岁己SUI', skin }];
+  if (skin === '小猫帽') expected.push({ name: '岁己·小猫帽无帽版', baseCharacter: '岁己SUI', skin: '小猫帽无帽版' });
+  expect(result).toMatchObject({ characters: expected });
   expect(JSON.stringify(result)).not.toMatch(/reference_images|\.png|private-token/u);
   const all = await find.execute({ query: '岁己' }) as { characters: Array<{ skin?: string }>; limited: boolean };
   expect(all.limited).toBe(true);
   expect(all.characters.filter(item => item.skin).map(item => item.skin)).toEqual(skins.slice(0, 11));
-  expect(await find.execute({ query: '小岁' })).toEqual(all);
+  expect(await find.execute({ query: '小岁' })).toMatchObject({ characters: all.characters, limited: all.limited });
   expect(render).not.toHaveBeenCalled(); expect(load).not.toHaveBeenCalled();
+});
+
+test.each(['没帽子的小猫帽', '小猫帽去帽版', '无帽版的小猫帽'])('%s selects only the hatless reference', alias => {
+  const options = { ...config, characters: qqImageCharacters(root, config) };
+  const original = request(`变${alias}`, true);
+  const plan = qqImageCommandPlan(original, { mode: 'edit', instruction: original.text, characters: ['岁己·小猫帽'] }, options, 1);
+  expect(plan.references).toEqual(['public/reference_images/sui_cat_hat_no_hat.png']);
 });
 
 test.each(skins)('%s replaces the default reference even if the agent selects the base identity', skin => {
@@ -150,6 +159,7 @@ test('a quoted skin alias with a preservation request reaches the normal edit to
   await expect(answer(original, new AbortController().signal)).resolves.toBe('图片任务已接收。');
   const organizer = JSON.parse(transport.mock.calls[0][1].body);
   expect(organizer.response_format.json_schema.name).toBe('qq_image_intent');
+  expect(organizer.max_tokens).toBe(3072);
   expect(JSON.parse(organizer.messages[1].content).catalogueReplacement).toBe('岁己·地雷双马尾黑外套');
   expect(render).toHaveBeenCalledTimes(1);
 });

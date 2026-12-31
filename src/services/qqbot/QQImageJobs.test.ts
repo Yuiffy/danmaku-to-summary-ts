@@ -2,6 +2,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { QQImageJobs } from './QQImageJobs';
+import { QQRecords } from './QQRecords';
 import { QQImageResult } from './QQImagePolicy';
 import { qqDigest, qqRequest } from './QQPolicy';
 import { shanghaiDay } from '../bilibili/comment-replies/CommentPolicy';
@@ -71,16 +72,17 @@ test('pickup after restart preserves all source hashes and is bound to the initi
 
 test('supplemental native quote survives restart without entering the generation payload', async () => {
   const f = fixture(); await f.jobs.open(); const first = f.request('creation-message');
+  await new QQRecords(root, appId, f.io.now).write({ ...first, senderName: '原提问人' }, { status: 'accepted' });
   await f.jobs.enqueue(first, command);
   expect(f.io.generate.mock.calls[0][0]).not.toHaveProperty('replyMsgId');
   expect(f.io.generate.mock.calls[0][0].msgId).toBe('');
   f.finish(await f.artifact(first)); await f.jobs.idle(); await f.jobs.close();
   const next = fixture(); await next.jobs.open();
   try {
-    const trigger = next.request('fresh-message', 'member-b');
+    const trigger = { ...next.request('fresh-message', 'member-b'), senderName: '路过群友' };
     expect(next.jobs.hasReady(trigger)).toBe(true);
     const result = await next.jobs.ready(trigger);
-    expect(result?.request).toMatchObject({ msgId: trigger.msgId, replyMsgId: first.msgId, user: first.user });
+    expect(result?.request).toMatchObject({ msgId: trigger.msgId, replyMsgId: first.msgId, user: first.user, senderName: '原提问人' });
     await next.jobs.delivered(result!.request);
     expect(JSON.parse(await fs.readFile(f.journal, 'utf8')).jobs[first.key].status).toBe('delivered');
     expect(next.io.generate).not.toHaveBeenCalled();

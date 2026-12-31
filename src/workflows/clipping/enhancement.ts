@@ -37,6 +37,35 @@ export async function fileDigest(file: string): Promise<string> {
     for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
     return hash.digest('hex');
 }
+
+// Deliberately process-local. JSON metadata, a plan restored from disk or a copied
+// QA flag cannot claim a successful full decode for a different render.
+const decodedPlans = new WeakMap<object, { file: string; identity: string; sha256: string }>();
+function mediaIdentity(file: string) {
+    const stat = fs.statSync(file, { bigint: true });
+    return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
+}
+
+export function fullDecodeArgs(file: string) {
+    return ['-v', 'error', '-xerror', '-i', file, '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'];
+}
+
+export async function decodeCreativeVideo(plan: object, file: string, run: (args: string[]) => Promise<unknown>) {
+    decodedPlans.delete(plan);
+    const identity = mediaIdentity(file);
+    await run(fullDecodeArgs(file));
+    const sha256 = await fileDigest(file);
+    if (identity !== mediaIdentity(file)) throw new Error('Creative render changed during full decode');
+    decodedPlans.set(plan, { file, identity, sha256 });
+}
+
+export async function hasCurrentCreativeDecode(artifact: Artifact): Promise<boolean> {
+    const proof = decodedPlans.get(artifact.creativePlan), file = artifact.output.mediaPath;
+    if (!proof || proof.file !== file || artifact.creativeResult?.status !== 'edited' || artifact.qaResult?.status !== 'passed'
+        || artifact.qaResult.issues?.length || artifact.qaResult.digests?.video !== proof.sha256) return false;
+    return proof.identity === mediaIdentity(file) && proof.sha256 === await fileDigest(file) && proof.identity === mediaIdentity(file);
+}
+
 export async function artifactDigests(artifact: Artifact) {
     if (!artifact.output.coverPath) throw new Error('Missing rendered cover');
     return { video: await fileDigest(artifact.output.mediaPath), cover: await fileDigest(artifact.output.coverPath),

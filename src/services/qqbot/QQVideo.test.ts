@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { qqRequest, publishableQQAnswer, publishableQQVideoReview } from './QQPolicy';
 import { QQ_MEDIA_OPERATOR_LIMITS } from './QQMediaAccess';
+import { qqMediaQuota } from './QQMediaQuota';
 import type { QQImageCharacter } from './QQImagePolicy';
 import { qqVideoPlan, qqVideoRequested, qqVideoStandaloneEdit, QQVideoCommand, QQVideoConfig } from './QQVideoPolicy';
 import { qqVideoSelection, qqVideoSpans } from './QQVideoCutPolicy';
@@ -379,12 +380,55 @@ test('account failure and empty credit wallet produce distinct truthful replies'
   expect((await queue.collect(request('领取视频'), signal())).message).toContain('无需回复积分确认');
 });
 
+test('only an operator can inspect one authenticated member, using the member’s own limits', async () => {
+  const { queue, io } = fixture();
+  const images = { enabled: true, model: 'fixture', quality: 'low' as const, dailyLimit: 150, userDailyLimit: 8, timeoutMs: 1000 };
+  const lookup = (mentions: { member_openid?: string; bot?: boolean }[], content = '<@!bot> 查询 <@!member> 的额度') =>
+    qqRequest({ kind: 'group', rawEventType: 'GROUP_AT_MESSAGE_CREATE', senderId: 'admin', groupOpenid: 'group',
+      messageId: 'lookup', timestamp: new Date(at).toISOString(), content, mentions: [{ is_you: true }, ...mentions] }, at)!;
+  const member = { member_openid: 'member' };
+  const question = lookup([member], '<@!bot> <@!member> 还能画几张？');
+  const user = request('查额度').user;
+  const state = { users: { [user]: { count: 0, starts: [], images: 2, imageStarts: [at] } } };
+  const access = { images, mediaOperators: [question.user] };
+  expect(await qqMediaQuota(question, { images }, state, queue, at, signal(), 'member')).toContain('只有鹿饼运营者');
+  for (const invalid of [lookup([member, member]), lookup([{}]), lookup([{ ...member, bot: true }]), lookup([], '查询 @昵称 的额度'), lookup([])]) {
+    expect(await qqMediaQuota(invalid, access, state, queue, at, signal(), 'member')).toContain('选择一位');
+  }
+  expect(io.bridge).not.toHaveBeenCalled();
+  io.bridge.mockResolvedValue({ status: 'quota', daily: 2, window: 1, active: 0 });
+  expect(await qqMediaQuota(question, access, state, queue, at, signal(), 'member')).toContain('该成员的剩余额度（剩余/上限）\n生图：今日 6/8，近5小时 3/4');
+  expect(io.bridge).toHaveBeenCalledWith(expect.objectContaining({ action: 'quota', owner: expect.objectContaining({ user }) }), expect.anything());
+  expect(question.user).not.toBe(user);
+});
+test('media quota uses personal limits and never generates or reads another user', async () => {
+  const { queue, io } = fixture();
+  const question = request('查额度');
+  const state = { users: { [question.user]: { count: 0, starts: [], images: 8, imageStarts: [at, at - 18000000] } } };
+  const images = { enabled: true, model: 'fixture', quality: 'low' as const, dailyLimit: 150, userDailyLimit: 8, timeoutMs: 1000 };
+  io.bridge.mockResolvedValue({ status: 'quota', daily: 2, window: 1, active: 0 });
+  const answer = await qqMediaQuota(question, { images }, state, queue, at, signal(), 'self');
+  expect(answer).toContain('生图：今日 0/8，近5小时 3/4');
+  expect(answer).toContain('11-16 00:00:00');
+  expect(answer).toContain('视频：今日 14/16，近5小时 7/8，空闲名额 1/1');
+  expect(io.bridge).toHaveBeenCalledWith(expect.objectContaining({ action: 'quota', owner: expect.objectContaining({ user: question.user }) }), expect.anything());
+  expect(io.bridge).toHaveBeenCalledTimes(1);
+  io.bridge.mockRejectedValue(new Error('private'));
+  const partial = await qqMediaQuota(request('查询视频额度'), { images }, state, queue, at, signal(), 'self');
+  expect(partial).toContain('视频额度暂时查不到');
+  expect(partial).not.toContain('private');
+  expect(io.account).not.toHaveBeenCalled();
+});
 test('pickup distinguishes invalid task parameters from provider availability', async () => {
   const { queue, io } = fixture();
   io.bridge.mockResolvedValue({ status: 'paused', failureCode: 'invalid_request' });
   expect((await queue.collect(request('领取视频'), signal())).message).toContain('参数未通过校验');
   io.bridge.mockResolvedValue({ status: 'paused', failureCode: 'provider_unavailable' });
   expect((await queue.collect(request('领取视频'), signal())).message).toContain('生成服务暂时不可用');
+  io.bridge.mockResolvedValue({ status: 'paused', failureCode: 'audio_copyright_failed' });
+  expect((await queue.collect(request('领取视频'), signal())).message).toContain('音频未通过版权校验（20114）');
+  io.bridge.mockResolvedValue({ status: 'paused', failureCode: 'provider_rejected' });
+  expect((await queue.collect(request('领取视频'), signal())).message).toContain('没有更具体的原因');
   expect(io.account).not.toHaveBeenCalled();
 });
 test('collection returns only a registered MP4 within the scoped result directory', async () => {

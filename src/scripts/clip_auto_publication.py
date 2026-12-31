@@ -180,6 +180,22 @@ def _validate_unresolved_signals(metadata, review):
                         or row["end"] > window.get("end", float('-inf')) + 0.01):
                     raise ValueError("subtitle advisory occurrence is outside the reviewed window")
     audio = metadata.get("audioQa") or {}
+    facts = (review.get("technical") or {}).get("facts")
+    verified = facts.get("verifiedOriginalAudio") if isinstance(facts, dict) else None
+    if verified is not None or audio.get("listeningPolicy") == "verified_original_v1":
+        plan = metadata.get("creativePlan") or {}
+        timeline = plan.get("timeline") or {}
+        if (verified != audio or audio.get("listeningReview") != "not_required"
+                or audio.get("listeningPolicy") != "verified_original_v1"
+                or not all(re.fullmatch(r"[a-f0-9]{64}", str(audio.get(key))) for key in ("originalPcmSha256", "renderedPcmSha256"))
+                or type(plan.get("duration")) not in (float, int) or plan["duration"] != metadata.get("window", {}).get("duration")
+                or type(audio.get("seconds")) not in (float, int) or not abs(audio["seconds"] - plan["duration"]) <= .1
+                or audio.get("effects") or audio.get("spedSpans") or any(s.get("suspect") for s in audio.get("seams", []))
+                or plan.get("workflow") != "creative" or plan.get("music") or plan.get("contextQuestion")
+                or plan.get("audioAdjustments") or any(effect.get("sound") for effect in plan.get("effects", []))
+                or timeline.get("holds") or timeline.get("speedWindows")
+                or any(row.get("hold") or row.get("speed", 1) != 1 for row in timeline.get("keep", []))):
+            raise ValueError("verified original audio changed after final publication review")
     creative = metadata.get("creativeResult") or {}
     if (metadata.get("preRenderHold") or metadata.get("sourceExpansionRequest") or metadata.get("storyRepairRequest")
             or "source_window_incomplete" in str(creative.get("reason") or "")

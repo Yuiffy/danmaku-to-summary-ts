@@ -19,6 +19,7 @@ import { parseRecordingCalendar, RecordingCalendar } from './RecordingCalendar';
 import { streamerKnowledge } from './StreamerKnowledge';
 import type { ReactionWindow } from './SpeechReactions';
 import { readLiveOverview } from './LiveOverview';
+import { defaultFile, recall } from '../../../workflows/memory/store';
 
 interface RoomCorpus { room: QuestionRoom; recordings: RecordingEvidence; gifts?: Promise<EvidenceSearchHit[]> }
 interface Origin { corpus: RoomCorpus; localId: string; gift?: EvidenceSearchHit }
@@ -46,7 +47,7 @@ export class QuestionCorpus implements QuestionEvidence {
     this.withProgress = recordingProgress(signal, progress);
     this.rooms = questionScope(config, request.roomId, request.question, maxRooms);
     this.scopeDescription = `本次查询资料范围：${JSON.stringify(this.rooms.map(({ roomId, name }) => ({ roomId, name })))}。回答与引用必须分清来源。`
-      + streamerKnowledge(this.rooms.map(room => room.roomId));
+      + streamerKnowledge(this.rooms.map(room => room.roomId), request.question);
     this.embeddingStatus = config.semantic?.enabled ? 'unavailable' : 'disabled';
     this.corpora = this.rooms.map(room => {
       this.coverage.set(room.roomId, { indexedFiles: 0, indexComplete: false, catalogStatus: config.giftCatalogs?.[room.roomId] ? 'unavailable' : 'disabled', lexicalStatus: config.lexical?.enabled || config.semantic?.enabled ? 'partial' : 'disabled' });
@@ -207,7 +208,24 @@ export class QuestionCorpus implements QuestionEvidence {
       this.signal.throwIfAborted();
       const value = await this.withProgress('历史录播', undefined, () => readLiveOverview(this.config.recordingRoots[room.roomId],
         room.roomId, input.date, this.request.askedAt ?? Date.now(), this.signal));
-      overviews.push({ room: room.name, roomId: room.roomId, ...value, artifacts: value.artifacts.map((artifact, index) => {
+      let memories: ReturnType<typeof recall> = [];
+      if (this.config.streamerMemoryFile !== false) {
+        try {
+          memories = recall(this.config.streamerMemoryFile || defaultFile, {
+            room: room.roomId, roots: this.config.recordingRoots[room.roomId], date: input.date,
+            at: this.request.askedAt ?? Date.now(), question: this.request.question
+          });
+        } catch { /* A missing or unavailable optional index must not prevent overview reads. */ }
+      }
+      const memory = memories.map((event, index) => {
+        const evidenceId = `r${room.roomId}_memory${call}_${index + 1}`;
+        const time = new Date(event.offset * 1000).toISOString().slice(11, 19);
+        const clue: QuestionClue = { kind: 'live-overview', roomId: room.roomId, roomName: room.name,
+          date: event.date, time, title: '直播记忆', excerpt: JSON.stringify(event) };
+        this.overviewClues.set(evidenceId, clue);
+        return { ...event, evidenceId, sourceKind: clue.kind, time };
+      });
+      overviews.push({ room: room.name, roomId: room.roomId, ...value, ...(memory.length ? { memory } : {}), artifacts: value.artifacts.map((artifact, index) => {
         const evidenceId = `r${room.roomId}_overview${call}_${index + 1}`;
         const clue: QuestionClue = { kind: 'live-overview', roomId: room.roomId, roomName: room.name,
           date: value.session?.date || null, time: value.session?.time || '', title: artifact.kind, excerpt: artifact.text };

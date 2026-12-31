@@ -70,7 +70,7 @@ function validDay(value: unknown): value is string {
   return typeof value === 'string' && /^20\d\d-\d\d-\d\d$/u.test(value)
     && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 }
-function literalDays(text: string, observedAt: string): string[] {
+export function literalDays(text: string, observedAt: string): string[] {
   const dates: string[] = [];
   for (const m of text.matchAll(/(20\d\d)[-/.年](\d{1,2})[-/.月](\d{1,2})日?/gu)) {
     dates.push(`${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`);

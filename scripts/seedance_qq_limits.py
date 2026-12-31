@@ -24,18 +24,27 @@ def admitted_at(task):
     return task.get("created_at") if task.get("status") not in {"draft", "cancelled"} else None
 
 
-def admission(tasks, owner, limits, now, exclude=None):
+def occupies_slot(task):
+    # Rejected jobs stay paused for pickup and replay, but have no work left.
+    # Keep ambiguous submissions and recoverable pauses blocking admission.
+    if task.get("status") == "paused":
+        return not (task.get("failure_code") in {"provider_rejected", "audio_copyright_failed"}
+                    and not task.get("inflight") and not task.get("submission_reservations"))
+    return task.get("status") in {"pending", "submitted", "needs_review"}
+
+
+def quota(tasks, owner, limits, now, exclude=None):
     scoped = [task for task in tasks if task.get("qq", {}).get("app") == owner["app"] and task.get("id") != exclude]
     mine = [task for task in scoped if task["qq"]["user"] == owner["user"]]
-    if sum(task.get("status") in {"pending", "submitted", "needs_review", "paused"} for task in mine) >= limits["maxActive"]:
-        return dict(status="busy")
+    active = sum(occupies_slot(task) for task in mine)
     history = sorted((at, task["qq"]["user"]) for task in scoped if isinstance((at := admitted_at(task)), int))
     personal = [at for at, user in history if user == owner["user"]]
     midnight = ((now + 28800) // 86400 + 1) * 86400 - 28800
     today = midnight - 86400
     window = [at for at in personal if at > now - 18000]
     gates = []
-    if sum(at >= today for at in personal) >= limits["userDailyLimit"]:
+    daily = sum(at >= today for at in personal)
+    if daily >= limits["userDailyLimit"]:
         gates.append(("user_daily", midnight))
     if len(window) >= limits["userWindowLimit"]:
         gates.append(("user_window", window[-limits["userWindowLimit"]] + 18000))
@@ -44,6 +53,16 @@ def admission(tasks, owner, limits, now, exclude=None):
     starts = personal if limits["independentInterval"] else [at for at, _ in history]
     if starts and starts[-1] + limits["intervalSeconds"] > now:
         gates.append(("user_interval" if limits["independentInterval"] else "interval", starts[-1] + limits["intervalSeconds"]))
+    result = dict(daily=daily, window=len(window), active=active)
     if gates:
-        return dict(status="limited", limitReason=gates[0][0], retryAt=max(until for _, until in gates) * 1000)
+        result.update(limitReason=gates[0][0], retryAt=max(until for _, until in gates) * 1000)
+    return result
+
+
+def admission(tasks, owner, limits, now, exclude=None):
+    usage = quota(tasks, owner, limits, now, exclude)
+    if usage["active"] >= limits["maxActive"]:
+        return dict(status="busy")
+    if "limitReason" in usage:
+        return dict(status="limited", limitReason=usage["limitReason"], retryAt=usage["retryAt"])
     return None

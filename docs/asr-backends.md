@@ -269,11 +269,17 @@ Whisper 仍调用 `src/scripts/python/batch_whisper.py`，保留原有 GPU 等�
 pip install -r src/scripts/python/requirements-sensevoice.txt
 ```
 
-共享 FunASR 环境固定使用 `funasr==1.4.19`。该版本继续保持重复推理时 VAD、标点与
-speaker 子模型的显式设备配置；这不是新的 VAD 权重或识别准确率保证。单独升级
-toolkit 不应同时重装 PyTorch/CUDA 或放开本项目的 NumPy 上限。更新后应验证本地
-Paraformer/VAD/标点推理、重复调用与设备配置回归，再用于后续新任务。已有 Python
-进程不会自动换掉已导入的库；让任务结束并由下一次子进程加载，避免中断运行中的 ASR。
+共享环境固定使用 `funasr==1.5.0`。已满足运行依赖的旧环境可用
+`python -m pip install --no-deps funasr==1.5.0` 单独更新工具包，保留现有 PyTorch、
+CUDA 和 NumPy 版本。已有 Python 进程会继续使用已导入的代码，让任务自然结束，
+由新进程加载。更新后验证本地 Paraformer、VAD、标点、说话人和情感模型的重复调用，
+并检查 CPU 直播转写与 GPU 离线转写的设备配置。
+
+1.5.0 的 FSMN-VAD 在动态静音模式下，按当前语音段的时长逐帧选择停顿阈值。
+即使 `paraformer-zh` 权重相同，分段变化也可能改变转写。排查漏词时先按
+`.live-asr.json` 的原始窗口回放，再用相同 PCM 交换新旧 VAD 区间做对照。
+单独截短音频会改变上下文。已有实时缓存和 SRT 不会因更新工具包而自动重算，
+复用旧缓存的耗时也不能代表新版从头推理的速度。
 
 RTX 5080 / Blackwell 需要支持 `sm_120` 的 PyTorch CUDA wheel。当前验证可用的是官方 `cu128`：
 
@@ -482,6 +488,34 @@ node src/scripts/enhanced_auto_summary.js "D:/path/to/video.flv" --asr-backend p
 ASR 结果顶层 `timings.postprocess_s` 是统一字幕后处理阶段，不属于 `speaker_processing.timings`。
 
 真实 vLLM adaptive speaker 路径目前仍未在本机完成端到端实测；代码与错误路径可测试，但不要把它写成已验证的运行能力。
+
+### 按活动录制时间预约多视角
+
+活动有多个房主，可能分段录制或断线重连时，可用 [录播活动配置](post-stream-residual-audit.md#多视角录播活动)
+绑定同一组房间。在生产环境用以下命令逐房预检，默认的 `status` 仍只查看一次性开关。
+
+```powershell
+$env:NODE_ENV = 'production'
+npm run asr:speaker-once -- events
+npm run asr:speaker-once -- events <房间号> --json
+```
+
+`recordingEvents[].speakerReferenceManifest` 指向本机 UTF-8 JSON 数组。每项使用
+`role_id`（主播注册表键）、`speaker`（注册表显示名）、`audio_path`（项目相对路径或绝对路径）、
+`sha256`（音频文件摘要）及常规参考参数。预检核对名单、重复路径、文件内容和房主身份。
+请在目标机器上准备音频和清单，避免把大文件或只在一台机器存在的声音样本提交到 Git。
+
+临时缺席时，可在同一活动的 `excludedSpeakerRoomIds` 中列出缺席房间号（字符串数组）。
+该房间恢复日常识别，其余视角同时排除缺席者的活动和日常声纹。原清单、其他场次、
+切片、晚安及录像保留策略不变。
+
+每份符合时段的录播按本房房主和其他房间嘉宾重建名单，强制 Paraformer + CAM++ 全程识别，
+使用逐句证据及说话人字幕。活动样本仅对该文件替换同一人的日常参考，其他人的参考仍参与比较。
+`preserve_exemplars` 模式每人提供 2 至 24 个独立样本，每条 `max_chunks: 1`。
+未达阈值时保留匿名标签。候选录播在
+ASR 前还没有可校验的游戏梗概，所以说话人处理覆盖预约窗口中的所有本组录播。
+队列积压不会关闭这类任务的识别，全局显式 `off` 仍有效。清单损坏会记录警告并退回日常路由。
+每个视角独立识别；多机位时钟同步、音轨合并和跨视角剪辑仍需单独复核。
 
 ### 下一场直播强制完整说话人识别
 
@@ -905,9 +939,11 @@ Paraformer 接力和实时 CPU 缓存使用同一 `asr_window_result` 校验。V
 未提交部分的语音作为当前前缀的识别要求。适配器仅作用于当前隔离模型的一次请求，
 成功或异常均恢复原方法，不改安装的 FunASR。
 
-FunASR 会过滤底层 ASR 的空词结果；只有逐段实际调用过 ASR、返回数量覆盖所有 VAD
-区间、且每段明确返回空 `text` 和空 `timestamp` 时，聚合空列表才允许保存已观察的
-覆盖范围。这表示模型完成了识别但无可输出词，不声称 VAD 未检测到声音。缺少结果、
+底层 ASR 全部返回空词时，FunASR 1.4.19 聚合为 `[]`，1.5.0 返回单条
+`{"key": "...", "text": "", "timestamp": []}`。后者也可能表示批处理丢失结果。
+两种格式都须核对底层调用，只有实际复用一次 VAD、返回数量与区间数一致、且每段
+明确返回空 `text` 和空 `timestamp` 时，才允许保存已观察的覆盖范围。这表示模型
+完成了识别但无可输出词，不声称 VAD 未检测到声音。缺少结果、
 结构无效、部分区间未返回或非空原话被上层丢弃仍失败，不前移检查点。
 
 接力 metadata 新增 `handoff_vad_s`、`handoff_generation_s`、`handoff_vad_reused` 和

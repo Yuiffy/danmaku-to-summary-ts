@@ -1,3 +1,4 @@
+import { modelTransport } from '../../core/config/ModelTransport';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import fetch, { Response } from 'node-fetch';
@@ -115,7 +116,7 @@ export function createQQImageGenerator(root: string, appId: string, config: QQIm
       signal.throwIfAborted();
       const endpoint = settings.url.replace(/\/chat\/completions$/u, references.length || sources.length ? '/images/edits' : '/images/generations');
       stage = 'image_http';
-      const response = await transport(endpoint, { method: 'POST', redirect: 'error', body, signal: signal as any,
+      const response = await modelTransport(transport, 'qq-image', model)(endpoint, { method: 'POST', redirect: 'error', body, signal: signal as any,
         timeout: config.timeoutMs, size: 24 * 1024 * 1024, headers: { ...headers, Authorization: `Bearer ${settings.apiKey}` },
         agent: settings.proxy ? new HttpsProxyAgent(settings.proxy) : undefined });
       if (Number.isInteger(response.status)) detail.httpStatus = response.status;

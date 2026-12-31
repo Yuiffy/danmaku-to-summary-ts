@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ownClipDirectory } from '../../core/media/OwnClipOutput';
-import { AdminClipProgress, clipActivity, clipProgressItem } from './AdminClipProgress';
+import { AdminClipProgress, clipActivity, clipProgressItem, clipUsage } from './AdminClipProgress';
 import { atomicJson } from './AdminFiles';
 import { readClipVideoMedia, readClipVideos } from './AdminClipArtifacts';
 
@@ -226,4 +226,71 @@ it('shows failed queue errors and lets an operator requeue the same source manua
   expect(queued).toMatchObject({ attempts: 0, nextAttemptAt: 0, previousError: expect.stringContaining('Invalid ranked selection size') });
   expect(queued.lastError).toBeUndefined();
   expect(source.payloadPath).toBe(queued.payloadPath);
+});
+
+it('displays parallel archive jobs after highlights and sanitizes current frame activity', () => {
+  const f = fixture(), entry = f.write('z', 'working');
+  f.write('a', 'working', { lane: 'archive' });
+  atomicJson(`${entry.payloadPath}.progress.json`, { pid: 123, stage: 'own', updatedAt: at(-300000) });
+  const activity = { version: 1, pid: 123, stage: 'own', startedAt: now - 299000, updatedAt: now - 3000,
+    current: { phase: 'frames', startedAt: now - 11000, index: 2, frame: 4, total: 14, reason: 'asr', error: 'secret' },
+    asrWaitMs: 15000, aiFinished: 4, waitingForAi: 1 };
+  const file = `${entry.payloadPath}.activity.json`;
+  atomicJson(file, activity);
+  const status = f.reader.status();
+  expect(status.activeJobs).toBe(2);
+  expect(status.queue).toMatchObject([{ id: 'z', activity: { label: '抽帧', at: at(-3000), frame: 4, total: 14,
+    waitReason: '等待语音识别释放资源', index: 2, startedAt: at(-11000), stageStartedAt: at(-299000), asrWaitMs: 15000 } }, { id: 'a', lane: 'archive' }]);
+  expect(JSON.stringify(status)).not.toContain('secret');
+  for (const [speed, allowed] of [[1.25, true], ['secret', false], [-1, false], [50000, false]]) {
+    atomicJson(file, { ...activity, current: { phase: 'media', startedAt: now - 145000, mediaMs: 85212,
+      mediaDurationMs: 170701, speed } });
+    const step = f.reader.status().queue[0].activity;
+    expect(step).toMatchObject({ mediaMs: 85212, mediaDurationMs: 170701 });
+    expect(step?.speed).toBe(allowed ? speed : undefined);
+  }
+  for (const change of [{ pid: 222 }, { stage: 'topics' }, { startedAt: now - 301000 }, { updatedAt: now + 10 },
+    { current: { ...activity.current, phase: 'constructor' } }]) {
+    atomicJson(file, { ...activity, ...change });
+    expect(f.reader.status().queue[0].activity).toBeUndefined();
+  }
+  expect(clipActivity(`[${at(-10)}] [LOG] [resource] ASR 正在使用资源，延后 secret 启动`, at(-100), now))
+    .toEqual({ label: '等待语音识别释放资源', at: at(-10) });
+});
+
+it('binds partial registration and ambiguous enqueue receipts to the current review index and run', () => {
+  const f = videoFixture(), file = path.join(f.directory, 'REVIEW_STATE.json');
+  const state = { type: 'own_stream_review_state', metadata: { source: { mediaPath: f.media }, deliveryStartedAt: f.progress.startedAt,
+    uploadRegistry: { clipIdsByReviewIndex: { 1: 78 }, clipStatusByReviewIndex: { 1: 'review' } },
+    automaticPublication: { unknownIds: [78] } }, entries: [{ reviewIndex: 1, metadataPath: f.progress.entries[0].metadataPath }] };
+  atomicJson(file, state);
+  expect(f.read()?.items[0]).toMatchObject({ uploadId: 78, delivery: 'unknown' });
+  state.metadata.uploadRegistry.clipStatusByReviewIndex[1] = 'queued';
+  atomicJson(file, state);
+  expect(f.read()?.items[0].delivery).toBe('queued');
+  state.metadata.deliveryStartedAt = at(-510000);
+  atomicJson(file, state);
+  expect(f.read()?.items[0].uploadId).toBeUndefined();
+});
+
+it('shows the actionable blocker without leaking provider messages', () => {
+  const f = videoFixture();
+  const metadata = { source: { mediaPath: f.media }, window: { index: 1 },
+    publicationReview: { status: 'needs_review', issues: ['audio_listening_review_pending', 'provider private details'] } };
+  atomicJson(f.progress.entries[0].metadataPath!, metadata);
+  expect(f.read()?.items[0]).toMatchObject({ finalReview: 'failed', issue: '需人工试听' });
+  atomicJson(f.progress.entries[0].metadataPath!, { ...metadata, attributionReview: { status: 'needs_review' } });
+  expect(f.read()?.items[0].issue).toBe('人物或文案依据待核对');
+  expect(JSON.stringify(f.read())).not.toContain('private');
+});
+
+it('reports cumulative known charges across job attempts without exposing arbitrary ledger fields', () => {
+  const row = { requests: 2, unknownCostRequests: 1, unknownUsageRequests: 1, knownEstimatedUsd: .029072,
+    promptTokens: 3584, completionTokens: 10, cachedTokens: null, secret: 'never display' };
+  const value = { version: 1, runs: { a: row, b: row } };
+  expect(clipUsage(value)).toEqual({ requests: 4, unknownCostRequests: 2, unknownUsageRequests: 2, knownEstimatedUsd: .058144,
+    promptTokens: 7168, completionTokens: 20, cachedTokens: null });
+  for (const invalid of [{ requests: true }, { unknownCostRequests: 3 }, { promptTokens: -1 }, { knownEstimatedUsd: '0' }]) {
+    expect(clipUsage({ version: 1, runs: { a: { ...row, ...invalid } } })).toBeUndefined();
+  }
 });

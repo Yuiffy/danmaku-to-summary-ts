@@ -140,11 +140,23 @@ test('queue capacity and per-user capacity bound outstanding requests', async ()
   expect(worker.receive(message('e', { senderId: 'member-d' }))).toBe(false);
   await worker.idle(); expect(io.answer).toHaveBeenCalledTimes(3);
 });
+test.each([
+  ['truncated', '生成内容过长，已被截断'],
+  ['secret_output', '处理请求时出错'],
+  ['network', '网络连接失败']
+] as const)('only sends a fixed public reason for %s', async (code, reason) => {
+  const { worker, message, io } = setup();
+  const error = qqFailure('model_output', code, { requestId: 'private-request-id', httpStatus: 403 });
+  error.message = 'private provider response https://private.invalid/?key=secret';
+  io.answer.mockRejectedValue(error);
+  worker.receive(message('failure')); await worker.idle();
+  expect(io.send.mock.calls[0][1]).toBe(QQ_FAILURE_REPLY + '（' + reason + '）');
+});
 test('failed provider calls spend their reservation and yield a single fixed reply', async () => {
   const { worker, message, io, state } = setup();
   io.answer.mockRejectedValue(new Error('private provider diagnostics'));
   worker.receive(message()); await worker.idle();
-  expect(state.tokens).toBe(QQ_LIMITS.reservation); expect(io.send.mock.calls[0][1]).toBe(QQ_FAILURE_REPLY);
+  expect(state.tokens).toBe(QQ_LIMITS.reservation); expect(io.send.mock.calls[0][1]).toBe(QQ_FAILURE_REPLY + '（处理请求时出错）');
   expect(JSON.stringify(io.report.mock.calls)).not.toContain('private provider');
 });
 test('failure events and stored diagnostics share the receipt hash, including queue wait', async () => {
@@ -202,7 +214,7 @@ test('successful agents settle all model turns after a durable ceiling reservati
   io.answer.mockResolvedValueOnce({ text: '无效结算', tokens: -1 });
   worker.receive(message('invalid')); await worker.idle();
   expect(state.tokens).toBe(4620 + QQ_LIMITS.reservation);
-  expect(io.send.mock.calls[1][1]).toBe(QQ_FAILURE_REPLY);
+  expect(io.send.mock.calls[1][1]).toBe(QQ_FAILURE_REPLY + '（处理请求时出错）');
 });
 test('ambiguous sends pause all work and are never retried', async () => {
   const { worker, message, io, state } = setup();

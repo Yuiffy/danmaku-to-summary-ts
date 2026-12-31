@@ -219,6 +219,9 @@ these stages and the existing creative precision runner before final review.
 `editorialEvidence` validates composing assets, OP provenance and projected SRT;
 final review and the Python worker bind these inputs and the complete timeline.
 The local `tools/clipping/styleRuntime` path remains a compatible facade.
+`tools/clipping/richAssets` prepares read-only Web ID evidence for Codex's
+富素材精切. `workflows/clipping/richAssets` checks ordinary-source eligibility
+and summarizes authored shot plans. It has no automatic selection or upload role.
 `tools/clipping/style` supplies the standalone pending-review command. See
 [three clip modes](clip-precision-experiment.md#三种切片模式与重点前置).
 
@@ -318,6 +321,14 @@ supplementary publication workflows. It adds no content-review stage.
   operations. `background_clip_runner.js` owns execution/progress and remains the
   child CLI target. Summary and campaign adapters import the support module,
   avoiding a dependency cycle through the worker entrypoint.
+- `scripts/background_clip_lanes.ts` coordinates a foreground recording and an
+  isolated archive worker under the queue owner's lock. Only the parent mutates
+  queue entries. A durable continuation retains the job ID and stage receipts.
+- `scripts/clipping/ownDelivery.ts` serializes per-recording registry commits and
+  preserves submission receipts. `own_delivery.js` binds those decisions to files,
+  review and registry adapters. `clipTelemetry.ts` emits per-job activity snapshots
+  for the read-only admin service. Telemetry is never publication authority.
+
 - `scripts/clip_upload_policy.py` owns rolling-window event normalization,
   deduplication and quota calculation without filesystem/network access. The
   registry retains compatibility functions and supplies its current limit/window
@@ -398,6 +409,23 @@ Both `node src/scripts/ai_text_generator.js --check-runtime` and
 compiled stages without contacting providers, reading production queues, or
 starting a scheduler. The larger JS orchestration is still being migrated in
 stages; these compatibility entrypoints remain the supported CLI paths.
+
+### Automatic clip media and usage
+
+The source adapters in `scripts/clipping/astraReview.ts` select eligible song
+packets and automatic final reviews. `astraEvidence.ts` binds local excerpts
+and decodes bounded media through the normal FFmpeg admission path.
+`astraVideo.ts` validates client-side read requests against one clip.
+`astraRequests.ts` pins the project route per review and meters each Responses
+exchange. The main selection and publication workflows retain editorial and
+release authority. Missing usage persistence disables new native requests.
+
+`workflows/ai/usage.ts` owns per-run receipts and summaries.
+`usagePricing.ts` records versioned USD estimates separately from enforced
+CNY reservations. The background worker forwards numeric run summaries into
+a payload sidecar for the read-only admin adapter. Prompt and media bytes
+stay outside these ledgers. See [clip publication](clip-publication-policy.md)
+and [activity policy](stream-activity-clips.md) for scope and rollback.
 
 ### Configuration and history
 
@@ -508,6 +536,10 @@ lexical shadowing or Python runtime imports.
 Cross-room plan memory belongs to `workflows/itinerary`; source adapters attach it to
 ASR discovery and goodnight/image contexts. See [streamer itinerary memory](streamer-itinerary-memory.md)
 for rollout, time/citation contracts, token budgets and read-only accounting commands.
+
+Public stream events belong to `workflows/memory`. The post-stream context adapter
+invokes extraction. `QuestionCorpus.overview` reads the scoped projection for all
+recording tools. See [streamer memory](streamer-itinerary-memory.md#直播长期记忆).
 
 | Symptom/change | Start here |
 | --- | --- |

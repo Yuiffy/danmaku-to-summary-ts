@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 try:
     from .clip_auto_publication import validate_publication_review, validate_saved_authorization
@@ -156,7 +157,7 @@ def validate_attribution(metadata):
 
 def validate_human_review(metadata):
     review = metadata.get("ownStreamHumanReview") or {}
-    if (metadata.get("mode") not in ("own_stream_fun_review", "local_review", "topic_candidate_manual_cut", "manual_clip_queue") or metadata.get("selectionRejection")
+    if (metadata.get("mode") not in ("own_stream_fun_review", "local_review", "topic_candidate_manual_cut", "manual_clip_queue", "cross_room_collab") or metadata.get("selectionRejection")
             or metadata.get("uploadReady") is not True or review.get("version") != 1
             or review.get("status") != "approved" or review.get("authority") != "human"
             or not str(review.get("note") or "").strip()):
@@ -173,6 +174,22 @@ def validate_human_review(metadata):
                   str(copy.get(key) or "") for key in ("title", "coverText", "description")).encode("utf-8")).hexdigest()}
     if not output.get("burnedSubtitles") or hashes != review.get("digests"):
         raise ValueError("clip artifacts changed after human review")
+    if (metadata.get("mode") == "cross_room_collab" or metadata.get("type") == "cross_room_collab"
+            or (review.get("source") or {}).get("kind") == "cross_room_collab"):
+        try:
+            from .clip_collab_review import validate_collab_review
+        except ImportError:
+            from clip_collab_review import validate_collab_review
+        validate_collab_review(metadata, review, _file_digest)
+        return
+    if "verifiedEditPlan" in review or (metadata.get("manualRevisionSource") or {}).get("kind") == "verified_editorial":
+        try:
+            from .clip_publication_duplicates import _bound_editorial
+        except ImportError:
+            from clip_publication_duplicates import _bound_editorial
+        plan = metadata.get("editPlan")
+        if not isinstance(plan, dict) or not _bound_editorial({"id": review.get("clipId")}, metadata, plan):
+            raise ValueError("verified editorial plan changed after human review")
     source = metadata.get("source") or {}
     recorded = review.get("source") or {}
     media = Path(source.get("mediaPath") or "").resolve()
@@ -183,6 +200,15 @@ def validate_human_review(metadata):
               "xmlSha256": _file_digest(source["xmlPath"]) if source.get("xmlPath") else None}
     if actual != recorded:
         raise ValueError("source changed after human review")
+
+
+def validate_visible_subtitles(output):
+    for item in [output, *(output.get("parts") or [])]:
+        path = item.get("srtPath")
+        if path and Path(path).is_file():
+            text = Path(path).read_text(encoding="utf-8-sig")
+            if re.search(r'\[\s*(?:UNKNOWN|SPEAKER[_ -]?\d+|未知说话人)(?:\s+[+-]?[\d.\s]+)?\s*\]', text, re.I):
+                raise ValueError("成片字幕含未识别说话人标签，请移除标签并重新烧录")
 
 
 def validate_registry_qa(groups):
@@ -201,6 +227,7 @@ def validate_registry_qa(groups):
                 continue
             try:
                 metadata = json.loads(Path(metadata_path).read_text(encoding="utf-8-sig"))
+                validate_visible_subtitles(metadata.get("output") or {})
                 if clip.get("socialReviewRequired") or metadata.get("type") == "social_post_video":
                     try:
                         from .social_post_review import social_registry_errors

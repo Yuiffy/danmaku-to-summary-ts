@@ -29,8 +29,9 @@ function recordSelectionDiagnostic(diagnostics, context, result = null, error = 
 }
 
 async function requestSelectionText(prompt, requestOptions, config, rootConfig, info, phase, diagnostics, validate) {
-    return require('../workflow-runtime').loadWorkflow('ai/usage').withUsagePhase(phase, () =>
-        requestSelectionTextInPhase(prompt, requestOptions, config, rootConfig, info, phase, diagnostics, validate));
+    return require('./clipTelemetry.ts').trackRequest(phase, () =>
+        require('../workflow-runtime').loadWorkflow('ai/usage').withUsagePhase(phase, () =>
+            requestSelectionTextInPhase(prompt, requestOptions, config, rootConfig, info, phase, diagnostics, validate)));
 }
 
 async function requestSelectionTextInPhase(prompt, requestOptions, config, rootConfig, info, phase, diagnostics, validate) {
@@ -43,9 +44,12 @@ async function requestSelectionTextInPhase(prompt, requestOptions, config, rootC
     const editorial = config.ai?.rankThenEdit;
     const pinned = editorial?.enabled && editorial.model && !phase.endsWith('-boundary-review')
         && (/^global-rank(?:$|-quota-correction$)|^detail-|^(?:source|final)-boundary-repair/u.test(phase));
-    if (pinned) requestOptions = { ...requestOptions, primaryModel: process.env.CLIP_ASTRA !== '0' && editorial.repairModel === 'gpt-6.3-astra'
-        && /topic-repair|boundary-repair/u.test(phase) ? 'gpt-6.3-astra' : editorial.model, apiMode: 'responses',
-        reasoningEffort: editorial.reasoningEffort, strictEvaluation: true };
+    if (pinned) {
+        const repair = /(?:topic|boundary)-repair$/u.test(phase) && (editorial.repairModel === 'gpt-6.2-sol'
+            || (editorial.repairModel === 'gpt-6.3-astra' && process.env.CLIP_ASTRA !== '0'));
+        requestOptions = { ...requestOptions, primaryModel: repair ? editorial.repairModel : editorial.model, apiMode: 'responses',
+            reasoningEffort: editorial.reasoningEffort, strictEvaluation: true };
+    }
     const retry = { ...config.ai?.retry, ...config.ai?.retryByStage?.[stageName], ...requestOptions.retry };
     requestOptions = { ...requestOptions, ...(Object.keys(retry).length ? { retry } : {}) };
     const stage = config.ai?.stages?.[stageName];

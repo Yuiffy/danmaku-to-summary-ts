@@ -15,6 +15,16 @@ afterEach(() => { global.fetch = fetchOriginal; delete process.env.ADMIN_TOKEN_F
 function request(endpoint: string, options: RequestInit = {}) {
   return new NextRequest(`http://127.0.0.1:3000/api/admin${endpoint}`, { ...options, headers: { Host: '127.0.0.1:3000', ...options.headers } });
 }
+it('forwards on-demand Qwen checks for numeric clip IDs only', async () => {
+  const endpoint = '/clips/42/qwen-check';
+  fetchMock.mockResolvedValueOnce(Response.json({ revision: '' })).mockResolvedValueOnce(Response.json({}, { status: 202 }));
+  expect((await forwardAdmin(request(endpoint))).status).toBe(200);
+  const body = JSON.stringify({ revision: 'current' });
+  expect((await forwardAdmin(request(endpoint, { method: 'POST', body }))).status).toBe(202);
+  expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST', body });
+  expect((await forwardAdmin(request('/clips/all/qwen-check'))).status).toBe(404);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
 it('proxies AI video queue/history and ranged video reads through fixed readonly routes', async () => {
   fetchMock.mockResolvedValueOnce(Response.json({ rows: [] }));
   expect((await forwardAdmin(request('/queues/ai-video?view=history&page=2'))).status).toBe(200);
@@ -210,4 +220,12 @@ it('forwards read-only ASR history pagination and rejects writes before reaching
   fetchMock.mockClear();
   expect((await forwardAdmin(request('/queues/asr/history', { method: 'POST', body: '{}' }))).status).toBe(405);
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('allows only reads on the exact AI usage endpoint', async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({ rows: [] }));
+  expect((await forwardAdmin(request('/ai-usage'))).status).toBe(200);
+  expect((await forwardAdmin(request('/ai-usage', { method: 'POST' }))).status).toBe(405);
+  expect((await forwardAdmin(request('/ai-usage/raw'))).status).toBe(404);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
 });

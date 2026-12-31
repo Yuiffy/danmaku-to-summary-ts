@@ -490,6 +490,12 @@ async function prepareLiveGenerationContext(highlightPath, roomId, config, optio
                 context.participantDiscovery, context.itineraryMemory, config);
         }
     } catch (error) { context.sources.itineraryMemoryError = String(error.message); }
+    if (config.ai?.streamerMemory?.enabled === true && options.srtPath && context.recordingStartTime && options.generateItinerary) {
+        try {
+            const memory = require('./workflow-runtime').loadWorkflow('memory/runtime');
+            context.sources.streamerMemory = await memory.learnSession(itineraryOptions, options.generateItinerary);
+        } catch { context.sources.streamerMemory = { status: 'unavailable' }; }
+    }
     const outputPath = writeLiveGenerationContext(highlightPath, context);
     return { context, outputPath };
 }

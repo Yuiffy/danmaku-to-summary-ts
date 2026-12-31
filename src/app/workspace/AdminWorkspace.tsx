@@ -16,14 +16,16 @@ import { CampaignCandidates } from './CampaignCandidates';
 import { UploadQueue } from './UploadQueue';
 import { AsrQueue } from './AsrQueue';
 import { ClipProgress } from './ClipProgress';
+import { AIUsage } from './AIUsage';
 import { AIVideoQueue } from './AIVideoQueue';
 import { useResource } from './client';
 import { SuiButtonReview } from './SuiButtonReview';
 
-type View = 'review' | 'fuya' | 'sui-buttons' | 'config' | 'reminders' | 'operations' | 'delayed' | 'questions' | 'login' | 'comments' | 'feedback' | 'qq' | 'qq-chat' | 'qq-knowledge' | 'ai-video';
+type View = 'review' | 'fuya' | 'sui-buttons' | 'config' | 'reminders' | 'operations' | 'delayed' | 'questions' | 'login' | 'comments' | 'feedback' | 'qq' | 'qq-chat' | 'qq-knowledge' | 'ai-video' | 'ai-usage';
 const navigation: { id: View; mark: string; name: string; caption: string }[] = [
   { id: 'review', mark: '▷', name: '视频审核', caption: '素材 · 字幕 · 投稿' },
   { id: 'fuya', mark: '◇', name: '候补切片', caption: '逐场候补 · 原片审核' },
+  { id: 'ai-usage', mark: '▥', name: 'AI 用量', caption: 'Token · 费用 · 渠道' },
   { id: 'ai-video', mark: '▻', name: 'AI 视频', caption: '生成队列 · 历史记录' },
   { id: 'sui-buttons', mark: '♪', name: '岁己按钮', caption: '原视频审核 · 音频审核' },
   { id: 'config', mark: '≡', name: '配置', caption: '处理流程与房间规则' },
@@ -66,6 +68,7 @@ export function AdminWorkspace() {
       <div className="workspace-body" key={view}>
         {view === 'review' && <ClipReview onJobs={() => navigate('operations')} />}
         {view === 'fuya' && <CampaignCandidates />}
+        {view === 'ai-usage' && <AIUsage />}
         {view === 'ai-video' && <AIVideoQueue />}
         {view === 'sui-buttons' && <SuiButtonReview />}
         {view === 'config' && <ConfigEditor />}

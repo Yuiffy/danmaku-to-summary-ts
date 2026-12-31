@@ -80,6 +80,25 @@ class ClipPublicationDuplicatesTests(unittest.TestCase):
         self.old.update(start=1180, duration=20)
         self.assertTrue(self.errors(clips=[self.old], metadata={'new.json': precision}))
 
+    def test_bound_local_montage_compares_only_retained_intervals_without_creative_result(self):
+        bounds = dict(start=100, end=9100)
+        plan = dict(version=1, mode='editorial', sourceId='source', sourceWindow=bounds,
+                    keep=[dict(start=100, end=110), dict(start=9090, end=9100)])
+        hashes = dict(video='a' * 64, subtitles='b' * 64)
+        source = dict(mediaPath=self.new['sourceMediaPath'])
+        binding = dict(version=1, kind='verified_editorial', sourceSnapshot=source, editPlan=plan, **hashes)
+        review = dict(version=1, authority='human', status='approved', clipId=self.new['id'],
+                      source=source, verifiedEditPlan=plan, artifactWindow=bounds, digests=hashes)
+        meta = dict(mode='local_review', uploadReady=True, window=dict(bounds, duration=20),
+                    editPlan=plan, manualRevisionSource=binding, ownStreamHumanReview=review)
+        self.assertFalse(self.errors(metadata={'new.json': meta}))
+        for bad in [dict(meta, uploadReady=False), dict(meta, window=dict(bounds, duration=25)),
+                    dict(meta, manualRevisionSource=dict(binding, video='c' * 64)),
+                    dict(meta, ownStreamHumanReview=dict(review, clipId=999))]:
+            self.assertTrue(self.errors(metadata={'new.json': bad}))
+        self.old.update(start=9090, duration=10)
+        self.assertTrue(self.errors(metadata={'new.json': meta}))
+
     def test_invalid_or_unreviewed_precision_does_not_hide_outer_overlap(self):
         for keep in ([], [{'start': 6000, 'end': 6020}], [{'start': 4600, 'end': 4590}], [None]):
             metadata = {'window': {'start': 4546.289, 'end': 4716.22},

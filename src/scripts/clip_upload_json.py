@@ -8,20 +8,73 @@ from types import ModuleType
 from typing import Any, Dict, List, Optional
 
 
+def add_command(sub, handler) -> None:
+    p = sub.add_parser("import-json", help="Import a generated clip JSON manifest into the short-id registry")
+    p.add_argument("--manifest", required=True, help="批次 manifest 或单个切片 metadata JSON")
+    p.add_argument("--review", default=None, help="仅作为人工审核链接保存，不参与机器解析")
+    p.add_argument("--source", default="")
+    p.add_argument("--tags", default="")
+    p.add_argument("--prefix", default="")
+    p.add_argument("--tid", type=int, default=None)
+    p.add_argument("--state", default=None)
+    p.add_argument("--label", default="")
+    p.add_argument("--batch-id", default="")
+    p.add_argument("--include-pending", action="store_true", help="Reserve IDs for persisted, unapproved metadata; never authorizes upload")
+    p.add_argument("--new-only", action="store_true", help="Reject existing media or metadata instead of refreshing a registered edit")
+    p.add_argument("--append-only", action="store_true", help="Grow one automatic review manifest without rewriting previously registered IDs")
+    p.set_defaults(func=handler)
+
+
+def _append_indices(path: Path, registry: Dict[str, Any], api: ModuleType):
+    """Under the mutation lock, skip previous rows without revalidating or changing their approvals."""
+    manifest = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(manifest, dict) or manifest.get("type") != "bilibili_clip_upload_manifest" or not manifest.get("clips"):
+        raise ValueError("append requires a nonempty generated batch manifest")
+    paths = {}
+    for item in manifest["clips"]:
+        index = item.get("reviewIndex") if isinstance(item, dict) else None
+        if type(index) is not int or index < 1 or index in paths or not item.get("metadataPath"):
+            raise ValueError("ambiguous append identity")
+        paths[index] = api.normalize_path(path.parent / item["metadataPath"])
+    if len(set(paths.values())) != len(paths):
+        raise ValueError("duplicate append metadata")
+    preserved = {}
+    for record in registry["clips"].values():
+        if not isinstance(record, dict) or record.get("manifestPath") != str(path):
+            continue
+        index = record.get("reviewIndex")
+        if index not in paths or index in preserved or not api.paths_match(paths[index], record.get("metadataPath") or ""):
+            raise ValueError("append cannot replace or omit an existing review index")
+        preserved[index] = record["id"]
+    return paths, preserved
+
+
 def import_json(args: argparse.Namespace, api: ModuleType) -> int:
     """Called under the registry mutation lock; the API preserves CLI/test paths."""
     manifest_path = Path(args.manifest).expanduser().resolve()
     if not manifest_path.exists():
         print(f"[ERROR] upload manifest not found: {manifest_path}", file=sys.stderr)
         return 2
+    append = bool(getattr(args, "append_only", False))
+    registry = api.load_json(api.REGISTRY_PATH, api.default_registry())
+    preserved = {}
     try:
+        if append:
+            if getattr(args, "new_only", False):
+                raise ValueError("new-only cannot be combined with append-only")
+            paths, preserved = _append_indices(manifest_path, registry, api)
         clips = api.load_upload_manifest(
             manifest_path, default_source=args.source or "", default_tags=api.parse_tags(args.tags),
             default_prefix=args.prefix or "", default_tid=int(args.tid or 21), review_path=args.review or "",
-            allow_pending_review=bool(getattr(args, "include_pending", False)))
+            allow_pending_review=bool(getattr(args, "include_pending", False)),
+            **({"selected_indices": set(paths) - set(preserved)} if append else {}))
+        if append and {clip["reviewIndex"] for clip in clips} != set(paths) - set(preserved):
+            raise ValueError("incomplete append result")
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
         print(f"[ERROR] cannot read upload JSON {manifest_path}: {exc}", file=sys.stderr)
         return 2
+    if append and not clips:
+        return _receipt(registry, [preserved[i] for i in paths], manifest_path, [])
     if not clips:
         print(f"[ERROR] no clips found in upload JSON: {manifest_path}", file=sys.stderr)
         return 2
@@ -42,9 +95,9 @@ def import_json(args: argparse.Namespace, api: ModuleType) -> int:
     review_str = api.normalize_path(review_value) if review_value else ""
     manifest_str = api.normalize_path(manifest_path)
     state_str = api.normalize_path(state_path)
-    batch_id = args.batch_id or api.batch_key(manifest_str, source, prefix, tags, tid, state_str)
-    registry = api.load_json(api.REGISTRY_PATH, api.default_registry())
-    api.normalize_registry_media_paths(registry)
+    batch_id = args.batch_id or api.batch_key(manifest_str, source, prefix, [] if append else tags, tid, state_str)
+    if not append:
+        api.normalize_registry_media_paths(registry)
 
     def find_existing_id(clip: Dict[str, Any]) -> Optional[int]:
         metadata_path = clip.get("metadataPath") or ""
@@ -65,8 +118,20 @@ def import_json(args: argparse.Namespace, api: ModuleType) -> int:
         return None
 
     ids: List[int] = []
+    created = []
     for clip in clips:
         clip_id = find_existing_id(clip)
+        if append and clip_id is not None:
+            print(f"[ERROR] append conflicts with existing ID{clip_id}; no records changed", file=sys.stderr)
+            return 2
+        if getattr(args, "new_only", False):
+            # Recheck under the registry lock, including edits moved to another manifest.
+            if clip_id is None and clip.get("mediaPath"):
+                clip_id = next((int(k) for k, old in registry["clips"].items()
+                                if old.get("mediaPath") and api.paths_match(old["mediaPath"], clip["mediaPath"])), None)
+            if clip_id is not None:
+                print(f"[ERROR] already registered as ID{clip_id}; no edits imported", file=sys.stderr)
+                return 2
         record_data = {
             "batchId": batch_id, "manifestPath": manifest_str,
             "metadataPath": api.normalize_path(clip["metadataPath"]) if clip.get("metadataPath") else "",
@@ -104,6 +169,7 @@ def import_json(args: argparse.Namespace, api: ModuleType) -> int:
                if clip.get("activityReviewRequired") or clip.get("gameReviewRequired") else {}),
         }
         if clip_id is None:
+            created.append(record_data["reviewIndex"])
             clip_id = int(registry.get("nextClipId") or 1)
             registry["nextClipId"] = clip_id + 1
             registry.setdefault("clips", {})[str(clip_id)] = {
@@ -146,6 +212,9 @@ def import_json(args: argparse.Namespace, api: ModuleType) -> int:
                     record.pop("candidateError", None)
         ids.append(clip_id)
 
+    if append:
+        preserved.update(zip(created, ids))
+        ids = [preserved[i] for i in paths]
     registry.setdefault("batches", {})[batch_id] = {
         "id": batch_id, "label": args.label or source,
         "createdAt": registry.get("batches", {}).get(batch_id, {}).get("createdAt") or api.now_iso(),
@@ -154,11 +223,16 @@ def import_json(args: argparse.Namespace, api: ModuleType) -> int:
         "source": source, "prefix": prefix, "tags": tags, "tid": tid, "clipIds": ids, "sourceFormat": "json",
     }
     api.save_json(api.REGISTRY_PATH, registry)
+    return _receipt(registry, ids, manifest_path, created if append else None)
+
+
+def _receipt(registry, ids, manifest_path, created):
     print(f"[OK] imported {len(ids)} clips from {manifest_path}")
     print("IDs:", ",".join(str(i) for i in ids))
     records = [registry["clips"][str(clip_id)] for clip_id in ids]
     print("REGISTRY_RESULT:", json.dumps({
         "clipIds": ids,
+        **({"createdReviewIndices": created} if created is not None else {}),
         "clipIdsByReviewIndex": {str(record["reviewIndex"]): record["id"] for record in records},
         "reviewPendingByReviewIndex": {str(record["reviewIndex"]): bool(record.get("reviewPending")) for record in records},
         "reviewIssuesByReviewIndex": {str(record["reviewIndex"]): record.get("reviewIssues") or [] for record in records},

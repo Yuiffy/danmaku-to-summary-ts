@@ -27,6 +27,20 @@ function reviewStatus(value: unknown): 'passed' | 'failed' | 'pending' | undefin
     : ['failed', 'needs_review', 'rejected', 'unavailable'].includes(String(value)) ? 'failed' : value === 'pending' ? 'pending' : undefined;
 }
 
+function holdReason(metadata: any): string | undefined {
+  const issues = Array.isArray(metadata.publicationReview?.issues) ? metadata.publicationReview.issues : [];
+  if (metadata.sourceReview?.status === 'needs_review') return '原片内容待核对';
+  if (metadata.attributionReview?.status === 'needs_review' || issues.includes('attribution_not_passed')) return '人物或文案依据待核对';
+  if (metadata.publicCopyPending) return '发布文案待确认';
+  if (issues.includes('audio_qa_not_passed')) return '音频技术检查未通过';
+  if (issues.includes('audio_listening_review_pending')) return '需人工试听';
+  if (issues.includes('precision_not_completed')) return '精切未通过，已保留初版';
+  if (issues.includes('source_window_incomplete')) return '故事边界待补全';
+  if (issues.includes('subtitle_review_groups_pending')) return '字幕疑点待核对';
+  if (metadata.publicationReview?.status === 'unavailable') return '终审暂不可用';
+  return undefined;
+}
+
 /** Existing incremental-render receipts only; never loads the media workflow or probes video. */
 function readArtifacts(payload: any, config: any, since: string | undefined, now: number) {
   const media = payload?.originalMediaPath;
@@ -55,7 +69,7 @@ function readArtifacts(payload: any, config: any, since: string | undefined, now
   const indices = new Set<number>();
   // Final review can move a revision into its own child directory (for example a front-loaded edit).
   const revisions = new Map<number, string>(), state = read(path.join(directory, 'REVIEW_STATE.json'));
-  const reviewedStart = Date.parse(state?.metadata?.processingStats?.startedAt);
+  const reviewedStart = Date.parse(state?.metadata?.deliveryStartedAt ?? state?.metadata?.processingStats?.startedAt);
   if (state?.type === 'own_stream_review_state' && sameFile(state.metadata?.source?.mediaPath, media)
     && reviewedStart >= Date.parse(since) && Math.abs(reviewedStart - start) <= 1000 && reviewedStart <= now
     && Array.isArray(state.entries) && state.entries.length <= 2000) {
@@ -85,8 +99,21 @@ function readArtifacts(payload: any, config: any, since: string | undefined, now
         readBudget -= Buffer.byteLength(text);
         const metadata = JSON.parse(text);
         if (sameFile(metadata.source?.mediaPath, media) && metadata.window?.index === item.index) {
+          if (revision) {
+            const registry = state.metadata.uploadRegistry, publication = state.metadata.automaticPublication;
+            const id = registry?.clipIdsByReviewIndex?.[item.index], status = registry?.clipStatusByReviewIndex?.[item.index];
+            if (Number.isSafeInteger(id) && id > 0) {
+              item.uploadId = id;
+              if (['queued', 'uploading', 'uploaded', 'failed', 'duplicate'].includes(status)) item.delivery = status;
+              else if (Array.isArray(publication?.unknownIds) && publication.unknownIds.includes(id)) item.delivery = 'unknown';
+              else if (Array.isArray(publication?.queuedIds) && publication.queuedIds.includes(id)) item.delivery = 'queued';
+              else if (['review', 'needs_review', 'pending_cut', 'pending_rebuild'].includes(status)) item.delivery = 'review';
+            }
+          }
           item.review = metadata.qaRequired ? reviewStatus(metadata.qaResult?.status) : undefined;
           item.finalReview = reviewStatus(metadata.publicationReview?.status);
+          const reason = holdReason(metadata);
+          if (reason) item.issue = reason;
           if (typeof metadata.copy?.title === 'string') item.title = metadata.copy.title.slice(0, 300);
           if (['rendered', 'needs_review', 'failed'].includes(item.state)) {
             const style = metadata.editorialStyle;
@@ -108,6 +135,8 @@ function readArtifacts(payload: any, config: any, since: string | undefined, now
     rendered: items.filter(item => item.state === 'rendered').length, needsReview: items.filter(item => item.state === 'needs_review').length,
     failed: items.filter(item => item.state === 'failed').length, refined, updatedAt: new Date(at).toISOString(),
     phase: progress.status === 'complete' ? 'final_review' : 'production', items };
+  if (revisions.size) videos.automatic = state.metadata.automaticPublication?.enabled === true
+    || items.some(item => item.finalReview !== undefined);
   return { videos, mediaFiles };
 }
 

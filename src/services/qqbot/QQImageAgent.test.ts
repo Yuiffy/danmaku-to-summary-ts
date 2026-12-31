@@ -9,7 +9,7 @@ import { createQQVideoTools, mergeQQMediaTools } from './QQVideoTools';
 import { qqImageQueuedInput, validQQImageQueuedInput } from './QQImageQueueInputs';
 import { createQQImageGenerator } from './QQImage';
 import { QQImageInputs } from './QQImageInputs';
-import { QQImageConfig, QQImageToolResult, QQ_IMAGE_SOURCE_REPLY } from './QQImagePolicy';
+import { QQImageConfig, QQImageToolResult, QQ_IMAGE_QUOTE_MISSING_REPLY } from './QQImagePolicy';
 import { qqImageCommandPlan, qqImageCommandReply } from './QQImagePolicy';
 import { QQ_LIMITS, qqRequest, QQ_PRIVATE_REPLY } from './QQPolicy';
 import { QQWorker } from './QQWorker';
@@ -105,6 +105,7 @@ test.each([
   await createQQAnswerer(settings, undefined, model as any, undefined, session)(request, signal);
   const classify = JSON.parse(model.mock.calls[0][1].body);
   expect(classify.response_format.json_schema.name).toBe('qq_media_intent');
+  expect(classify.max_tokens).toBe(768);
   expect(classify.messages[0].content).toContain('“变岁己”“换成岁己”');
   expect(classify.messages[0].content).toContain('“变岁己，窗外的变栞栞”');
   expect(classify.messages[0].content).toContain('“不要变岁己”');
@@ -176,10 +177,11 @@ test('creation that explicitly needs a reference image still requires a source a
   const result = await tools.tools.find(item => item.name === 'generate_image')!.execute({
     mode: 'create', instruction: request.text, characters: []
   });
-  expect(result).toMatchObject({ status: 'blocked', message: QQ_IMAGE_SOURCE_REPLY });
+  expect(result).toMatchObject({ status: 'blocked', message: QQ_IMAGE_QUOTE_MISSING_REPLY });
   expect(render).not.toHaveBeenCalled();
 });
 
+// The first numbered SVG tile can build the Windows font cache on a clean runner.
 test.each([6, 8, 12, 24])('multi-image planning keeps generation tools available after intent, source and character reads (%i sources)', async count => {
   const request = qqRequest({ ...inbound, content: '把这批图一起变成一个长漫，白发校服角色全部变弥月，黄发角色变岁己',
     msgElements: [{ msg_idx: 'private-reference', attachments: Array.from({ length: count }, (_, index) =>
@@ -211,7 +213,7 @@ test.each([6, 8, 12, 24])('multi-image planning keeps generation tools available
     expect(body.tools.some((item: any) => item.function.name === 'generate_image')).toBe(true);
   }
   expect(traces.at(-1).calls.reduce((sum: number, item: any) => sum + item.charge, 0)).toBeLessThanOrEqual(QQ_LIMITS.reservation);
-});
+}, 15000);
 
 test.each([1, 2, 3])('agent independently chooses %i tools and original image bytes reach edits exactly once', async count => {
   const model = jest.fn();
@@ -307,6 +309,21 @@ test.each(['create', 'edit'] as const)('a model-selected %s cannot charge for pr
   const request = qqRequest({ ...inbound, content: '这效果太好' }, at)!;
   expect(qqImageCommandReply(request, { mode, instruction: '照着原图再生成一张', characters: [] }, config))
     .toBe('请说明要画什么，或想对原图做哪些修改。');
+});
+
+test('a vague request includes quoted pixels in the first answer without a tool call', async () => {
+  const request = qqRequest({ ...inbound, content: '你去学习一下' }, at)!;
+  const load = jest.fn(async () => [png]), render = jest.fn();
+  const model = jest.fn(async (_url, options) => {
+    const body = JSON.parse(options.body);
+    const parts = body.messages.flatMap((message: any) => Array.isArray(message.content) ? message.content : []);
+    expect(parts.find((part: any) => part.type === 'image_url')?.image_url.url).toMatch(/^data:image\/jpeg;base64,/u);
+    return response({ content: JSON.stringify({ answer: '图里是一个开源项目。', basis: 'general', evidenceIds: [] }) });
+  });
+  expect(await createQQAnswerer(settings, undefined, model as any, undefined,
+    createQQImageTools(request, config, load, render))(request, new AbortController().signal)).toContain('开源项目');
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(render).not.toHaveBeenCalled();
 });
 
 test('a visual follow-up supplies real image pixels to the answering model after source discovery without rendering', async () => {
@@ -410,6 +427,26 @@ test('the agent can discover multiple character references in a single tool oper
   const tools = createQQImageTools(qqRequest(inbound, at)!, { ...config, characters }, jest.fn(), jest.fn()).tools;
   expect(await tools.find(tool => tool.name === 'find_image_characters')!.execute({ query: '岁己、栞栞和弥月' }))
     .toMatchObject({ characters: characters.map(({ name }) => ({ name })) });
+});
+
+test.each([
+  ['角色列表里有没有没帽子的小猫帽', ['catalog_1'], '目前只有戴帽子的版本。'],
+  ['角色列表里有没有没帽子的小猫帽', [], '本次查询只匹配到「岁己·小猫帽」。黑紫色猫耳帽。'],
+  ['角色列表里有没有没帽子的小猫帽', ['catalog_99'], '本次查询只匹配到「岁己·小猫帽」。黑紫色猫耳帽。'],
+  ['昨天直播戴了小猫帽吗', ['catalog_99'], '']
+] as const)('validates catalogue evidence for %s with %j', async (content, evidenceIds, expected) => {
+  const request = qqRequest({ ...inbound, content, msgType: undefined, msgElements: undefined }, at)!;
+  const characters = [{ name: '岁己·小猫帽', aliases: ['小猫帽'], description: '黑紫色猫耳帽。', referenceImage: 'public/reference_images/test.png' }];
+  const render = jest.fn();
+  const model = jest.fn().mockResolvedValueOnce(call('find_image_characters', { query: '小猫帽' }, 'lookup'))
+    .mockResolvedValueOnce(response({ content: JSON.stringify({ answer: evidenceIds[0] === 'catalog_1'
+      ? '目前只有戴帽子的版本。' : '不应发布的草稿', basis: 'evidence', evidenceIds }) }));
+  const answer = createQQAnswerer(settings, undefined, model as any, undefined,
+    createQQImageTools(request, { ...config, characters }, jest.fn(), render))(request, new AbortController().signal);
+  if (expected) await expect(answer).resolves.toBe(expected);
+  else await expect(answer).rejects.toMatchObject({ diagnostic: { code: 'invalid_evidence' } });
+  expect(model.mock.calls[1][1].body).toContain('catalog_1');
+  expect(render).not.toHaveBeenCalled();
 });
 
 test('the agent can generate the reported new drawing without a confirmation round trip', async () => {

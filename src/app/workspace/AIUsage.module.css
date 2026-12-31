@@ -1,0 +1,28 @@
+.root {display:grid;gap:18px;grid-template-columns:minmax(0,1fr);font-variant-numeric:tabular-nums}
+.tools,.heading,.heading div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.root .tools select{width:auto;max-width:100%;padding:7px 28px 7px 10px}
+.tools button:first-of-type{margin-left:auto}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.root article,.detail{border:1px solid var(--line);border-radius:10px;background:white;padding:18px}
+.stats article:first-child{color:white;background:#255744;border-color:#255744}
+.stats strong{display:block;font-size:clamp(19px,1.75vw,30px);margin:6px 0;overflow-wrap:anywhere}
+.root small,.root footer{color:#64746d;font-size:12px}
+.stats article:first-child small{color:#d2e8dc}
+.heading{justify-content:space-between}
+.root .heading h2{font-size:16px}
+.bars{display:flex;gap:4px;align-items:end;margin:15px 6px 0;min-height:125px}
+.root .bars button{border:0;background:transparent;border-radius:0;padding:0;min-width:0;flex:1}
+.bars span{display:block;background:#a2c4b6;border-radius:4px 4px 0 0}
+.bars button[aria-pressed=true] span,.bars button:hover span{background:var(--accent)}
+.bars small{display:block;height:20px;margin-top:6px;font-size:11px;white-space:nowrap;text-align:center}
+.root .detail{overflow:auto;padding:0}
+.detail table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px}
+.detail td,.detail th{padding:13px 10px;text-align:right;border-bottom:1px solid var(--line)}
+.detail th{font-weight:500;background:#f0f4f2;color:#54675d}
+.detail tr>:nth-child(-n+3){text-align:left}
+.detail td:last-child{font-weight:600;color:var(--accent)}
+.detail p{text-align:center;padding:36px;color:var(--muted)}
+.root footer{line-height:2}
+.root a{color:var(--accent);margin-left:10px;white-space:nowrap}
+@media(max-width:1150px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.bars{gap:2px}.bars small{font-size:9px}.stats article{padding:12px}.tools button:first-of-type{margin-left:0}.root .tools select{flex:1 1 130px}}

@@ -178,7 +178,7 @@ export async function reviewActivityPublications(rows: Data[], config: Data, ada
 
 /** Complete media decode plus labelled samples; no claim that the model listened to or watched every P. */
 export async function inspectActivityPublication(row: Data, parts: Data[], ffprobe: string,
-    run: (args: string[]) => Promise<unknown>): Promise<string[]> {
+    run: (args: string[], frameBatch?: { spentMs: number; index: number; total: number }) => Promise<unknown>): Promise<string[]> {
     const picture = (file: string): string => {
         const bytes = fs.readFileSync(file);
         const png = bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
@@ -199,9 +199,12 @@ export async function inspectActivityPublication(row: Data, parts: Data[], ffpro
             createHash('sha256').update(part.mediaPath+part.sha256).digest('hex').slice(0,16));
         fs.mkdirSync(directory, { recursive: true });
         const samples: Array<{ path: string; label: string }> = [];
-        for (const [index, sample] of activityPublicationSamples(row.kind, part).entries()) {
+        const times = activityPublicationSamples(row.kind, part);
+        const frameBatch = { spentMs: 0, index: 0, total: times.length };
+        for (const [index, sample] of times.entries()) {
+            frameBatch.index = index;
             const file = path.join(directory, `context-frame-${index}.jpg`);
-            await run(['-y', '-ss', String(sample.localSeconds), '-i', part.mediaPath, '-frames:v', '1', '-vf', 'scale=960:-2', file]);
+            await run(['-y', '-ss', String(sample.localSeconds), '-i', part.mediaPath, '-frames:v', '1', '-vf', 'scale=960:-2', file], frameBatch);
             samples.push({ path: file, label: `${sample.label} | recording ${sample.recordingSeconds.toFixed(3)} s` });
         }
         const sheet = path.join(directory, `labelled-samples-v3-context-${ACTIVITY_SAMPLE_EVIDENCE_VERSION}.jpg`);

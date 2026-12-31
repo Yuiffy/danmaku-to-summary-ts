@@ -1,6 +1,7 @@
 """Pure upload description formatting; no account, network or filesystem access."""
 
 import datetime
+import math
 import re
 
 
@@ -87,7 +88,27 @@ def build_clip_time_range(source_desc, start_sec, end_sec):
     return offset_to_clock(start_sec), offset_to_clock(end_sec)
 
 
-def build_desc(clip_title, source_desc, start_str, dur_str, generated_description='', *, source_kind=''):
+def editorial_source_range(metadata):
+    """Use the reviewed source clock only for a bound single-recording edit."""
+    review = metadata.get('ownStreamHumanReview') or {}
+    plan = review.get('verifiedEditPlan') if isinstance(review, dict) else None
+    binding = metadata.get('manualRevisionSource') or {}
+    if (metadata.get('mode') != 'local_review' or not isinstance(plan, dict)
+            or not isinstance(binding, dict) or binding.get('kind') != 'verified_editorial'
+            or plan != binding.get('editPlan') or plan != metadata.get('editPlan')
+            or review.get('status') != 'approved'):
+        return None
+    window = plan.get('sourceWindow')
+    if not isinstance(window, dict) or window != review.get('artifactWindow'):
+        return None
+    start, end = window.get('start'), window.get('end')
+    if (all(type(t) in (int, float) and math.isfinite(t) for t in (start, end))
+            and 0 <= start < end and int(end) > int(start)):
+        return int(start), int(end)
+    return None
+
+
+def build_desc(clip_title, source_desc, start_str, dur_str, generated_description='', *, source_kind='', source_range=None):
     """用预生成内容和统一的来源/时间字段构建视频简介。"""
     if source_kind == 'social_post':
         if not str(generated_description or '').strip():
@@ -97,7 +118,7 @@ def build_desc(clip_title, source_desc, start_str, dur_str, generated_descriptio
     dur_sec = int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
     sparts = start_str.split(':')
     start_sec = int(sparts[0]) * 3600 + int(sparts[1]) * 60 + int(sparts[2])
-    end_sec = start_sec + dur_sec
+    start_sec, end_sec = source_range or (start_sec, start_sec + dur_sec)
     clip_start_time, clip_end_time = build_clip_time_range(source_desc, start_sec, end_sec)
     start_min = start_sec // 60
     sections = []

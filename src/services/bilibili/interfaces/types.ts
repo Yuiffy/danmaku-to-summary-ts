@@ -194,6 +194,8 @@ export interface BilibiliConfig {
  * 延迟回复任务
  */
 export interface DelayedReplyTask {
+  /** Only the main, in-window dynamic is authorized for a temporary recording event. */
+  recordingEventId?: string;
   /** 任务ID */
   taskId: string;
   /** 房间ID */

@@ -1,6 +1,6 @@
 import { QueryProgress, queryMessage } from '../live-vote/questions/QueryTiming';
 import { SAFETY_NOTICE, shanghaiDay, unsafeComment } from '../bilibili/comment-replies/CommentPolicy';
-import { QQConfig, QQInbound, QQRequest, QQ_FAILURE_REPLY, QQ_LIMITS, QQ_QUOTA_REPLY, publishableQQAnswer, publishableQQVideoReview, publishableQQReferenceReply, qqFixedReply, qqRequest, qqImageReplyTrigger, qqVideoConversation, qqBilibiliImageRequest, qqRequestImageGeneration } from './QQPolicy';
+import { QQConfig, QQInbound, QQRequest, qqFailureReply, QQ_LIMITS, QQ_QUOTA_REPLY, publishableQQAnswer, publishableQQVideoReview, publishableQQReferenceReply, qqFixedReply, qqRequest, qqImageReplyTrigger, qqVideoConversation, qqBilibiliImageRequest, qqRequestImageGeneration } from './QQPolicy';
 import { QQState } from './QQState';
 import { QQRecordUpdate } from './QQRecords';
 import { qqAnswerModel } from './QQPolicy';
@@ -465,7 +465,7 @@ export class QQWorker {
             this.io.report({ event: 'qq_model_failed', scope: request.scope, requestId: request.key, failure });
             if (failure.code === 'record_failed') throw error;
             if (progressRejected) { state.receipts[request.key].status = 'skipped'; await checkpoint(); return; }
-            const fallback = failure.code === 'timeout' ? '这次查询超时了，可以缩短时间范围再问我。' : QQ_FAILURE_REPLY;
+            const fallback = qqFailureReply(failure.code);
             answer = imageTaskMessage || pendingMessage || imageLimitMessage || (image ? '图片已生成。' : fallback);
             await this.io.record(request, { status: 'generating', error: 'model_failed', failure });
           }

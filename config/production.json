@@ -144,6 +144,7 @@
     }
   },
   "ai": {
+    "streamerMemory": { "enabled": true, "streamerIds": ["sui"] },
     "itineraryMemory": {
       "enabled": true,
       "scope": "selected",
@@ -846,7 +847,12 @@
           "礼墨Sumi",
           "礼墨"
         ],
-        "aiClipName": "生姜龙"
+        "aiClipName": "生姜龙",
+        "characterDescription": "礼墨Sumi（psplive 所属“元气阴咖东方龙”，常见称呼“礼墨/Sumi”，粉丝侧常见“礼吸湖”）。",
+        "referenceImages": [
+          "public/reference_images/sumi_standing_transparent.png",
+          "public/reference_images/sumi_standing.png"
+        ]
       },
       "harei": {
         "displayName": "花礼Harei",
@@ -1120,6 +1126,82 @@
           "又一"
         ]
       },
+      "makoto": {
+        "displayName": "白石真Makoto",
+        "agency": "VirtuaReal",
+        "roomIds": [
+          "1753880566"
+        ],
+        "searchTags": [
+          "白石真Makoto",
+          "白石真"
+        ],
+        "mentionLabels": [
+          "白石真",
+          "Makoto"
+        ],
+        "characterDescription": "浅金色长卷发、浅绿色眼睛，发侧有黄色花饰。黑色西装外套搭配条纹领带、灰色格裙和黑色长袜，背着黑色吉他包。",
+        "referenceImages": [
+          "public/reference_images/makoto_vr_official_standing.jpg"
+        ]
+      },
+      "nana": {
+        "displayName": "凛凛奈Nana",
+        "agency": "VirtuaReal",
+        "roomIds": [
+          "1873644180"
+        ],
+        "searchTags": [
+          "凛凛奈Nana",
+          "凛凛奈"
+        ],
+        "mentionLabels": [
+          "凛凛奈",
+          "Nana"
+        ],
+        "characterDescription": "粉色螺旋双马尾，长刘海遮住一只眼，戴黑色贝雷帽。黑红色人偶风层叠裙，胸前有红色蝴蝶结，腰间挂着金色发条钥匙。",
+        "referenceImages": [
+          "public/reference_images/nana_vr_official_standing.png"
+        ]
+      },
+      "tokyu": {
+        "displayName": "灯久Tokyu",
+        "agency": "VirtuaReal",
+        "roomIds": [
+          "1873642296"
+        ],
+        "searchTags": [
+          "灯久Tokyu",
+          "灯久"
+        ],
+        "mentionLabels": [
+          "灯久",
+          "Tokyu"
+        ],
+        "characterDescription": "浅金色短发、蓝眼睛，戴浅色邮差帽。米白色宽袖外套搭配藏蓝色水手领连衣裙，斜挎棕色邮差包，穿棕色系带靴。",
+        "referenceImages": [
+          "public/reference_images/tokyu_vr_official_standing.jpg"
+        ]
+      },
+      "hara": {
+        "displayName": "池野原Hara",
+        "agency": "VirtuaReal",
+        "roomIds": [
+          "1753882899"
+        ],
+        "searchTags": [
+          "池野原Hara",
+          "池野原"
+        ],
+        "mentionLabels": [
+          "池野原",
+          "Hara"
+        ],
+        "characterDescription": "深蓝色短发，刘海侧有彩色发夹。围浅灰色长围巾，透明长雨衣内穿深色长裙，斜挎白色小包，手持收起的透明雨伞。",
+        "referenceImages": [
+          "public/reference_images/hara_vr_official_standing.jpg"
+        ]
+      },
       "sumire": {
         "displayName": "枝堇Sumire",
         "agency": "VirtuaReal",
@@ -1197,6 +1279,42 @@
     "defaultReferenceImage": "",
     "defaultCharacterDescription": "主播（帅气/美丽的人类），粉丝（有细细四肢的小小的可爱生物）",
     "roomSettings": {
+      "1753880566": {
+        "uid": "2060951902",
+        "audioOnly": false,
+        "anchorName": "白石真Makoto",
+        "enableTextGeneration": true,
+        "enableComicGeneration": false,
+        "enableDelayedReply": true,
+        "generationMode": "standard"
+      },
+      "1873644180": {
+        "uid": "2104338047",
+        "audioOnly": false,
+        "anchorName": "凛凛奈Nana",
+        "enableTextGeneration": true,
+        "enableComicGeneration": false,
+        "enableDelayedReply": true,
+        "generationMode": "standard"
+      },
+      "1873642296": {
+        "uid": "2089290293",
+        "audioOnly": false,
+        "anchorName": "灯久Tokyu",
+        "enableTextGeneration": true,
+        "enableComicGeneration": false,
+        "enableDelayedReply": true,
+        "generationMode": "standard"
+      },
+      "1753882899": {
+        "uid": "1353427874",
+        "audioOnly": false,
+        "anchorName": "池野原Hara",
+        "enableTextGeneration": true,
+        "enableComicGeneration": false,
+        "enableDelayedReply": true,
+        "generationMode": "standard"
+      },
       "5332": {
         "audioOnly": false,
         "anchorName": "萤火虫官方",
@@ -1910,6 +2028,7 @@
       "enabled": true,
       "mode": "precision",
       "requirePrecision": true,
+      "precisionConcurrency": 2,
       "opManifests": [
         "public/branding/shikamochi/OP-sad-v1.json",
         "public/branding/shikamochi/OP-watch-v1.json"
@@ -2196,6 +2315,14 @@
       }
     ]
   },
+  "clipMediaReview": {
+    "songAudio": true,
+    "automaticAudio": true,
+    "videoRead": "auto",
+    "finalMode": "selective",
+    "maxFinalReviewsPerStage": 2,
+    "maxAudioSeconds": 600
+  },
   "streamActivityClips": {
     "automaticPublication": {
       "mode": "auto",
@@ -2245,18 +2372,68 @@
       }
     }
   },
+  "recordingEvents": [
+    {
+      "campaignId": "bigwalk-20261229",
+      "enabled": true,
+      "roomIds": ["25788785", "1791260716", "1713546334", "26966466", "30655190", "1741667419"],
+      "speakerReferenceManifest": "data/runtime/recording-events/bigwalk-20261229/references.json",
+      "enableGoodnight": true,
+      "keepVideoUntil": "2027-01-07T06:00:00+08:00"
+    }
+  ],
   "ownStreamClips": {
     "includeGameplayHighlights": true,
     "editorialStyles": {
       "enabled": true,
       "mode": "precision",
       "requirePrecision": true,
+      "precisionConcurrency": 2,
       "opManifests": [
         "public/branding/shikamochi/OP-sad-v1.json",
         "public/branding/shikamochi/OP-watch-v1.json"
       ]
     },
     "campaigns": [
+      {
+        "id": "bigwalk-20261229",
+        "enabled": true,
+        "roomIds": ["1791260716", "1713546334", "26966466", "30655190", "1741667419"],
+        "startsAt": "2026-12-29T18:00:00+08:00",
+        "endsAt": "2026-12-30T06:00:00+08:00",
+        "processUntil": "2026-12-31T06:00:00+08:00",
+        "requiredGames": ["Big Walk"],
+        "gameAliases": {
+          "大走": "Big Walk",
+          "大走路": "Big Walk",
+          "Big Walk 大走": "Big Walk",
+          "大走（Big Walk）": "Big Walk",
+          "Big Walk（大走）": "Big Walk"
+        },
+        "settings": {
+          "maxClips": 5,
+          "maxCandidates": 45,
+          "uploadTags": ["Big Walk", "大走", "多人联动"],
+          "ai": { "fallbackToLocalRules": false },
+          "publicationPolicy": {
+            "mode": "curated",
+            "minScore": 90,
+            "maxStandalone": 3,
+            "standoutScore": 95,
+            "hardLimit": true,
+            "bundles": { "enabled": false }
+          },
+          "attribution": { "enabled": true, "holdUnresolvedBeforeRender": true, "sourceReviewBeforeRender": true },
+          "selectionPolicy": {
+            "priorityCategories": [
+              "优先本视角独有的观察、误会、操作和反应。让观众看清本房主播做了什么、队友如何回应、结果如何。保留有独立笑点的语音配合与分头行动。"
+            ],
+            "excludedCategories": [
+              "仅讨论大走的预告、等待开局前的无关闲聊、其他游戏及纯转播片段。多人公麦里只有别人的对白、本视角没有新增画面或反应的重复段落。"
+            ]
+          }
+        }
+      },
       {
         "id": "fuya-pilgrimage-2026-10",
         "earlyTrigger": {
@@ -2373,6 +2550,7 @@
       "creative": {
         "style": "compact",
         "avatarMode": "auto",
+        "storyRepairModel": "gpt-6.2-sol",
         "focusPlacement": "source",
         "faceInsetDiameter": 0.6,
         "allowCoverFaceOverlap": true,
@@ -2381,7 +2559,16 @@
           "sitcom_laugh",
           "sitcom_laugh_chuckle",
           "sitcom_laugh_warm",
-          "sitcom_laugh_applause"
+          "sitcom_laugh_applause",
+          "laugh_small",
+          "laugh_awkward",
+          "laugh_bright",
+          "laugh_hall",
+          "laugh_vintage",
+          "laugh_theater",
+          "laugh_burst",
+          "laugh_ripple",
+          "laugh_soft"
         ],
         "maxMoments": 24,
         "maxZoom": 5,
@@ -2482,7 +2669,8 @@
       "25788785": {
         "maxClips": 8,
         "longRecordingSelection": true,
-        "precisionMaxClips": 3,
+        "preferQuietAngles": true,
+        "precisionMaxClips": 5,
         "ai": {
           "maxCandidateLines": 28,
           "recallMaxClipsPerChunk": 8,
@@ -2491,7 +2679,7 @@
             "detailConcurrency": 4,
             "maxSkipped": 20,
             "model": "gpt-6.2-sol",
-            "repairModel": "gpt-6.3-astra",
+            "repairModel": "gpt-6.2-sol",
             "reasoningEffort": "high"
           }
         }
@@ -3947,6 +4135,7 @@
   },
   "clipCuration": {
     "enabled": true,
+    "candidateConcurrency": 3,
     "ownMinAssessmentScore": 75,
     "roomIds": [
       "25788785"

@@ -385,6 +385,7 @@ async function generateStreamActivities(options = {}) {
     try {
         return await require('../workflow-runtime').loadWorkflow('ai/usage').runClipUsage({
             kind: options.kind || 'activities', directory: files.directory, mediaPath: options.mediaPath, recording: info,
+            onUsage: require('./clipTelemetry.ts').reportUsage,
             webhookUrl: root.wechatWork?.webhookUrl, notifyEnabled: root.streamActivityClips?.notify?.enabled !== false,
             sendMarkdown: options.notifyUsage || require('../wechat_work_markdown').sendWeChatMarkdown,
             io: options.usageIO
@@ -634,10 +635,10 @@ async function generateStreamActivities(options = {}) {
                     { ...info, outputContract: { key: 'checks', type: 'object', allowDomainRejected: true } },
                     `activity-publication-${row.kind}`, prompt, images),
                 (row, parts) => publication.inspectActivityPublication(row, parts,
-                    resolveFfprobePath(root.audio?.ffmpeg?.path || 'ffmpeg'), async args => {
+                    resolveFfprobePath(root.audio?.ffmpeg?.path || 'ffmpeg'), async (args, frameBatch) => {
                         const lease = await scheduler.acquire();
                         try { return await require('./media_runtime').runFfmpeg(args, { ffmpegPath: root.audio?.ffmpeg?.path || 'ffmpeg',
-                            threads: lease.profile.ffmpegThreads, timeoutMs: 1800000, stage: '活动成片发布审核' }); }
+                            frameBatch, threads: lease.profile.ffmpegThreads, timeoutMs: 1800000, stage: '活动成片发布审核' }); }
                         finally { lease.release(); }
                     }), { parse: file => asr.parseSrt(file).segments, audience: readAudience });
             metadata = await publication.reviewActivityPublications(metadata, root, publicationAdapters,
@@ -724,10 +725,10 @@ async function reviewStreamActivity(options) {
                 { ...settings.stageDefaults, ...settings.stages?.qa }, settings.budget,
                 { ...info, outputContract: { key: 'checks', type: 'object', allowDomainRejected: true } }, 'activity-operator-review', prompt, images),
             (current, parts) => publication.inspectActivityPublication(current, parts,
-                resolveFfprobePath(root.audio?.ffmpeg?.path || 'ffmpeg'), async args => {
+                resolveFfprobePath(root.audio?.ffmpeg?.path || 'ffmpeg'), async (args, frameBatch) => {
                     const lease = await scheduler.acquire();
                     try { return await require('./media_runtime').runFfmpeg(args, { ffmpegPath: root.audio?.ffmpeg?.path || 'ffmpeg',
-                        threads: lease.profile.ffmpegThreads, timeoutMs: 1800000, stage: '活动反馈成片审核' }); }
+                        frameBatch, threads: lease.profile.ffmpegThreads, timeoutMs: 1800000, stage: '活动反馈成片审核' }); }
                     finally { lease.release(); }
                 }), { parse: file => asr.parseSrt(file).segments, audience: readAudience });
         const [reviewed] = await publication.reviewActivityPublications([pending], root, adapters, { operatorReview: true });

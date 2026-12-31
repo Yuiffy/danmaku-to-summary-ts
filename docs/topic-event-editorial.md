@@ -459,7 +459,9 @@ python src/scripts/clip_upload_registry.py show 123
 python src/scripts/clip_upload_registry.py subtitles --id 123
 ```
 
-上传进度可用 `clip_upload_registry.py show <ID>` 的 `uploadProgress`，或
+`show` 和 `list` 在同一把队列写锁内读取登记表并同步投稿回执，只有路径或状态变化才回写。
+这样查看进度不会用旧快照覆盖同时进行的审核或入队。上传进度可用
+`clip_upload_registry.py show <ID>` 的 `uploadProgress`，或
 `clip_upload_registry.py queue` 的 `progress ID` 行查询。批量和单视频上传均订阅 SDK
 事件，日志输出 `[UPLOAD_PROGRESS] P2/6 本P 25.0% 整包 20.8% ...`。
 本 P 百分比按成功分块数计算，失败/重复回调不重复累计；整包按各 P 完成比例等权平均，
@@ -739,6 +741,12 @@ python src/scripts/clip_upload_registry.py cut --ids 123 --automatic-review --re
 python src/scripts/clip_upload_registry.py replace-media --id 123 --expected-bvid BVexample --note "用户要求修复原稿音画字幕错配"
 ```
 
+说话人复核 SRT 中的身份与分数只作证据。成片用浅色字和黑边区分已确认的人，
+无法确认时用白字。投稿检查会拦截含未识别说话人标签的输出 SRT，需重新烧录。
+已授权编辑单源自播原稿时，可在上述命令追加 `--manifest <新审核元数据>`，
+用 `speakerPresentationRevision` 绑定原 ID、BV、元数据、视频及字幕摘要和逐句说话人。
+新旧两版需通过审核，保留字幕时间、剪辑窗口、封面及线上文案，确认换源后再切换本地指向。
+
 除时间轴修复外，同 ID 的已完成改词修订也可使用该入口：要求修订号大于零、
 存在逐字修订记录、压制版本一致，且修订字幕与输出 SRT 哈希均未变化；仍须独立最终审核通过。
 已投稿稿件按反馈调整起止后也可使用同一入口：从不可变修订历史中按原投稿媒体回执找到
@@ -867,6 +875,15 @@ per group. `strategy: "staged"` is an explicit alternative, not an automatic ret
 `review.enabled: false` returns to event editing; `mode: "shadow"` is advisory.
 Read model, reasoning effort, evidence limits and timeouts from the current
 configuration instead of copying the settings of an old experiment.
+
+Automatic single-pass planning can start the next non-overlapping keyword group
+while the first is waiting for the provider. This requires an active publication
+policy with `concurrency` of at least 2 and permits at most two groups in flight.
+The planner consumes results and diagnostics in recording order. Original-audio
+checks wait their turn and share the existing recording budget. Overlap filtering,
+ranking and publication still wait for the complete plan. Competition footage,
+explicit group selection and multi-step strategies retain serial planning.
+Set `CLIP_TOPIC_PREFETCH=0` to turn off lookahead for a process.
 
 The request includes complete source subtitles with IDs, ASR/correction provenance
 when available, nearby audience evidence and source-host metadata. A keyword hit
