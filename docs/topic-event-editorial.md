@@ -870,6 +870,15 @@ per group. `strategy: "staged"` is an explicit alternative, not an automatic ret
 Read model, reasoning effort, evidence limits and timeouts from the current
 configuration instead of copying the settings of an old experiment.
 
+Automatic single-pass planning can start the next non-overlapping keyword group
+while the first is waiting for the provider. This requires an active publication
+policy with `concurrency` of at least 2 and permits at most two groups in flight.
+The planner consumes results and diagnostics in recording order. Original-audio
+checks wait their turn and share the existing recording budget. Overlap filtering,
+ranking and publication still wait for the complete plan. Competition footage,
+explicit group selection and multi-step strategies retain serial planning.
+Set `CLIP_TOPIC_PREFETCH=0` to turn off lookahead for a process.
+
 The request includes complete source subtitles with IDs, ASR/correction provenance
 when available, nearby audience evidence and source-host metadata. A keyword hit
 does not itself establish identity. Exact model/protocol routing is validated;
