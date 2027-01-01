@@ -151,3 +151,45 @@ it('keeps the media error when disposable cache cleanup fails', async () => {
   await expect(media.prepare(file, { start: 100, end: 120 })).rejects.toThrow('remux failed');
   expect(warn).toHaveBeenCalledTimes(2);
 });
+
+function writeIndexedFixture(file: string) {
+  const header = Buffer.from('464c5601050000000900000000', 'hex');
+  const tag = (codec: number, packet: number, ms: number, bytes: number) => {
+    const buffer = Buffer.alloc(bytes);
+    buffer[0] = codec === 0xaf ? 8 : 9;
+    buffer.writeUIntBE(bytes - 15, 1, 3);
+    buffer.writeUIntBE(ms, 4, 3);
+    buffer[11] = codec; buffer[12] = packet;
+    buffer.writeUInt32BE(bytes - 4, bytes - 4);
+    return buffer;
+  };
+  const fd = fs.openSync(file, 'w');
+  try {
+    fs.writeSync(fd, Buffer.concat([header, tag(0x17, 0, 0, 32), tag(0xaf, 0, 0, 32)]));
+    for (let i = 0; i < 1024; i++) fs.writeSync(fd, tag(i % 8 ? 0x27 : 0x17, 1, i * 500, 32768));
+  } finally { fs.closeSync(fd); }
+}
+
+it.each([true, false])('deep FLV seek verifies the keyframe and falls back on a truncated remux (complete=%s)', async complete => {
+  const file = path.join(directory, 'large.flv');
+  writeIndexedFixture(file);
+  const calls: string[][] = [];
+  const media = new AdminSourceMedia(path.join(directory, 'cache'), () => 'ffmpeg', async (_, args, __, input) => {
+    calls.push(args);
+    if (args.includes('pipe:0')) {
+      expect(input?.seconds).toBe(100);
+      expect(input?.offset).toBe(77 + 200 * 32768);
+      expect(input?.header.length).toBe(77);
+    }
+    if (args.includes('-show_packets')) return JSON.stringify({
+      packets: [{ flags: 'K_', dts_time: args.at(-1)?.endsWith('.source.partial.mp4') ? '99' : '0' }],
+      format: { duration: complete ? '410' : '10' }
+    });
+    fs.writeFileSync(args.at(-1)!, 'mp4');
+    return '';
+  });
+  const result = await media.prepare(file, { start: 402, end: 410 });
+  expect(result.origin).toBe(complete ? 100 : 99);
+  expect(calls[0]).toContain('pipe:0');
+  expect(calls).toHaveLength(complete ? 2 : 5);
+});
