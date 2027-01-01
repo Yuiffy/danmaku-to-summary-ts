@@ -280,8 +280,12 @@ Canvas 身份与旧 CLI 登录态独立。账号校验失败回复检查登录�
 Web 配置编辑器会隐藏 `appSecret` 和 `apiKey`，保留遮蔽值即可保持原密钥。
 
 文本问答默认使用 `gpt-6-luna`，复杂录播问题可选 `gpt-6.3-astra`。
-QQ 专用字段直接读取，不合并全局配置、其他 provider 的密钥或
-环境变量，防止无意用错 sub2api key。endpoint 必须为 HTTPS 或本机 loopback HTTP。
+QQ 专用网关字段直接读取，不合并其他 provider 的密钥或环境变量。
+endpoint 必须为 HTTPS 或本机 loopback HTTP。启用 `yuiffy-openai-api-provider`
+且请求匹配中央 QQ 密钥时，GPT 请求优先使用官方密钥。带工具或工具结果的问答轮次走
+Responses API（`store: false`），每轮显式传入工具调用和对应结果，保留单次工具调用限制。
+普通文本继续走 Chat Completions，省略没有工具定义的 `tool_choice: none`。
+官方 HTTP 请求失败时沿用原请求和 QQ 专用密钥回退到网关。
 模型上下文不包含密钥、QQ openid、消息 ID 或其他群消息。
 
 ### 问答与图片 agent
@@ -328,7 +332,7 @@ QQ 股票记忆保存在 `data/runtime/qqbot/stock-memory/<AppID>.json`。每条
 
 工具集合由可信配置限定，命名主播只能选择已授权的房间；每题跨房间结果分清来源。
 录播与公开查询统一由 `questions/QuestionReadTools` 装配；`QQKnowledge` 保留兼容出口及八房上限。
-公开工具复用录播配置 `providerConfigPath` 中的 DeepSeek 搜索配置，文本回答仍只使用 QQ 专用密钥。
+公开工具复用录播配置 `providerConfigPath` 中的 DeepSeek 搜索配置，文本回答沿用上述官方优先及 QQ 专用网关回退策略。
 没有搜索密钥时网页工具报不可用，不影响行情等固定来源。公开查询结果也用 `basis=evidence` 和实际证据ID，
 不伪装直播资料；各题网页ID隔离，不授予任意URL访问。公开查询无须初始化录播语料。
 QQ 示例启用 `knowledge.allConfiguredRooms=true`，使用 `runtimeConfigPath` 中

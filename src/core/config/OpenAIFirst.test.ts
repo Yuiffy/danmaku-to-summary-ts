@@ -1,7 +1,16 @@
-import { preferOpenAI } from './OpenAIFirst';
+import { officialBody, preferOpenAI } from './OpenAIFirst';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+test('QQ final answers omit tool controls only on official chat requests without tools', () => {
+  const body = { model: 'gpt-6-luna', tool_choice: 'none', parallel_tool_calls: false };
+  const chat = '/v1/chat/completions';
+  expect(JSON.parse(officialBody(JSON.stringify(body), chat)!)).toEqual({ model: body.model });
+  const withTools = { ...body, tools: [{ type: 'function', function: { name: 'read_context' } }] };
+  expect(JSON.parse(officialBody(JSON.stringify(withTools), chat)!)).toEqual(withTools);
+  expect(JSON.parse(officialBody(JSON.stringify(body), '/v1/responses')!)).toEqual(body);
+});
 
 test('only GPT uses official credentials and fallback preserves original request', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gpt-test-'));

@@ -18,6 +18,11 @@ export function officialBody(body: string, endpoint: string): string | undefined
   const payload = JSON.parse(body);
   if (!/^gpt-/i.test(payload?.model)) return;
   if (!endpoint.includes('/images/')) {
+    // QQ drops tool definitions on its final turn. Chat Completions rejects orphaned tool options.
+    if (endpoint === '/v1/chat/completions' && !payload.tools?.length && payload.tool_choice === 'none') {
+      delete payload.tool_choice;
+      delete payload.parallel_tool_calls;
+    }
     if (payload.max_tokens != null) {
       payload.max_completion_tokens ??= payload.max_tokens;
       delete payload.max_tokens;
