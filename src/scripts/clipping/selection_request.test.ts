@@ -259,3 +259,17 @@ test('a text repair can use the configured cheaper model without changing global
     ]);
   } finally { generate.mockRestore(); }
 });
+
+test('Sui daily repair uses Luna while ranking and title drafts stay on Sol', async () => {
+  const config = require('./own_config').getOwnStreamClipsConfig(require('../../../config/production.json'), '25788785');
+  const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: 'ok', meta: {} });
+  try {
+    for (const phase of ['global-rank', 'detail-1', 'detail-1-topic-repair', 'source-boundary-repair', 'final-boundary-repair']) {
+      await requestSelectionText('fixture', {}, config, { ai: { text: { provider: 'daiYu' } } },
+        { roomId: '25788785' }, phase, {}, () => true);
+    }
+    expect(generate.mock.calls.map(([, opts]) => opts.primaryModel)).toEqual([
+      'gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-6-luna', 'gpt-6-luna'
+    ]);
+  } finally { generate.mockRestore(); }
+});

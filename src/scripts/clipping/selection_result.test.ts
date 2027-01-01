@@ -157,3 +157,17 @@ describe('selection result provenance', () => {
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });
 });
+
+test('daily selected details stop after one unsuccessful rewrite and retain the rejection', async () => {
+  const config = own.getOwnStreamClipsConfig(require('../../../config/production.json'), '25788785');
+  const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: '{"clips":[]}', meta: {} });
+  const diagnostics: any = { requests: [], errors: [] };
+  try {
+    const result = await own.refineCandidatesWithAI([{ index: 1, start: 0, end: 40 }],
+      { segments: [{ start: 0, end: 40, text: 'A complete story.' }] }, [], { roomId: '25788785' }, config,
+      { ai: { text: { provider: 'daiYu' } } }, diagnostics, 'host', { phase: 'detail-1', selectedOnly: true });
+    expect(result).toEqual([]);
+    expect(generate.mock.calls.map(([, opts]) => opts.primaryModel)).toEqual(['gpt-6.2-sol', 'gpt-6-luna']);
+    expect(diagnostics.validation.rejected[0]).toMatchObject({ candidateIndex: 1, reason: 'missing_selected_candidate_detail' });
+  } finally { generate.mockRestore(); }
+});

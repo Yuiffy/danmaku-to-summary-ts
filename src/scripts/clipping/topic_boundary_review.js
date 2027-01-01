@@ -98,12 +98,26 @@ async function reviewBoundaries({ normalized, rejected, stage, packed, requestOp
             ? require('../workflow-runtime').loadWorkflow('clipping/peerCoverageRuntime') : null;
         const combined = coverage?.coverageRequired?.('own', rootConfig.clipCuration, info.roomId) && coverage.boundaryAssessmentGuidance;
         const guidance = combined ? combined + '主播名取' + JSON.stringify(info.streamerName || info.roomName || '') + '。' : '';
-        const review = await requestSelectionText(boundaryReviewPrompt(normalized, packed.subtitleLines, subtitleEvidence, Boolean(config.suiTitleHints), guidance),
-            { ...requestOptions, responseFormat: undefined }, boundaryReviewConfig(config, info, reviewPhase), rootConfig, info,
-            reviewPhase, diagnostics, value => {
-                try { parseReview(value.text); return true; } catch { return false; }
-            });
-        for (const row of parseReview(review.text, { recoverRejectedExtensions: true })) {
+        let decisions;
+        try {
+            const review = await requestSelectionText(boundaryReviewPrompt(normalized, packed.subtitleLines, subtitleEvidence, Boolean(config.suiTitleHints), guidance),
+                { ...requestOptions, responseFormat: undefined }, boundaryReviewConfig(config, info, reviewPhase), rootConfig, info,
+                reviewPhase, diagnostics, value => {
+                    try { parseReview(value.text); return true; } catch { return false; }
+                });
+            decisions = parseReview(review.text, { recoverRejectedExtensions: true });
+        } catch (error) {
+            // Review transport/schema failures must not erase the editor's preview windows or imply approval.
+            if (stage.selectedOnly && diagnostics) {
+                const held = normalized.map(({ candidateIndex, start, end, title, score, startCueId, endCueId }) => ({
+                    candidateIndex, start, end, title, score, startCueId, endCueId, reason: 'detail_generation_failed',
+                    selectionSource: 'model_global_rerank'
+                }));
+                diagnostics.validation = { proposed: held.length + rejected.length, accepted: 0, rejected: [...rejected, ...held] };
+            }
+            throw error;
+        }
+        for (const row of decisions) {
             const i = normalized.findIndex(c => String(c.candidateIndex) === String(row.candidateIndex));
             if (row.approved) {
                 const approved = applyBoundaryReview(normalized[i], row, subtitleEvidence, danmaku);

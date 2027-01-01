@@ -48,7 +48,7 @@ async function requestSelectionTextInPhase(prompt, requestOptions, config, rootC
     const pinned = editorial?.enabled && editorial.model && !phase.endsWith('-boundary-review')
         && (/^global-rank(?:$|-quota-correction$)|^detail-|^(?:source|final)-boundary-repair/u.test(phase));
     if (pinned) {
-        const repair = /(?:topic|boundary)-repair$/u.test(phase) && (editorial.repairModel === 'gpt-6.2-sol'
+        const repair = /(?:topic|boundary)-repair$/u.test(phase) && (['gpt-6-luna', 'gpt-6.2-sol'].includes(editorial.repairModel)
             || (editorial.repairModel === 'gpt-6.3-astra' && process.env.CLIP_ASTRA !== '0'));
         requestOptions = { ...requestOptions, primaryModel: repair ? editorial.repairModel : editorial.model, apiMode: 'responses',
             reasoningEffort: editorial.reasoningEffort, strictEvaluation: true };

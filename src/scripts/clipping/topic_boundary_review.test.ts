@@ -77,3 +77,16 @@ test('enabled creative rooms use their existing QA protocol, model and usage led
     expect(config.ai.stages.detail.model).toBe('detail');
     expect(boundaryReviewConfig(config, { roomId: '2' }, 'detail-1-boundary-review')).toBe(config);
 });
+
+test('a failed boundary review keeps draft titles and times for review without approving the batch', async () => {
+    const diagnostics: any = {};
+    const normalized = clips.map((clip, i) => ({ ...clip, title: '标题' + i, start: clip.end - 10 }));
+    await expect(require('./topic_boundary_review').reviewBoundaries({ normalized, rejected: [],
+        stage: { selectedOnly: true, phase: 'detail-1' }, diagnostics, config: {}, rootConfig: {}, info: {},
+        packed: { subtitleEvidence: { cues: [] }, cueIds: new Set(), subtitleLines: '' },
+        requestSelectionText: async () => ({ text: '{"clips":[]}' }) })).rejects.toThrow('Incomplete');
+    expect(diagnostics.validation).toMatchObject({ accepted: 0, rejected: [
+        { title: '标题0', start: 15, end: 25, reason: 'detail_generation_failed' },
+        { title: '标题1', start: 40, end: 50, reason: 'detail_generation_failed' }
+    ] });
+});

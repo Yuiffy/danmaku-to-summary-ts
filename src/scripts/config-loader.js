@@ -415,7 +415,8 @@ const ConfigSchema = Joi.object({
                     detailConcurrency: Joi.number().integer().min(1).max(8),
                     maxSkipped: Joi.number().integer().min(0),
                     model: Joi.string(),
-                    repairModel: Joi.string().valid('gpt-6.2-sol', 'gpt-6.3-astra'),
+                    repairModel: Joi.string().valid('gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'),
+                    detailRepairLimit: Joi.number().integer().min(0).max(2),
                     reasoningEffort: Joi.string().valid('medium', 'high', 'xhigh')
                 }).and('model', 'reasoningEffort')
             })

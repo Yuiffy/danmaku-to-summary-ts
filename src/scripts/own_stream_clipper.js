@@ -767,7 +767,8 @@ async function refineCandidatesWithAI(candidates, parsed, danmaku, info, config,
         }
         await require('./clipping/topic_boundary_review').reviewBoundaries({ normalized, rejected, stage,
             packed, requestOptions, config, info, rootConfig, diagnostics, danmaku, requestSelectionText });
-        if (rejected.length && Number(stage.topicRepairAttempt || 0) < 2) {
+        const retryLimit = stage.phase?.startsWith('detail-') ? config.ai?.rankThenEdit?.detailRepairLimit ?? 2 : 2;
+        if (rejected.length && Number(stage.topicRepairAttempt || 0) < retryLimit) {
             const retryIds = new Set(rejected.map(row => String(row.candidateIndex)));
             const more = rejected.some(row => row.reason === 'topic_needs_more_context');
             const schedule = require('./clipping/detailSchedule.ts');
