@@ -2,6 +2,17 @@ import * as path from 'node:path';
 import { markedCommand } from './marked';
 
 const key = 'a'.repeat(36);
+test('explicit edit links accept distinct short IDs only and never complete a mark', async () => {
+  const api = { ...fixture(), link: jest.fn(async () => ({ uploadAuthorized: false })) };
+  await markedCommand(['--link', '1,2', '--to', '3'], api);
+  await markedCommand(['--unlink', '1', '--to', '3'], api);
+  expect(api.link.mock.calls).toEqual([[[1, 2], 3, false], [[1], 3, true]]);
+  for (const ids of ['1,1', '2,3', '0', '1,', '01', '12.3', '-1']) {
+    await expect(markedCommand(['--link', ids, '--to', '3'], api)).rejects.toThrow();
+  }
+  expect(api.link).toHaveBeenCalledTimes(2);
+  expect(api.complete).not.toHaveBeenCalled();
+});
 function fixture() {
   return {
     snapshot: jest.fn(async () => [100, 3, 2, 22, 34].map(id => ({ id, key }))),

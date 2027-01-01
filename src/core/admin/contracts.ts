@@ -16,6 +16,8 @@ export interface ClipSummary {
   id: number;
   precisionMarked?: boolean;
   precisionPreview?: boolean;
+  /** Separate revisions. A submission receipt is not a moderation decision. */
+  precisionEdits?: { id: number; title: string; bvid?: string }[];
   title: string;
   status: string;
   feedbackStatus?: string;

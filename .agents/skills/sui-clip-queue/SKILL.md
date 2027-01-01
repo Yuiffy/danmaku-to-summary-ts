@@ -69,6 +69,10 @@ transcribe IDs. Marking a clip alone never schedules work or approves publicatio
 **富素材精切** is the user's name for a Codex-directed recut. When the user
 names it, refers to the 七个抖音 example, or picks an ordinary Web clip or 待核对 candidate ID for
 Codex to re-edit, read [富素材精切](references/rich-asset-editing.md) first.
+Default to the [2.0 local packet and director workflow](../../../docs/rich-editing.md).
+Use the compact text first. For authorized parallel work, start fresh contexts
+with one scoped packet per director. Always preserve individual manual listening,
+visual checks, the original revision and the final preview handoff.
 The local `clips:style --mode 富素材精切 --id` helper only gathers evidence.
 Continue with the scene design, missing assets, edit, listening and preview
 yourself. Keep automatic jobs, existing IDs and published videos unchanged.

@@ -223,6 +223,12 @@ The local `tools/clipping/styleRuntime` path remains a compatible facade.
 富素材精切. `workflows/clipping/richAssets` checks ordinary-source eligibility,
 validates the recording range and local subtitle clock for unrendered review
 candidates, and summarizes authored shot plans. It has no automatic selection or upload role.
+`tools/clipping/rich/` composes the standalone Codex director workflow. It reuses the
+read-only handoff, checks a frozen Web mark when present, compiles authored
+scenes through the creative preflight, and exports new local drafts only.
+`scripts/clipping/rich_media.py` and `rich_verify.py` handle local frame/PCM
+operations over JSON stdin/stdout. No mark completion, provider invocation, registry
+write or upload is available through this CLI. See [富素材精切 2.0](rich-editing.md).
 `tools/clipping/style` supplies the standalone pending-review command. See
 [three clip modes](clip-precision-experiment.md#三种切片模式与重点前置).
 
@@ -247,6 +253,11 @@ remains the sole reminder state writer and preserves send receipts. Private
 workspace evidence queries reuse the question-lab gate and bounded corpus with
 no send/publication adapters. See [web-admin.md](web-admin.md) for configuration
 revisions, media roots, command authorization and startup/validation contracts.
+
+`AdminPrecisionMarks` owns the local marks, delivery records and explicit original-to-edit links.
+`AdminPrecisionLinks` projects those links and exact delivered media matches onto the original clip
+summary from the current registry snapshot. Only the edit's own upload receipt supplies its BV.
+The projection never changes the original review revision or writes to the publication registry.
 
 Viewing public aliases are pure policy in `workflows/clipping/watchPublicNames`;
 the presentation facade binds each alias to the evidenced internal identity and

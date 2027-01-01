@@ -7,6 +7,7 @@ const help = [
   'npm run clips:marked                                        列出全部待精切普通片和候选',
   'npm run clips:marked -- --id 123 --key <标记版本>             核对单条标记',
   'npm run clips:marked -- --complete 123 --key <标记版本> --preview <独立样片.mp4>',
+  'npm run clips:marked -- --link 123,124 --to 456             为已登记精切关联原片，用 --unlink 撤销手工关联',
   '仅在手工制作和复核样片后逐条完成。清单不会启动剪辑、投稿或替换原版。'
 ].join('\n');
 
@@ -15,6 +16,7 @@ export interface MarkApi {
   snapshot(): Promise<Snapshot>;
   item(id: number): Promise<PrecisionHandoff>;
   complete(id: number, key: string, preview: string): Promise<unknown>;
+  link?(originals: number[], edited: number, remove: boolean): Promise<unknown>;
 }
 
 /** Use the same local writer as the workspace. Never send the management credential to a redirect. */
@@ -36,6 +38,7 @@ function localAdmin(): MarkApi {
   }
   return {
     snapshot: async () => (await call<{ items: Snapshot }>('/precision-marks')).items,
+    link: (originals, edited, remove) => call('/precision-links', { originals, edited, remove }),
     item: id => call<PrecisionHandoff>('/clips/' + id + '/precision-mark'),
     complete: (id, key, preview) => call('/clips/' + id + '/precision-mark/complete', { key, preview })
   };
@@ -70,6 +73,15 @@ export async function markedCommand(args: string[], adapter?: MarkApi) {
     return { total: items.length, ready: items.filter(item => item.ready).length, uploadAuthorized: false, items };
   }
   const [action, raw, flag, key, previewFlag, preview] = args;
+  if (action === '--link' || action === '--unlink') {
+    if (args.length !== 4 || flag !== '--to' || !/^[1-9]\d{0,8}(,[1-9]\d{0,8})*$/u.test(raw)
+      || !/^[1-9]\d{0,8}$/u.test(key)) throw new Error(help);
+    const ids = raw.split(',').map(Number);
+    if (ids.length > 100 || ids.includes(Number(key)) || ids.length !== new Set(ids).size) throw new Error(help);
+    const api = adapter || localAdmin();
+    if (!api.link) throw new Error('此工作台不支持关联精切');
+    return api.link(ids, Number(key), action === '--unlink');
+  }
   if (!/^[1-9]\d{0,8}$/u.test(raw) || flag !== '--key' || !/^[a-f0-9-]{36}$/u.test(key)
     || !(action === '--id' && args.length === 4 || action === '--complete' && args.length === 6 && previewFlag === '--preview' && preview?.trim())) {
     throw new Error(help);

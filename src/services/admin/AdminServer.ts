@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import { timingSafeEqual } from 'crypto';
 import { AdminConfigStore } from './AdminConfigStore';
 import { AdminClipStore, AssetKind } from './AdminClipStore';
+import { linkPrecisionEdit } from './AdminPrecisionLinks';
 import type { PrecisionHandoff } from '../../core/admin/contracts';
 import { AdminJobs } from './AdminJobs';
 import { AdminError, readJson } from './AdminFiles';
@@ -203,6 +204,9 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   });
   // CLI reads the complete list, then rechecks each ID. Only the marking PUT is exposed via Next.
   app.get('/precision-marks', (_req, res) => res.json({ items: adapters.clips.precision.index().snapshot }));
+  app.post('/precision-links', (req, res) => {
+    res.json(linkPrecisionEdit(adapters.clips.precision, adapters.clips.records(), req.body, clip => adapters.clips.metadata(clip)));
+  });
   app.get('/clips/:id/precision-mark', (req, res) => {
     const detail = review(req.params.id);
     const item: PrecisionHandoff = { id: detail.clip.id, title: (detail.precision?.sourceWindow && detail.clip.reviewTitle) || detail.clip.title,

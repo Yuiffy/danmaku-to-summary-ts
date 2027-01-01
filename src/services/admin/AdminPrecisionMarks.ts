@@ -8,7 +8,8 @@ import { AdminError, atomicJson, readJson } from './AdminFiles';
 
 type Entry = { key: string; revision: string; markedAt: string; note: string };
 type Preview = { key: string; revision: string; completedAt: string; file: string; size: number; mtime: number };
-type Index = { version: 1; marks: Record<string, Entry>; previews?: Record<string, Preview> };
+type Index = { version: 1; marks: Record<string, Entry>; previews?: Record<string, Preview>;
+  links?: Record<string, { originals: number[]; media: string }> };
 type Check = (file: string, extensions: string[]) => string;
 const conflict = () => new AdminError('精切标记已变化，请刷新后再操作', 409);
 const validId = (id: string) => /^[1-9]\d{0,8}$/u.test(id);
@@ -64,15 +65,33 @@ export class AdminPrecisionMarks {
           && /^[a-f0-9]{64}$/u.test(p.revision) && typeof p.file === 'string' && path.isAbsolute(p.file)
           && Number.isFinite(p.size) && p.size > 0 && Number.isFinite(p.mtime)
           && Number.isFinite(Date.parse(p.completedAt))))) throw new Error('Invalid previews');
+      if (data.links !== undefined && (!data.links || typeof data.links !== 'object' || Array.isArray(data.links)
+        || !Object.entries<NonNullable<Index['links']>[string]>(data.links).every(([id, link]) =>
+          validId(id) && typeof link?.media === 'string' && path.isAbsolute(link.media) && Array.isArray(link.originals)
+          && link.originals.every(n => Number.isInteger(n) && validId(String(n)) && String(n) !== id)))) throw new Error('Invalid edit links');
       return data;
     } catch { throw new AdminError('精切清单无法读取，请检查本机标记文件', 503); }
   }
 
   index() {
-    const { marks, previews } = this.read();
+    const { marks, previews, links } = this.read();
     const ids = Object.keys(marks).sort((a, b) => marks[a].markedAt.localeCompare(marks[b].markedAt) || Number(a) - Number(b)).map(Number);
-    return { ids, previews: new Set(Object.keys(previews || {}).map(Number)),
+    return { ids, previews: new Set(Object.keys(previews || {}).map(Number)), links, files: previews,
       snapshot: ids.map(id => ({ id, key: marks[id].key })) };
+  }
+
+  /** Store only provenance, never cache the target's submission status here. */
+  link(edited: string, originals: number[], media: string, remove: boolean) {
+    const data = this.read();
+    const links = data.links ??= {};
+    const previous = links[edited];
+    if (previous && !same(previous.media, media) && !remove) throw new AdminError('精切文件已变化，请核对旧关联', 409);
+    const ids = new Set(previous?.originals);
+    for (const id of originals) { if (remove) ids.delete(id); else ids.add(id); }
+    if (!ids.size) delete links[edited];
+    else links[edited] = { media: previous?.media || media, originals: [...ids] };
+    atomicJson(this.file, data);
+    return [...ids];
   }
 
   previewFile(id: string, key: unknown, check: Check): string {

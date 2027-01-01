@@ -29,8 +29,22 @@
 }
 .badge {
   font-size: 11px;
-  margin-left: 10px;
-  margin-right: auto;
+  margin: 0 auto 0 8px;
+  padding-right: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.badge > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.done {
+  background: #d9eee3;
+  color: #175b43;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-weight: 600;
 }
 .badge svg {
   height: 12px;
@@ -47,8 +61,18 @@
   flex-wrap: wrap;
   gap: 8px 12px;
 }
-.preview { margin-bottom: 10px; }
-.preview a { color: var(--accent); font-size: 13px; font-weight: 550; text-underline-offset: 3px; }
+.results {
+  margin: 12px 0;
+  padding: 10px 14px;
+  background: #f0f7f3;
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  color: #54655f;
+  font-size: 12px;
+}
+.results strong { color: #175b43; font-size: 14px; }
+.preview { margin-top: 6px; line-height: 1.65; }
+.preview a { color: var(--accent); font-size: 13px; font-weight: 550; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .heading span { line-height: 1.65; }
 .heading .toggle, :global(.review-actions) button.toggle {
   color: var(--accent);

@@ -11,6 +11,7 @@ import { uploadQueueStatus } from './AdminUploadStatus';
 import { readUploadTelemetry } from './AdminUploadTelemetry';
 import { saveSongReview, songReviewTarget } from './AdminSongReview';
 import { AdminPrecisionMarks, checkIndependentPreview } from './AdminPrecisionMarks';
+import { precisionEdits } from './AdminPrecisionLinks';
 
 export type AssetKind = 'media' | 'preview' | 'cover' | 'subtitles' | 'preview-subtitles' | 'media-subtitles' | 'source';
 
@@ -26,9 +27,9 @@ export class AdminClipStore {
     this.precision = new AdminPrecisionMarks(root);
   }
   records(): Record<string, any> { return readJson(path.join(this.root, 'data/runtime/clip_upload_registry.json'), { clips: {} }).clips; }
-  record(id: string): any {
+  record(id: string, records = this.records()): any {
     if (!/^[1-9]\d{0,8}$/u.test(id)) throw new AdminError('视频 ID 无效');
-    const clip = this.records()[id];
+    const clip = records[id];
     if (!clip) throw new AdminError('视频不存在', 404);
     return clip;
   }
@@ -47,7 +48,8 @@ export class AdminClipStore {
   }
   list(query: { search?: string; status?: string; room?: string; page?: string; feedbackStatus?: string; precision?: string }, feedbackStatusFor?: (id: string) => string | undefined): any {
     const records = this.records();
-    const { ids: precisionIds, previews } = this.precision.index(), marked = new Set(precisionIds);
+    const index = this.precision.index(), edits = precisionEdits(records, index);
+    const { ids: precisionIds, previews } = index, marked = new Set(precisionIds);
     const all = Object.values(records).map(clip => this.summary(clip));
     const counts: Record<string, number> = {};
     for (const clip of all) counts[clip.status] = (counts[clip.status] || 0) + 1;
@@ -62,7 +64,8 @@ export class AdminClipStore {
       (!query.search || `${clip.id} ${clip.title} ${clip.streamerName}`.toLowerCase().includes(query.search.toLowerCase()))).sort((a, b) => b.id - a.id);
     const page = Math.max(1, Math.min(10000, Number(query.page) || 1));
     return { clips: filtered.slice((page - 1) * 40, page * 40).map(summary => {
-      const badge = { ...(marked.has(summary.id) && { precisionMarked: true }), ...(previews.has(summary.id) && { precisionPreview: true }) };
+      const badge = { ...(marked.has(summary.id) && { precisionMarked: true }), ...(previews.has(summary.id) && { precisionPreview: true }),
+        ...(edits.has(summary.id) && { precisionEdits: edits.get(summary.id) }) };
       // Only load evidence for the visible page, never every recording in the registry.
       try { const clip = records[String(summary.id)]; return { ...this.presentation(clip, this.metadata(clip)), ...badge,
         ...(feedbackStatuses.get(String(summary.id)) ? { feedbackStatus: feedbackStatuses.get(String(summary.id)) } : {}) }; }
@@ -185,7 +188,7 @@ export class AdminClipStore {
     return file;
   }
   detail(id: string, part = 1, review?: { busy: boolean }): ClipDetail {
-    const clip = this.record(id), metadata = this.metadata(clip);
+    const records = this.records(), clip = this.record(id, records), metadata = this.metadata(clip);
     if (review && String(clip.id) !== id) throw new AdminError('Web 编号与登记记录不一致', 409);
     const subtitlesPath = this.resolveAsset(clip, metadata, 'subtitles'), previewPath = this.resolveAsset(clip, metadata, 'preview-subtitles');
     const subtitles = subtitlesPath ? readText(subtitlesPath, 2 * 1024 * 1024) : '';
@@ -246,7 +249,11 @@ export class AdminClipStore {
         preUploadPeerCoverage: this.preUploadPeerCoverage(String(clip.id)),
         peerCoverageOverride: this.latestPeerCoverageOverride(String(clip.id)) })
     };
-    if (review) detail.precision = this.precision.view(clip, metadata, detail, this.checkedInput.bind(this), review.busy);
+    if (review) {
+      detail.precision = this.precision.view(clip, metadata, detail, this.checkedInput.bind(this), review.busy);
+      const edits = precisionEdits(records, this.precision.index()).get(clip.id);
+      if (edits) detail.clip.precisionEdits = edits;
+    }
     return detail;
   }
   checkPrecisionPreview(id: string, file: string): string {

@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import type { ClipDetail } from '../../core/admin/contracts';
-import { api } from './client';
+import type { ClipDetail, ClipSummary } from '../../core/admin/contracts';
+import { api, statusText } from './client';
+import { precisionResult } from './precisionResults';
 import styles from './PrecisionMarks.module.css';
 
 function Bookmark({ filled = false }: { filled?: boolean }) {
@@ -11,8 +12,32 @@ function Bookmark({ filled = false }: { filled?: boolean }) {
   </svg>;
 }
 
-export function PrecisionBadge({ marked }: { marked?: boolean }) {
-  return <span className={styles.badge}>{marked ? <><Bookmark filled />待精切</> : '已出样'}</span>;
+export function PrecisionBadge({ clip }: { clip: ClipSummary }) {
+  const result = precisionResult(clip);
+  if (!clip.precisionMarked && !result) return null;
+  return <span className={styles.badge}>
+    {clip.precisionMarked && <span><Bookmark filled />待精切</span>}
+    {result && <span className={styles.done}>{result.label}</span>}
+  </span>;
+}
+
+export function PrecisionResults({ detail, onPreview }: { detail: ClipDetail; onPreview: () => void }) {
+  const result = precisionResult(detail.clip, detail.precision);
+  if (!result) return null;
+  const { label, versions, preview } = result;
+  return <section className={styles.results} aria-label="关联精切">
+    <div className={styles.heading}><strong>{label}</strong><span>原片 · {statusText(detail.clip.status)}</span></div>
+    {versions.map(({ id, title, href, submission }) => <div key={id} className={styles.preview}>
+      <a href={href} target="_blank" rel="noopener noreferrer" onClick={onPreview}>#{id} · {title || '查看精切稿'} ↗</a>
+      {submission && <a href={submission.href} target="_blank" rel="noopener noreferrer"
+        onClick={onPreview}>{submission.bvid} ↗</a>}
+    </div>)}
+    {preview && <div className={styles.preview}>
+      {preview.href ? <a target="_blank" rel="noopener noreferrer" onClick={onPreview}
+        href={preview.href}>预览精切样片 ↗</a> : <span>精切样片已变更或不可用</span>}
+      <span>{preview.stale ? '样片对应旧审核版本' : '样片单独保存'} · {detail.precision?.sourceWindow ? '原候选仍待核对' : '本页投稿使用原版'}</span>
+    </div>}
+  </section>;
 }
 
 export function PrecisionFilter({ value, change, ids, previews }: {
@@ -67,7 +92,7 @@ export function usePrecisionMark(detail: ClipDetail | undefined, reload: () => v
       pending.current = false; setSaving(false); reload(); refreshList();
     }
   }
-  return { state, mark, saving, error, save, id: detail?.clip.id,
+  return { state, mark, saving, error, save,
     showReason: detail?.category === 'clip' && !detail.parts.length && (detail.media || detail.clip.status === 'needs_review'),
     uploaded: detail?.clip.status === 'uploaded' };
 }
@@ -83,18 +108,11 @@ export function PrecisionToggle({ edit, disabled }: Controls) {
   </button>;
 }
 
-export function PrecisionPanel({ edit, disabled, onPreview }: Controls & { onPreview: () => void }) {
+export function PrecisionPanel({ edit, disabled }: Controls) {
   const { mark, state, save, error } = edit;
-  const preview = state?.preview;
   const [note, setNote] = useState(mark?.note || '');
-  if (!mark && !state?.eligible && !error && !preview && !(edit.showReason && state?.reason)) return null;
+  if (!mark && !state?.eligible && !error && !(edit.showReason && state?.reason)) return null;
   return <div className={styles.panel}>
-    {preview && <div className={styles.preview}>
-      {preview.available ? <a target="_blank" rel="noopener noreferrer" onClick={onPreview}
-        href={'/api/admin/clips/' + edit.id + '/assets/precision-preview?v=' + preview.key}>预览精切样片 ↗</a>
-        : <span>精切样片已变更或不可用</span>}
-      <span>{preview.stale ? '样片对应旧审核版本' : '样片单独保存'} · 本页投稿使用原版</span>
-    </div>}
     <div className={styles.heading}>
       <PrecisionToggle edit={edit} disabled={disabled} />
       <span role="status">{!state?.eligible ? state?.reason : mark?.stale ? '素材或审核内容有变化，请看过新版后重新确认'

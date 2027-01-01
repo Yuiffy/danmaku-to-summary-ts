@@ -2,6 +2,9 @@
 
 ## 富素材精切
 
+日常默认使用[富素材精切 2.0](rich-editing.md)的独立任务包、镜头组件和双版本地质检。
+`clips:style` 的既有只读取证和检查接口继续可用。
+
 Web 也支持[待精切清单](web-admin.md#待精切清单)。用户可在审核普通片或待核对候选时标记，稍后让 Codex
 批量制作。用 `npm run --silent clips:marked` 读取全量编号与精切备注，按[清单操作指南](../.agents/skills/sui-clip-queue/references/rich-asset-editing.md#处理-web-待精切清单)
 逐条核对版本、剪辑并交回独立样片。原编号仍指向普通版或原候选。

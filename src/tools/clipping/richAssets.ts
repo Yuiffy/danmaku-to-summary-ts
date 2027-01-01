@@ -16,7 +16,7 @@ type Adapters = {
     chat(file: string): Promise<Chat[]>;
 };
 
-function localFiles(): Adapters {
+export function localFiles(): Adapters {
     const registry = path.resolve(__dirname, '../../../data/runtime/clip_upload_registry.json');
     const topic = require('../../scripts/topic_clipper');
     return { record: id => read(registry).clips?.[id], captions: file => topic.parseTopicSrt(file).segments,

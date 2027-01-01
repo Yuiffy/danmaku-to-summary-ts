@@ -13,7 +13,7 @@ import { KeywordSubtitleText, KeywordTriggerReview } from './KeywordTriggerRevie
 import { keywordSubtitleKey, type KeywordTrigger } from '../../core/admin/keywordTriggers';
 import { CoverEditor } from './CoverEditor';
 import { CancelUpload } from './CancelUpload';
-import { PrecisionFilter, PrecisionBadge, PrecisionPanel, PrecisionToggle, usePrecisionMark } from './PrecisionMarks';
+import { PrecisionFilter, PrecisionBadge, PrecisionPanel, PrecisionResults, PrecisionToggle, usePrecisionMark } from './PrecisionMarks';
 import { SongReviewControl } from './SongReviewControl';
 import { TitleChoiceRef, TitlePicker, TitleStatistics } from './TitlePicker';
 import { coverReviewSummary } from '../../core/admin/coverReview';
@@ -65,7 +65,7 @@ export function ClipReview({ onJobs }: { onJobs: () => void }) {
           : currentFeedbackStatus === 'cancelled' ? '反馈已撤回' : currentFeedbackStatus === 'queued' ? '反馈排队中' : active ? '已提交反馈，正在处理' : currentFeedbackStatus === 'failed' ? '反馈处理失败' : currentFeedbackStatus === 'interrupted' ? '处理已中断'
           : statusText(clip.status);
         return <button key={clip.id} className={selected === clip.id ? 'selected' : ''} onClick={() => setSelected(clip.id)}>
-        <div className="clip-row-meta"><span className="mono">#{clip.id}</span>{(clip.precisionMarked || clip.precisionPreview) && <PrecisionBadge marked={clip.precisionMarked} />}<span className={`status status-${active ? 'queued' : currentFeedbackStatus === 'failed' || currentFeedbackStatus === 'interrupted' ? currentFeedbackStatus : clip.status}`}>{label}</span></div>
+        <div className="clip-row-meta"><span className="mono">#{clip.id}</span><PrecisionBadge clip={clip} /><span className={`status status-${active ? 'queued' : currentFeedbackStatus === 'failed' || currentFeedbackStatus === 'interrupted' ? currentFeedbackStatus : clip.status}`}>{label}</span></div>
         <strong>{clip.reviewTitle || clip.title || '未命名视频'}</strong><small>{clip.streamerName || clip.roomId || '房间未标记'} <span>·</span> {clip.start && `源 ${clip.start} · `}{clip.duration || '时长待确认'}</small>
         {clip.subtitleExcerpt && <span className="subtitle-excerpt">字幕：{clip.subtitleExcerpt}</span>}
         {clip.keywordTriggerSummary && <span className="issue-preview keyword-summary">关键词触发 · {clip.keywordTriggerSummary}</span>}
@@ -262,6 +262,7 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback, refreshList }:
         来源直播 · {[detail.sourceBroadcast.recordedAt, detail.sourceBroadcast.title && `《${detail.sourceBroadcast.title}》`].filter(Boolean).join(' · ')}
       </div>}
       <div className="muted">{detail.clip.streamerName || detail.clip.roomId} · 源起点 {detail.clip.start || '—'} · {detail.clip.duration || '时长待确认'}</div>
+      <PrecisionResults detail={detail} onPreview={() => video.current?.pause()} />
       {detail.category === 'clip' && <TitlePicker id={id} clipRevision={detail.revision} baseTitle={detail.title}
         disabled={busy || feedbackActive(job) || publicationComplete} onTitle={setTitle} onChoice={setTitleChoice} onBusy={setTitleBusy} />}
       {coverReview && <section className="cover-review-card" aria-label="封面与封面文字审核">
@@ -284,7 +285,7 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback, refreshList }:
       {isSource ? <SourcePlayer id={id} revision={detail.sourceRevision || detail.revision} subtitles={detail.source.subtitles} video={video} onOrigin={setSourceOrigin} seek={keywordSeek} /> : hasVideo ? <video ref={video} key={`${mode}-${part}`} className="review-video" src={asset(mode)} controls preload="metadata">
         {(isPreview ? detail.previewSubtitles : detail.parts.length ? detail.parts[part - 1]?.subtitles : detail.mediaSubtitles) && <track kind="subtitles" src={asset(isPreview ? 'preview-subtitles' : 'media-subtitles')} srcLang="zh" label="中文字幕" default />}
       </video> : <div className="media-empty">{mode === 'media' ? '尚无成片，先查看粗剪或执行制作。' : '尚无粗剪，可点击生成粗剪。'}</div>}
-      <PrecisionPanel key={edit.mark?.key || 'unmarked'} edit={edit} disabled={processing} onPreview={() => video.current?.pause()} />
+      <PrecisionPanel key={edit.mark?.key || 'unmarked'} edit={edit} disabled={processing} />
       {detail.songReview && <SongReviewControl key={`${id}-${part}-${detail.songReview.revision}`} id={id} part={part}
         review={detail.songReview} disabled={processing} onSaved={resource.refresh} />}
       {detail.pendingRebuild && <div className="notice">修订尚未制作。播放器显示已有视频，字幕编辑区显示待制作修订。</div>}

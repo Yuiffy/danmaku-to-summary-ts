@@ -40,6 +40,58 @@ function fixture() {
   return { get, detail, set, save, action, make, app, run, registry, queue, marks, put, mediaPath, metadataPath, metadata, clips };
 }
 
+test('out-of-band edit receipts follow every original without rewriting upload status, marks or revision', async () => {
+  const f = fixture(), { revision } = await f.detail(4);
+  const { mark } = await f.save(4);
+  const mediaPath = f.put('rich.mp4', 'revised');
+  const metadataPath = f.put('export.json', JSON.stringify({ mode: 'cross_room_collab',
+    source: { inputs: [f.metadata.source] }, output: { mediaPath } }));
+  const edited: any = { id: 101, title: '合剪', status: 'review', mediaPath, metadataPath };
+  const store = () => atomicJson(f.registry, { clips: { ...f.clips, 101: edited } });
+  store();
+  const bind = (originals: number[], remove = false, edited = 101) => request(f.app)
+    .post('/precision-links').set(auth).send({ originals, edited, remove });
+  await request(f.app).post('/precision-links').send({}).expect(403);
+  await bind([4, 101]).expect(400);
+  await bind([4, 4]).expect(400);
+  await bind([4, 7], false, 3).expect(409);
+  await bind([4, 99]).expect(404);
+  await request(f.app).post('/precision-links').set(auth).send({ originals: [4], edited: 101, remove: false, bvid: 'BV1234567890' }).expect(400);
+  const before = [f.registry, f.queue].map(file => fs.readFileSync(file));
+  for (let i = 0; i < 2; i++) await bind([4, 7]).expect(200, { originals: [4, 7], edited: 101, uploadAuthorized: false });
+  expect([f.registry, f.queue].map(file => fs.readFileSync(file))).toEqual(before);
+  expect((await f.detail(4)).clip.precisionEdits).toEqual([{ id: 101, title: '合剪' }]);
+  edited.status = 'uploaded';
+  edited.uploadState = { bvid: 'not-a-bv', mediaPath };
+  store();
+  expect((await f.detail(7)).clip.precisionEdits[0].bvid).toBeUndefined();
+  edited.uploadState.bvid = 'BV1234567890';
+  store();
+  const linked = [{ id: 101, title: '合剪', bvid: 'BV1234567890' }];
+  expect(await f.detail(4)).toMatchObject({ revision, precision: { mark: { key: mark.key, stale: false } },
+    clip: { status: 'review', precisionEdits: linked } });
+  const rows = (await request(f.make()).get('/clips').set(auth).expect(200)).body.clips;
+  expect(rows.find((c: any) => c.id === 7).precisionEdits).toEqual(linked);
+  await bind([7], true).expect(200);
+  expect((await f.detail(7)).clip.precisionEdits).toBeUndefined();
+  expect((await f.detail(4)).clip.precisionEdits).toEqual(linked);
+  edited.mediaPath = f.put('another.mp4', 'replacement');
+  store();
+  expect((await f.detail(4)).clip.precisionEdits).toBeUndefined();
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+test('only the exact delivered file links automatically after registration, and a different receipt cannot claim submission', async () => {
+  const f = fixture(), { mark } = await f.save(7);
+  const mediaPath = f.put('delivered.mp4', 'master');
+  await request(f.app).post('/clips/7/precision-mark/complete').set(auth).send({ key: mark.key, preview: mediaPath }).expect(200);
+  const other = f.put('similar.mp4', 'other');
+  const record = { status: 'uploaded', title: '同标题', uploadState: { bvid: 'BV1234567890', mediaPath: other } };
+  atomicJson(f.registry, { clips: { ...f.clips, 101: { ...record, id: 101, mediaPath }, 102: { ...record, id: 102, mediaPath: other } } });
+  expect((await f.detail(7)).clip.precisionEdits).toEqual([{ id: 101, title: record.title }]);
+  expect((await f.detail(8)).clip.precisionEdits).toBeUndefined();
+});
+
 function candidateFixture(reason = 'detail_generation_failed') {
   const f = fixture(), sourceSha256 = 'a'.repeat(64);
   const source = { mediaPath: f.put('recording.mp4', 'uncut recording'), xmlPath: f.put('chat.xml', '<i/>'),
