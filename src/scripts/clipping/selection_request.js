@@ -51,7 +51,8 @@ async function requestSelectionTextInPhase(prompt, requestOptions, config, rootC
         const repair = /(?:topic|boundary)-repair$/u.test(phase) && (['gpt-6-luna', 'gpt-6.2-sol'].includes(editorial.repairModel)
             || (editorial.repairModel === 'gpt-6.3-astra' && process.env.CLIP_ASTRA !== '0'));
         requestOptions = { ...requestOptions, primaryModel: repair ? editorial.repairModel : editorial.model, apiMode: 'responses',
-            reasoningEffort: editorial.reasoningEffort, strictEvaluation: true };
+            reasoningEffort: repair && phase.startsWith('detail-') && editorial.detailBoundaryEffort
+                ? editorial.detailBoundaryEffort : editorial.reasoningEffort, strictEvaluation: true };
     }
     const retry = { ...config.ai?.retry, ...config.ai?.retryByStage?.[stageName], ...requestOptions.retry };
     requestOptions = { ...requestOptions, ...(Object.keys(retry).length ? { retry } : {}) };

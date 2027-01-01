@@ -1,4 +1,28 @@
-import { balancedDetails, edgeDrafts, minimumEnds, repairPrompt } from './detailSchedule';
+import { balancedDetails, edgeDrafts, minimumEnds, repairPrompt, runRecallChunks } from './detailSchedule';
+
+test('staged recall starts large prompts first without changing capacity, tie order or the candidate order', async () => {
+    const chunks = ['a', 'bbbb', 'cc', 'dddd', 'eee'].map(sourceText => ({ sourceText }));
+    const started: string[] = [];
+    let active = 0, peak = 0;
+    const worker = async ({ sourceText }: { sourceText: string }) => {
+        started.push(sourceText);
+        peak = Math.max(peak, ++active);
+        await new Promise(resolve => setImmediate(resolve));
+        active--;
+        return sourceText;
+    };
+    const original = chunks.map(row => row.sourceText);
+    expect(await runRecallChunks(chunks, 2, worker, true)).toEqual(original);
+    expect(started).toEqual(['bbbb', 'dddd', 'eee', 'cc', 'a']);
+    expect(peak).toBe(2);
+    expect(chunks.map(row => row.sourceText)).toEqual(original);
+    for (const [slots, staged] of [[1, true], [2, false], [5, true]] as const) {
+        started.length = 0;
+        expect(await runRecallChunks(chunks, slots, worker, staged)).toEqual(original);
+        expect(started).toEqual(original);
+    }
+    expect(await runRecallChunks([], 4, worker, true)).toEqual([]);
+});
 
 test('repair planning preserves earlier extensions and binds additional evidence to its own candidate', () => {
     const previous = { 1: 90, 2: 43 };

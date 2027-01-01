@@ -82,6 +82,30 @@ test('details run concurrently, receive full original evidence and return global
     } finally { generate.mockRestore(); }
 });
 
+test('a missing draft reaches review with its ranked topic and a preview subtitle but cannot be uploaded', async () => {
+    const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: JSON.stringify({ decisions: [
+        { candidateIndex: 1, selected: true, score: 91, reason: 'ranked', topic: '初选话题内容' }
+    ] }), meta: {} });
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ranked-draft-'));
+    const refine = jest.fn(async (_group, _parsed, _danmaku, _info, _config, _root, local) => {
+        local.validation = { rejected: [{ candidateIndex: 1, reason: 'missing_selected_candidate_detail' }] };
+        return [];
+    });
+    try {
+        const diagnostics = { requests: [], errors: [] };
+        const result = await rankThenEdit(candidates.slice(0, 1), parsed, [], {}, { maxClips: 1, ai: { model: 'fixture' } },
+            { ai: { text: { provider: 'daiYu' } } }, diagnostics, 'Host', refine);
+        expect(result).toEqual([]);
+        const rows = require('./own_review_state').prepareReviewResults([], { source: { mediaPath: 'fixture.flv' },
+            aiStatus: diagnostics }, parsed, directory);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ window: { start: 0, end: 38 }, copy: { title: '初选话题内容' },
+            selectionRejection: { reason: 'missing_selected_candidate_detail', score: 91 },
+            output: { mediaPath: null }, uploadReady: false, publicCopyPending: true });
+        expect(fs.readFileSync(rows[0].output.srtPath, 'utf8')).toContain('Full source fact 0');
+    } finally { generate.mockRestore(); fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('four parallel details preserve global scores, rejection identity and chronology on reverse completion', async () => {
     const pool = Array.from({ length: 12 }, (_, i) => ({ ...candidates[i % 6], index: i + 1, start: i * 20, end: i * 20 + 18 }));
     const generate = jest.spyOn(generator, 'generateTextWithDaiYu').mockResolvedValue({ text: JSON.stringify({ decisions:

@@ -1,5 +1,26 @@
 type Pick = { start: number; end: number; globalSelection?: { score?: number } };
 
+/** A split near a chunk limit can leave a short tail. Start longer prompts
+ * first, but merge in source order so ties and global candidate IDs stay stable. */
+export async function runRecallChunks<T extends { sourceText: string }, R>(
+    chunks: T[], concurrency: number, worker: (chunk: T) => Promise<R>, longestFirst = false
+): Promise<R[]> {
+    const slots = Math.min(chunks.length, Math.max(1, Math.floor(Number(concurrency) || 1)));
+    const order = chunks.map((_, i) => i);
+    if (longestFirst && slots > 1 && slots < chunks.length) {
+        order.sort((a, b) => chunks[b].sourceText.length - chunks[a].sourceText.length);
+    }
+    const results = new Array<R>(chunks.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: slots }, async () => {
+        while (next < order.length) {
+            const i = order[next++];
+            results[i] = await worker(chunks[i]);
+        }
+    }));
+    return results;
+}
+
 /** Minimize the longest contiguous packet without increasing the number of
  * requests. Cost includes fixed per-candidate output and unique subtitle text.
  * Keeping chronological packets preserves nearby context and stable IDs. */

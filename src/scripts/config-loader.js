@@ -417,6 +417,7 @@ const ConfigSchema = Joi.object({
                     model: Joi.string(),
                     repairModel: Joi.string().valid('gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'),
                     detailRepairLimit: Joi.number().integer().min(0).max(2),
+                    detailBoundaryEffort: Joi.string().valid('low', 'medium', 'high'),
                     reasoningEffort: Joi.string().valid('medium', 'high', 'xhigh')
                 }).and('model', 'reasoningEffort')
             })

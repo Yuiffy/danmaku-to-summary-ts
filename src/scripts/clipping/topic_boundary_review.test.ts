@@ -37,6 +37,45 @@ test('a grounded rejection remains valid review data, never an approval', () => 
         approved(11)])[0]).toMatchObject({ approved: false, requiredEndCueId: 'G3' });
 });
 
+test('an opening rejection without an end extension preserves its sibling and cannot grant approval', () => {
+    const omission = { candidateIndex: 11, approved: false, issues: ['缺少开场'] };
+    const recover = row => parseBoundaryReviews(JSON.stringify({ clips: [approved(7), row] }), clips, evidence, allowed,
+        { recoverRejectedExtensions: true });
+    expect(recover(omission)).toEqual([approved(7), { ...omission, requiredEndCueId: '' }]);
+    expect(() => recover({ ...omission, issues: [] })).toThrow('Invalid');
+    expect(() => recover({ ...omission, approved: true, issues: [] })).toThrow('Invalid');
+    expect(() => parse([approved(7), omission])).toThrow('Invalid');
+});
+
+test('a short repair retains a preview window and title but is never approved', async () => {
+    const clip = { candidateIndex: 3, title: '仍需补回回应', start: 4, end: 15, startCueId: 'G4', endCueId: 'G7', score: 93 };
+    const normalized = [clip], rejected: any[] = [], requestSelectionText = jest.fn();
+    await require('./topic_boundary_review').reviewBoundaries({ normalized, rejected, requestSelectionText,
+        stage: { selectedOnly: true, phase: 'detail-1-topic-repair', topicMinimumEnds: { 3: 18 } }, packed: {} });
+    expect(normalized).toEqual([]);
+    expect(rejected).toEqual([{ ...clip, minimumEnd: 18, reason: 'topic_repair_lost_known_continuation' }]);
+    expect(requestSelectionText).not.toHaveBeenCalled();
+});
+
+test('Sui fast checks keep the full subtitle table and precise edges while avoiding duplicate raw ASR data', () => {
+    const config = require('./own_config').getOwnStreamClipsConfig(require('../../../config/production.json'), '25788785');
+    for (const phase of ['detail-1-boundary-review', 'detail-1-topic-repair-boundary-review']) {
+        const stage = boundaryReviewConfig(config, { roomId: '25788785' }, phase).ai.stages.detail;
+        expect(stage).toMatchObject({ model: 'gpt-6-luna', reasoningEffort: 'low' });
+        expect(stage.capabilities.reasoningEfforts).toContain('low');
+    }
+    expect(boundaryReviewConfig(config, { roomId: '25788785' }, 'global-rerank-boundary-review').ai.stages.rerank.reasoningEffort).toBe('high');
+    const cue = { id: 'G11', start: 0.23, end: 6.66, text: '这句需要保留' };
+    const source = { cues: [{ ...cue, items: [{ asrEvidence: 'raw-observations' }] }] };
+    const table = 'G11 0-7 [V=?] 这句需要保留';
+    const prompt = boundaryReviewPrompt([{ candidateIndex: 2, start: 0, end: 7 }], table, source, true, '核对同题', true);
+    expect(JSON.parse(prompt.split('\n')[1])[0].includedEnding).toEqual([cue]);
+    expect(prompt).not.toContain('raw-observations');
+    expect(prompt).toContain('核对同题');
+    expect(prompt.endsWith(table)).toBe(true);
+    expect(prompt).toContain('片尾又起了半句');
+});
+
 test('review packet separates retained closing words from context that is outside the video', () => {
     const evidence = { cues: [{ id: 'G1', start: 0, end: 25, text: '闻到味道也很' },
         { id: 'G3', start: 26, end: 34, text: '难很难抗拒吧' }] };

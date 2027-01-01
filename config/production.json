@@ -2616,6 +2616,8 @@
         "timeoutMs": 600000,
         "capabilities": {
           "reasoningEfforts": [
+            "low",
+            "medium",
             "high"
           ],
           "images": true,
@@ -2682,6 +2684,7 @@
             "model": "gpt-6.2-sol",
             "repairModel": "gpt-6-luna",
             "detailRepairLimit": 1,
+            "detailBoundaryEffort": "low",
             "reasoningEffort": "high"
           }
         }

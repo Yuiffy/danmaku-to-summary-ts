@@ -271,5 +271,6 @@ test('Sui daily repair uses Luna while ranking and title drafts stay on Sol', as
     expect(generate.mock.calls.map(([, opts]) => opts.primaryModel)).toEqual([
       'gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-6-luna', 'gpt-6-luna'
     ]);
+    expect(generate.mock.calls.map(([, opts]) => opts.reasoningEffort)).toEqual(['high', 'high', 'low', 'high', 'high']);
   } finally { generate.mockRestore(); }
 });

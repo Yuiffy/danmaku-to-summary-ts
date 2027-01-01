@@ -293,20 +293,6 @@ function loadEmotionAnalysisForSrt(srtPath) {
     }
 }
 
-async function runPool(items, concurrency, worker) {
-    const results = new Array(items.length);
-    let next = 0;
-    const count = Math.max(1, Math.min(Number(concurrency) || 1, items.length || 1));
-    async function runOne() {
-        while (next < items.length) {
-            const index = next++;
-            results[index] = await worker(items[index], index);
-        }
-    }
-    await Promise.all(Array.from({ length: count }, runOne));
-    return results;
-}
-
 async function runJobsWithConcurrency(jobs = [], concurrency = 1, options = {}) {
     const scheduler = options.scheduler && typeof options.scheduler.acquire === 'function'
         ? options.scheduler
@@ -458,7 +444,8 @@ async function planClipsWithAIChunks(parsed, danmaku, info, totalDuration, confi
             return [];
         }
     };
-    const nested = await runPool(chunks, config.aiConcurrency, worker);
+    const nested = await require('./clipping/detailSchedule.ts').runRecallChunks(chunks, config.aiConcurrency, worker,
+        config.recallOnly && config.ai.rankThenEdit?.enabled && !config.campaignContentGate);
     // Staged recall retains every proposal until the single pool merge, so its
     // alternate hooks and pre-ranking disposition remain inspectable.
     return config.recallOnly ? nested.flat() : dedupePlannedClips(nested.flat(), config);

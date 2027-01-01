@@ -268,13 +268,17 @@ async function rankThenEdit(candidates, parsed, danmaku, info, config, rootConfi
                 queuedMs: Math.round(startedAt - queuedAt), elapsedMs: Math.round(performance.now() - startedAt),
                 edgeDrafts: local.edgeDrafts || 0, rejected: local.validation?.rejected || [], errors: local.errors };
             for (const candidate of group) {
-                if (!detailed.some(clip => String(clip.candidateIndex) === String(candidate.index))
-                    && !batches[index].rejected.some(row => String(row.candidateIndex) === String(candidate.index))) {
-                    batches[index].rejected.push({ candidateIndex: candidate.index, start: candidate.start, end: candidate.end,
-                        title: `待复核候选 ${candidate.index}`, score: selectedById.get(String(candidate.index)).score,
-                        reason: local.errors.length ? 'detail_generation_failed' : 'detail_not_selected',
-                        selectionSource: 'model_global_rerank' });
-                }
+                if (detailed.some(clip => String(clip.candidateIndex) === String(candidate.index))) continue;
+                const held = batches[index].rejected.find(row => String(row.candidateIndex) === String(candidate.index));
+                if (held && held.reason !== 'missing_selected_candidate_detail') continue;
+                // A missing response still has a ranked source window. Keep it
+                // as a review-only draft, never as an accepted edit.
+                const draft = { candidateIndex: candidate.index, start: candidate.start, end: candidate.end,
+                    title: candidate.globalSelection.topic || candidate.event || candidate.title || `待复核候选 ${candidate.index}`,
+                    score: candidate.globalSelection.score, selectionSource: 'model_global_rerank' };
+                if (held) Object.assign(held, draft);
+                else batches[index].rejected.push({ ...draft,
+                    reason: local.errors.length ? 'detail_generation_failed' : 'detail_not_selected' });
             }
             diagnostics.requests.push(...local.requests);
             diagnostics.errors.push(...local.errors);

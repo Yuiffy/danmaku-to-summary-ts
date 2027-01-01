@@ -4,6 +4,7 @@ import Image from 'next/image';
 import { QwenCheck } from './QwenCheck';
 import { AdminJob, ClipDetail } from '../../core/admin/contracts';
 import { api, statusText, useResource } from './client';
+import { clipIssuePreview, clipIssueText } from './clipReviewIssues';
 import { ActivityRevision } from './StreamWorkflows';
 import { subtitleRows } from '../../core/admin/subtitles';
 import { peerMatchPriority, peerSupportSummary, reviewablePeerIds } from '../../core/admin/peerSupportSummary';
@@ -68,7 +69,7 @@ export function ClipReview({ onJobs }: { onJobs: () => void }) {
         <strong>{clip.reviewTitle || clip.title || '未命名视频'}</strong><small>{clip.streamerName || clip.roomId || '房间未标记'} <span>·</span> {clip.start && `源 ${clip.start} · `}{clip.duration || '时长待确认'}</small>
         {clip.subtitleExcerpt && <span className="subtitle-excerpt">字幕：{clip.subtitleExcerpt}</span>}
         {clip.keywordTriggerSummary && <span className="issue-preview keyword-summary">关键词触发 · {clip.keywordTriggerSummary}</span>}
-        {active ? <span className="issue-preview">{job?.phase || '等待后台处理，可以继续审核其他切片'}</span> : clip.issues.length > 0 && <span className="issue-preview">{clip.issues[0]}</span>}
+        {active ? <span className="issue-preview">{job?.phase || '等待后台处理，可以继续审核其他切片'}</span> : clip.issues.length > 0 && <span className="issue-preview">{clipIssuePreview(clip.issues)}</span>}
       </button>; })}</div>}
       <div className="pagination"><button disabled={page <= 1} onClick={() => setPage(value => value - 1)}>上一页</button><span>{page} / {Math.max(1, Math.ceil((list.data?.total || 0) / 40))}</span><button disabled={page * 40 >= (list.data?.total || 0)} onClick={() => setPage(value => value + 1)}>下一页</button></div>
     </section><section className="review-inspector">{selected ? <ClipInspector key={selected} id={selected} refreshList={refreshList} onJobs={onJobs} currentFeedback={feedbackJobs[selected]} onFeedback={updateFeedback} /> : <div className="review-empty"><span>▷</span><h2>选择一个视频开始审核</h2><p>预览画面、核对字幕与文案，再决定制作或投稿。</p></div>}</section></div>
@@ -288,7 +289,7 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback, refreshList }:
         review={detail.songReview} disabled={processing} onSaved={resource.refresh} />}
       {detail.pendingRebuild && <div className="notice">修订尚未制作。播放器显示已有视频，字幕编辑区显示待制作修订。</div>}
       {triggers && <KeywordTriggerReview triggers={triggers} canSeek={detail.source.available} onSeek={seekKeyword} />}
-      {detail.clip.issues.length > 0 && <div className="review-issues"><strong>待核对</strong>{detail.clip.issues.map((issue, index) => <p key={index}>{issue}</p>)}</div>}
+      {detail.clip.issues.length > 0 && <div className="review-issues"><strong>待核对</strong>{detail.clip.issues.map((issue, index) => <p key={index}>{clipIssueText(issue)}</p>)}</div>}
       {detail.category === 'clip' && <PeerCoverageEvidence curation={detail.evidence.curation} preUpload={detail.evidence.preUploadPeerCoverage}
         canCheck={!publicationComplete && !processing && !['excluded', 'cancelled'].includes(detail.clip.status)}
         onCheck={() => void act('peer-coverage')} onOpenDetails={() => setTab('evidence')} compact />}
