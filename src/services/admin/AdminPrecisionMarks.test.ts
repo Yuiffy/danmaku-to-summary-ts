@@ -40,6 +40,92 @@ function fixture() {
   return { get, detail, set, save, action, make, app, run, registry, queue, marks, put, mediaPath, metadataPath, metadata, clips };
 }
 
+function candidateFixture(reason = 'detail_generation_failed') {
+  const f = fixture(), sourceSha256 = 'a'.repeat(64);
+  const source = { mediaPath: f.put('recording.mp4', 'uncut recording'), xmlPath: f.put('chat.xml', '<i/>'),
+    srtPath: f.put('recording.srt', '1\n00:00:10,500 --> 00:00:12,500\n原话\n\n2\n00:00:13,000 --> 00:00:16,000\n继续\n') };
+  const subtitles = '1\n00:00:00,250 --> 00:00:02,250\n原话\n\n2\n00:00:02,750 --> 00:00:04,000\n继续\n';
+  const srtPath = f.put('candidate.srt', subtitles), reviewPreview = { mediaPath: f.put('rough.mp4', 'rough') };
+  const window = { index: 12345678, start: 10.25, end: 14.25, duration: 4 };
+  const metadata = { mode: 'own_stream_fun_review', status: 'selection_rejected', uploadReady: false,
+    source, window, reviewIndex: window.index, reviewPresentation: { title: '原片话题', sourceSha256 },
+    selectionRejection: { reason, candidateIndex: 2, start: window.start, end: window.end, sourceSha256 },
+    output: { metadataPath: f.metadataPath, mediaPath: null, srtPath, burnedSubtitles: false } };
+  const clip = { ...f.clips[1], title: '待复核候选 2', start: '00:00:10', duration: '00:00:04',
+    publicCopyPending: true, reviewIssues: ['selection_rejected:' + reason], reviewIndex: window.index,
+    candidateIndex: String(window.index), mediaPath: '', sourceMediaPath: source.mediaPath,
+    status: 'needs_review', pendingCut: false, pendingRebuild: false, srtPath, reviewPreview };
+  const update = (record: object = {}, meta: object = {}) => {
+    atomicJson(f.metadataPath, { ...metadata, ...meta });
+    atomicJson(f.registry, { clips: { 1: { ...clip, ...record } } });
+  };
+  update();
+  const complete = (key: string, preview: string) => request(f.app).post('/clips/1/precision-mark/complete').set(auth).send({ key, preview });
+  return { ...f, source, metadata, update, complete, clip, srtPath, subtitles, reviewPreview };
+}
+
+test.each(['detail_generation_failed', 'editorial_deferred'])('marks and returns a separate preview for %s without rendering or approving', async reason => {
+  const f = candidateFixture(reason);
+  const files = [f.registry, f.queue, f.metadataPath, f.srtPath, f.source.mediaPath, f.source.srtPath, f.reviewPreview.mediaPath];
+  const before = files.map(file => fs.readFileSync(file, 'utf8'));
+  const sourceWindow = { start: 10.25, end: 14.25 };
+  expect(await f.detail(1)).toMatchObject({ media: false, clip: { status: 'needs_review', issues: ['selection_rejected:' + reason] },
+    precision: { eligible: true, sourceWindow, mark: null } });
+  const { mark } = await f.save(1, '跳过无关段落');
+  const item = (await f.get('/clips/1/precision-mark').expect(200)).body;
+  expect(item).toMatchObject({ id: 1, title: '原片话题', sourceWindow, eligible: true, uploadAuthorized: false,
+    mark: { key: mark.key, note: '跳过无关段落', stale: false } });
+  expect(JSON.stringify(item)).not.toContain(f.source.mediaPath);
+  expect((await f.get('/clips?precision=marked&status=needs_review').expect(200)).body.total).toBe(1);
+  await f.action(1, 'feedback-publish').expect(409);
+  await f.action(1, 'precision').expect(409);
+  const alias = path.join(path.dirname(f.source.mediaPath), 'alias.mp4');
+  fs.linkSync(f.source.mediaPath, alias);
+  for (const original of [alias, f.source.mediaPath, f.reviewPreview.mediaPath, f.put('empty.mp4', '')]) {
+    await f.complete(mark.key, original).expect(409);
+  }
+  await f.complete(mark.key, f.put('new.mp4', 'edited sample')).expect(200);
+  expect(await f.detail(1)).toMatchObject({ media: false, clip: { status: 'needs_review' },
+    precision: { sourceWindow, mark: null, preview: { available: true, stale: false } } });
+  expect(files.map(file => fs.readFileSync(file, 'utf8'))).toEqual(before);
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+test('source mark checks the precise candidate, rejects missing or revised material and preserves stale marks', async () => {
+  const f = candidateFixture(), { metadata: m } = f;
+  const blocked = async () => {
+    const { revision, precision } = await f.detail(1);
+    expect(precision.eligible).toBe(false);
+    await f.set(1, { marked: true, key: null, revision }).expect(409);
+  };
+  for (const change of [{ candidateIndex: '2' }, { status: 'queued' }, { pendingCut: true }, { pendingRebuild: true },
+    { srtPath: m.source.srtPath }, { sourceMediaPath: f.mediaPath }, { candidateRevision: 1 }]) {
+    f.update(change);
+    await blocked();
+  }
+  for (const change of [{ status: 'rendering' }, { mode: 'local_review' }, { source: { ...f.source, mediaPath: '' } },
+    { window: { ...m.window, end: 13, duration: 2.75 } }, { selectionRejection: { ...m.selectionRejection, sourceSha256: 'invalid' } },
+    { output: { ...m.output, mediaPath: f.mediaPath } }, { renderedSubtitles: {} }, { candidateSubtitles: {} }]) {
+    f.update({}, change);
+    await blocked();
+  }
+  f.update();
+  for (const invalid of ['', f.subtitles.replace('原话', '改词'), f.subtitles.replace('02,250', '02,450')]) {
+    fs.writeFileSync(f.srtPath, invalid);
+    await blocked();
+  }
+  fs.writeFileSync(f.srtPath, f.subtitles);
+  const { mark } = await f.save(1);
+  const preview = f.put('new.mp4', 'edited');
+  fs.appendFileSync(f.source.xmlPath, '\n');
+  expect((await f.detail(1)).precision.mark.stale).toBe(true);
+  await f.complete(mark.key, preview).expect(409);
+  fs.writeFileSync(f.source.mediaPath, '');
+  expect((await f.detail(1)).precision).toMatchObject({ eligible: false, mark: { key: mark.key, stale: true } });
+  await f.complete(mark.key, preview).expect(409);
+  expect(f.run).not.toHaveBeenCalled();
+});
+
 test('ordinary marks survive a restart, filter before paging and never authorize, queue or change a clip', async () => {
   const f = fixture(), paths = [f.registry, f.queue, f.metadataPath, f.mediaPath];
   const original = paths.map(p => fs.readFileSync(p, 'utf8'));

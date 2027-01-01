@@ -4,11 +4,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { artifactDigests } from '../../workflows/clipping/enhancement';
-import { editorialBrief, label, ordinaryForCodex, preset, richStoryboard, WebClip } from '../../workflows/clipping/richAssets';
+import { assertCandidateProjection, editorialBrief, handoffForCodex, label, preset, richStoryboard, WebClip } from '../../workflows/clipping/richAssets';
 
 const { assertRenderedRevision, fileDigest, sourceSnapshot } = require('../../scripts/clipping/source_snapshot');
 const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/u, ''));
-const same = (a: string, b: string) => !!a && !!b && path.resolve(a) === path.resolve(b);
 type Caption = { start: number; end: number; text: string; speaker?: string };
 type Chat = { time: number; text: string };
 type Adapters = {
@@ -25,21 +24,22 @@ function localFiles(): Adapters {
 }
 
 export async function prepareRichAssets(id: number, io: Adapters) {
-    if (!Number.isSafeInteger(id) || id < 1) throw new Error('需要一个 Web 列表普通切片 ID');
+    if (!Number.isSafeInteger(id) || id < 1) throw new Error('需要一个 Web 列表切片 ID');
     const row = io.record(id);
     if (!row?.metadataPath) throw new Error('该 Web ID 没有可读取的切片记录');
     const digest = fileDigest(row.metadataPath);
     const m = read(row.metadataPath);
-    const handoff = ordinaryForCodex(id, row, m);
+    const handoff = handoffForCodex(id, row, m);
     const { baseline, sourceWindow: window } = handoff;
-    if (!same(row.mediaPath, m.output.mediaPath) || (row.srtPath && !same(row.srtPath, m.output.srtPath))
-        || (row.sourceMediaPath && !same(row.sourceMediaPath, m.source.mediaPath))) {
-        throw new Error('Web 列表的当前媒体、字幕或原录播与切片记录不一致');
-    }
+    const candidate = baseline.kind === 'source_window';
     assertRenderedRevision(m);
     const source = sourceSnapshot(m);
-    const bound = m.ownStreamHumanReview?.source ?? m.renderedSubtitles?.sourceSnapshot;
+    const bound = m.ownStreamHumanReview?.source ?? m.renderedSubtitles?.sourceSnapshot ?? (candidate && m.preRenderSource);
     if (bound && !isDeepStrictEqual(bound, source)) throw new Error('原录播或字幕已变动，需核对当前修订');
+    if (candidate) {
+        const { readRenderedSourceEvidence } = require('../../scripts/review_rendered_clip');
+        if (readRenderedSourceEvidence(m).sourceSha256 !== baseline.sourceSha256) throw new Error('候选原字幕证据已变化，请核对来源');
+    }
     if (baseline.retained) {
         const { creativeSourceIdentity } = require('../../scripts/clipping/creative_source_expansion');
         if (await creativeSourceIdentity(m.source, m.source) !== m.creativePlan?.sourceId) {
@@ -54,15 +54,18 @@ export async function prepareRichAssets(id: number, io: Adapters) {
             throw new Error('已审精切成片有变动，无法确认保留的普通底版');
         }
     }
-    if (!fs.statSync(baseline.mediaPath).size) throw new Error('普通底版为空');
-    const video = fileDigest(baseline.mediaPath), subtitles = fileDigest(baseline.srtPath);
+    const media = fs.statSync(baseline.mediaPath);
+    if (!media.isFile() || !media.size) throw new Error('原录播或普通底版为空');
+    // The source snapshot binds recording path, bytes and mtime. There is no rendered video to hash here.
+    const video = candidate ? null : fileDigest(baseline.mediaPath), subtitles = fileDigest(baseline.srtPath);
     const prior = m.ownStreamHumanReview?.digests ?? m.qaResult?.digests;
-    if (!baseline.retained && ((prior?.video && prior.video !== video) || (prior?.subtitles && prior.subtitles !== subtitles))) {
+    if (!candidate && !baseline.retained && ((prior?.video && prior.video !== video) || (prior?.subtitles && prior.subtitles !== subtitles))) {
         throw new Error('普通底版或已审字幕有变动，需核对当前修订');
     }
     const speech = io.captions(baseline.srtPath).map(({ start, end, text, speaker }, i) => ({ id: 'S' + (i + 1), start, end, text, speaker }));
     const context = io.captions(source.srtPath).flatMap(({ start, end, text, speaker }, i) =>
         end > window.start - 30 && start < window.end + 60 ? [{ id: 'R' + (i + 1), start, end, text, speaker }] : []);
+    if (candidate) assertCandidateProjection(window, speech, context);
     if (speech.some(cue => cue.start < 0 || cue.end <= cue.start || cue.end > window.end - window.start + .25)) {
         throw new Error('普通版字幕时间与原录播窗口不符，请核对版本和时间轴');
     }
@@ -76,7 +79,8 @@ export async function prepareRichAssets(id: number, io: Adapters) {
         throw new Error('读取过程中切片或来源已变化，请重新核对编号');
     }
     return { ...handoff, metadataPath: row.metadataPath, digests: { metadata: digest, video, subtitles },
-        source, clocks: { speech: '普通版片内秒', sourceWindow: '原录播秒', context: '原录播秒，含前 30 秒和后 60 秒',
+        source, clocks: { speech: candidate ? '候选窗口内秒，原录播秒 = baseline.mediaStart + 片内秒' : '普通版片内秒',
+            sourceWindow: '原录播秒', context: '原录播秒，含前 30 秒和后 60 秒',
             audience: '原录播秒，限窗口内真实弹幕' },
         speech, context, audience, editorialBrief };
 }
@@ -99,6 +103,7 @@ export async function richCommand(args: string[], io?: Adapters) {
     fs.writeFileSync(dest, JSON.stringify(report, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
     return { label, uploadAuthorized: false, output: dest, ...('clipId' in report
         ? { clipId: report.clipId, title: report.title, existingBvid: report.existingBvid, sourceWindow: report.sourceWindow,
+            baselineKind: report.baseline.kind,
             speech: report.speech.length, context: report.context.length, audience: report.audience.length }
         : { shots: report.shots.length, materials: report.materials.length, layeredShots: report.layeredShots,
             sounds: report.sounds, bubblePops: report.bubblePops, bubbles: report.bubbles, review: report.review }) };

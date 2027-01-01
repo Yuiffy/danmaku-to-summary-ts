@@ -2,7 +2,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { ClipDetail, PrecisionState } from '../../core/admin/contracts';
-import { ordinaryForCodex, type Metadata, type WebClip } from '../../workflows/clipping/richAssets';
+import { subtitleRows } from '../../core/admin/subtitles';
+import { assertCandidateProjection, handoffForCodex, type Metadata, type WebClip } from '../../workflows/clipping/richAssets';
 import { AdminError, atomicJson, readJson } from './AdminFiles';
 
 type Entry = { key: string; revision: string; markedAt: string; note: string };
@@ -12,23 +13,35 @@ type Check = (file: string, extensions: string[]) => string;
 const conflict = () => new AdminError('精切标记已变化，请刷新后再操作', 409);
 const validId = (id: string) => /^[1-9]\d{0,8}$/u.test(id);
 const same = (a: string, b: string) => path.resolve(a) === path.resolve(b);
+const recordingTypes = ['.mp4', '.webm', '.flv', '.mkv', '.ts'];
+const captions = (srt: string) => subtitleRows(srt).map(row => ({ start: row.at, end: row.end, text: row.text }));
 
 function invalidReason(clip: WebClip, meta: Metadata, detail: ClipDetail, check: Check, busy: boolean) {
   if (busy || detail.uploadJob || ['processing', 'cancelling', 'upload_queued'].includes(clip.status)) return '此片正在处理，请稍后再标记';
-  if (detail.category !== 'clip' || !detail.media || detail.parts.length) return '仅支持有原片的单场普通成片';
+  if (detail.category !== 'clip' || detail.parts.length) return '仅支持单场普通成片或待核对候选';
   if (!detail.source.available) return '原录播暂不可用，请先恢复原片再标记精切';
   let handoff;
-  try { handoff = ordinaryForCodex(detail.clip.id, clip, meta); }
+  try { handoff = handoffForCodex(detail.clip.id, clip, meta); }
   catch (error) { return (error as Error).message; }
+  const { baseline, sourceWindow } = handoff;
+  const candidate = baseline.kind === 'source_window';
+  if (!candidate && !detail.media) return '普通成片暂不可用，请先恢复原片再标记精切';
   try {
-    const { baseline } = handoff;
-    if (!clip.mediaPath || !same(clip.mediaPath, meta.output.mediaPath)
-      || clip.srtPath && !same(clip.srtPath, meta.output.srtPath)
-      || clip.sourceMediaPath && !same(clip.sourceMediaPath, meta.source.mediaPath)) return '登记版本与当前成片不一致';
-    check(baseline.mediaPath, ['.mp4', '.webm']);
+    const media = check(baseline.mediaPath, candidate ? recordingTypes : ['.mp4', '.webm']);
     check(baseline.srtPath, ['.srt']);
     check(meta.source.srtPath, ['.srt']);
-  } catch { return '请核对普通成片、原录播及对应字幕'; }
+    if (candidate) {
+      const stat = fs.statSync(media, { bigint: true }), bound = meta.preRenderSource;
+      if (!stat.isFile() || !stat.size || (bound && (!same(bound.mediaPath, baseline.mediaPath)
+        || !same(bound.srtPath, meta.source.srtPath) || bound.mediaBytes !== String(stat.size)
+        || bound.mediaMtimeNs !== String(stat.mtimeNs)))) return '原录播与候选记录不一致，请核对来源';
+      if (meta.source.xmlPath) check(meta.source.xmlPath, ['.xml']);
+    }
+  } catch { return candidate ? '请核对原录播、弹幕文件和候选字幕' : '请核对普通成片、原录播及对应字幕'; }
+  if (candidate) {
+    try { assertCandidateProjection(sourceWindow, captions(detail.subtitles), captions(detail.source.subtitles)); }
+    catch (error) { return (error as Error).message; }
+  }
   return undefined;
 }
 
@@ -73,6 +86,7 @@ export class AdminPrecisionMarks {
     const index = this.read(), entry = index.marks[detail.clip.id], preview = index.previews?.[detail.clip.id];
     const reason = invalidReason(clip, meta, detail, check, busy);
     return { eligible: !reason, reason,
+      ...(!reason && !detail.media && { sourceWindow: { start: detail.source.start, end: detail.source.end } }),
       preview: preview && { key: preview.key, completedAt: preview.completedAt,
         available: available(preview, check), stale: preview.revision !== detail.revision },
       mark: entry ? { key: entry.key, note: entry.note, markedAt: entry.markedAt,
@@ -106,7 +120,8 @@ export class AdminPrecisionMarks {
       markedAt: previous?.markedAt ?? new Date().toISOString(), revision: detail.revision };
     index.marks[id] = entry;
     atomicJson(this.file, index);
-    return { eligible: true, mark: { key: entry.key, note: entry.note, markedAt: entry.markedAt, stale: false } };
+    return { eligible: true, sourceWindow: detail.precision.sourceWindow,
+      mark: { key: entry.key, note: entry.note, markedAt: entry.markedAt, stale: false } };
   }
 
   complete(id: string, input: any, inspect: () => ClipDetail, checkPreview: (file: string) => string): void {
@@ -137,9 +152,14 @@ function available(preview: Preview, check: Check): boolean {
 export function checkIndependentPreview(file: string, clip: WebClip, meta: Metadata, check: Check): string {
   const checked = check(file, ['.mp4', '.webm']);
   const preview = fs.statSync(checked, { bigint: true });
-  const { baseline } = ordinaryForCodex(clip.id, clip, meta);
-  if (!preview.isFile() || !preview.size || [clip.mediaPath, baseline.mediaPath, meta.source.mediaPath].some(original => {
-    const stat = fs.statSync(check(original, ['.mp4', '.webm', '.flv', '.mkv', '.ts']), { bigint: true });
+  const { baseline } = handoffForCodex(clip.id, clip, meta);
+  const originals = new Set([baseline.mediaPath, meta.source.mediaPath]);
+  if (clip.mediaPath) originals.add(clip.mediaPath);
+  for (const rough of [meta.reviewPreview?.mediaPath, clip.reviewPreview?.mediaPath]) {
+    if (rough && fs.existsSync(rough)) originals.add(rough);
+  }
+  if (!preview.isFile() || !preview.size || [...originals].some(original => {
+    const stat = fs.statSync(check(original, recordingTypes), { bigint: true });
     return stat.dev === preview.dev && stat.ino === preview.ino;
   })) throw new AdminError('请指定单独导出的非空样片，保留普通成片和原录播', 409);
   return checked;

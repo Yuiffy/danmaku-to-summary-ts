@@ -68,7 +68,8 @@ export function usePrecisionMark(detail: ClipDetail | undefined, reload: () => v
     }
   }
   return { state, mark, saving, error, save, id: detail?.clip.id,
-    ordinary: detail?.category === 'clip' && detail.media && !detail.parts.length, uploaded: detail?.clip.status === 'uploaded' };
+    showReason: detail?.category === 'clip' && !detail.parts.length && (detail.media || detail.clip.status === 'needs_review'),
+    uploaded: detail?.clip.status === 'uploaded' };
 }
 
 type Controls = { edit: ReturnType<typeof usePrecisionMark>; disabled: boolean };
@@ -86,7 +87,7 @@ export function PrecisionPanel({ edit, disabled, onPreview }: Controls & { onPre
   const { mark, state, save, error } = edit;
   const preview = state?.preview;
   const [note, setNote] = useState(mark?.note || '');
-  if (!mark && !state?.eligible && !error && !preview && !(edit.ordinary && state?.reason)) return null;
+  if (!mark && !state?.eligible && !error && !preview && !(edit.showReason && state?.reason)) return null;
   return <div className={styles.panel}>
     {preview && <div className={styles.preview}>
       {preview.available ? <a target="_blank" rel="noopener noreferrer" onClick={onPreview}
@@ -96,8 +97,9 @@ export function PrecisionPanel({ edit, disabled, onPreview }: Controls & { onPre
     </div>}
     <div className={styles.heading}>
       <PrecisionToggle edit={edit} disabled={disabled} />
-      <span role="status">{!state?.eligible ? state?.reason : !mark ? '加入待精切清单，稍后交给 Codex'
-        : mark.stale ? '成片或审核内容有变化，请看过新版后重新确认'
+      <span role="status">{!state?.eligible ? state?.reason : mark?.stale ? '素材或审核内容有变化，请看过新版后重新确认'
+        : state.sourceWindow ? mark ? '已标记，按原片时间段精切。投稿前仍需核对' : '可直接从原片精切，无需先制作普通版'
+        : !mark ? '加入待精切清单，稍后交给 Codex'
         : edit.uploaded ? '已加入待精切清单，保留已投稿原版' : '已加入待精切清单，普通版暂不投稿'}</span>
     </div>
     {mark && state?.eligible && <form className={styles.note} onSubmit={event => { event.preventDefault(); void save(true, note); }}>

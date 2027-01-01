@@ -203,7 +203,11 @@ export class AdminClipStore {
       subtitles: this.sourceSubtitles(clip, metadata) };
     const subtitleFingerprints = [metadata.output?.srtPath, clip.srtPath, ...parts.map((next: any) => next.srtPath)].filter(Boolean)
       .map(file => { const checked = this.checkedPath(file); return { file, digest: checked ? digest(readText(checked, 2 * 1024 * 1024)) : undefined }; });
-    const fingerprints = [clip.mediaPath, metadata.output?.mediaPath, clip.coverPath, metadata.source?.mediaPath || clip.sourceMediaPath, ...parts.map((part: any) => part.mediaPath)]
+    // Source-only marks also depend on the uncut context and audience sidecars.
+    const contextFiles = clip.status === 'needs_review' && !clip.mediaPath && !metadata.output?.mediaPath
+      ? [metadata.source?.srtPath, metadata.source?.xmlPath] : [];
+    const fingerprints = [clip.mediaPath, metadata.output?.mediaPath, clip.coverPath, metadata.source?.mediaPath || clip.sourceMediaPath,
+      ...contextFiles, ...parts.map((part: any) => part.mediaPath)]
       .filter(Boolean).map(file => { const checked = this.checkedPath(file); const stat = checked ? fs.statSync(checked) : undefined; return { file, size: stat?.size, mtime: stat?.mtimeMs }; });
     // Batch registration refreshes every sibling's timestamp, even when its evidence is unchanged.
     const revisionClip = { ...clip };

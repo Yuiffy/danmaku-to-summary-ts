@@ -2,9 +2,9 @@
 
 ## 富素材精切
 
-Web 也支持[待精切清单](web-admin.md#待精切清单)。用户可在审核普通片时标记，稍后让 Codex
+Web 也支持[待精切清单](web-admin.md#待精切清单)。用户可在审核普通片或待核对候选时标记，稍后让 Codex
 批量制作。用 `npm run --silent clips:marked` 读取全量编号与精切备注，按[清单操作指南](../.agents/skills/sui-clip-queue/references/rich-asset-editing.md#处理-web-待精切清单)
-逐条核对版本、剪辑并交回独立样片。原编号仍指向普通版。
+逐条核对版本、剪辑并交回独立样片。原编号仍指向普通版或原候选。
 
 用户从 Web 切片列表选一条普通片，直接告诉 Codex「把 123 号做成富素材精切」。
 Codex 负责逐句看原画和听原音，依剧情选表情、制作组合贴图、编排镜头和音效，再交独立预览。
@@ -23,6 +23,11 @@ npm run clips:style -- --mode 富素材精切 --inspect "成片目录/edit.json"
 - `--id` 读取 Web 短 ID 的现有普通底版、原录播、已烧字幕修订和 XML。输出
   `speech` 用普通版片内秒，`context` 和 `audience` 用原录播秒。前后文只用于核实指代和边界。
   对已精切 ID 仅在原录播、已审成片及保留的连续普通底版匹配时取回底版。缺失或不匹配就报告原因。
+- 未烧录的自播 `needs_review` 候选（`selection_rejected` 或 `held_before_render`）使用
+  `baseline.kind=source_window`。核对原字幕证据和逐句的窗口内字幕后，`baseline.mediaPath`
+  指向整场录播，`baseline.srtPath` 指向候选字幕。`speech` 用候选局部秒，加上 `baseline.mediaStart`
+  就是原录播秒。只读 `sourceWindow` 指定的时间段和相关上下文，别把整场当成普通底版。
+  `digests.video` 为 `null`，原录播使用 `source` 快照，`reviewReason` 保留待核原因。交回样片不改变审核状态。
 - `--inspect` 从 `edit.json`、`creative-plan.json`、带 `creativePlan` 的成片元数据或计划本身
   整理各层实际进出秒数、手势、引用、音效和素材清单。它只解读计划。最终仍要检查导出画面并试听。
 - 命令不请求模型、生成视频、写入队列、审定或投稿。执行到这里后，由 Codex 按照操作指南继续制作。

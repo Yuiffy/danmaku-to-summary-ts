@@ -65,6 +65,8 @@ export interface CampaignCandidateDetail {
 export interface PrecisionState {
   eligible: boolean;
   reason?: string;
+  /** Only present when the editable input is a recording range without a finished cut. */
+  sourceWindow?: { start: number; end: number };
   mark: { key: string; note: string; markedAt: string; stale: boolean } | null;
   preview?: { key: string; completedAt: string; available: boolean; stale: boolean };
 }

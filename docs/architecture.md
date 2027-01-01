@@ -220,8 +220,9 @@ these stages and the existing creative precision runner before final review.
 final review and the Python worker bind these inputs and the complete timeline.
 The local `tools/clipping/styleRuntime` path remains a compatible facade.
 `tools/clipping/richAssets` prepares read-only Web ID evidence for Codex's
-富素材精切. `workflows/clipping/richAssets` checks ordinary-source eligibility
-and summarizes authored shot plans. It has no automatic selection or upload role.
+富素材精切. `workflows/clipping/richAssets` checks ordinary-source eligibility,
+validates the recording range and local subtitle clock for unrendered review
+candidates, and summarizes authored shot plans. It has no automatic selection or upload role.
 `tools/clipping/style` supplies the standalone pending-review command. See
 [three clip modes](clip-precision-experiment.md#三种切片模式与重点前置).
 

@@ -8,6 +8,7 @@ function fixture() {
     item: jest.fn(async (id: number) => {
       if (id === 22) throw new Error('录播离线');
       return { id, title: '标题' + id, uploadAuthorized: false as const, eligible: id !== 2,
+        ...(id === 100 && { sourceWindow: { start: 80.125, end: 90 } }),
         mark: id === 34 ? null : { key, stale: id === 3, markedAt: '2026-12-31', note: '保留反应' } };
     }),
     complete: jest.fn(async (id: number, version: string, preview: string) => ({ id, version, preview }))
@@ -16,7 +17,7 @@ function fixture() {
 test('lists the entire snapshot in marking order without acting on notes or losing unavailable items', async () => {
   const api = fixture();
   expect(await markedCommand([], api)).toMatchObject({ total: 5, ready: 1, uploadAuthorized: false, items: [
-    { id: 100, ready: true, note: '保留反应', prepare: 'npm run clips:style -- --mode 富素材精切 --id 100' },
+    { id: 100, ready: true, sourceWindow: { start: 80.125, end: 90 }, note: '保留反应', prepare: 'npm run clips:style -- --mode 富素材精切 --id 100' },
     { id: 3, ready: false, reason: expect.stringMatching(/版本变化/u) },
     { id: 2, ready: false }, { id: 22, ready: false, reason: '录播离线' },
     { id: 34, ready: false, reason: expect.stringMatching(/撤销/u) }

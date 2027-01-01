@@ -205,7 +205,8 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   app.get('/precision-marks', (_req, res) => res.json({ items: adapters.clips.precision.index().snapshot }));
   app.get('/clips/:id/precision-mark', (req, res) => {
     const detail = review(req.params.id);
-    const item: PrecisionHandoff = { id: detail.clip.id, title: detail.clip.title, ...detail.precision!, uploadAuthorized: false };
+    const item: PrecisionHandoff = { id: detail.clip.id, title: (detail.precision?.sourceWindow && detail.clip.reviewTitle) || detail.clip.title,
+      ...detail.precision!, uploadAuthorized: false };
     res.json(item);
   });
   app.post('/clips/:id/precision-mark/complete', (req, res) => {

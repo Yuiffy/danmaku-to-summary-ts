@@ -4,7 +4,7 @@ import { getProjectRoot } from '../../core/config/ProjectPaths';
 import type { PrecisionHandoff } from '../../core/admin/contracts';
 
 const help = [
-  'npm run clips:marked                                        列出全部待精切普通片',
+  'npm run clips:marked                                        列出全部待精切普通片和候选',
   'npm run clips:marked -- --id 123 --key <标记版本>             核对单条标记',
   'npm run clips:marked -- --complete 123 --key <标记版本> --preview <独立样片.mp4>',
   '仅在手工制作和复核样片后逐条完成。清单不会启动剪辑、投稿或替换原版。'
@@ -50,6 +50,7 @@ async function inspect(api: MarkApi, id: number, key: string) {
   }
   const ready = item.eligible === true && item.mark.stale === false;
   return { id, key: item.mark.key, title: item.title, note: item.mark.note, markedAt: item.mark.markedAt, ready,
+    ...(item.sourceWindow && { sourceWindow: item.sourceWindow }),
     prepare: ready ? 'npm run clips:style -- --mode 富素材精切 --id ' + id : undefined,
     reason: ready ? undefined : item.mark.stale ? '版本变化，请在 Web 重新确认精切标记' : item.reason || '暂不能精切' };
 }

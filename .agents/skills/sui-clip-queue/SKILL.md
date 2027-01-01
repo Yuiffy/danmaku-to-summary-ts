@@ -67,7 +67,7 @@ Read all marks with `npm run --silent clips:marked`. Do not ask the user to
 transcribe IDs. Marking a clip alone never schedules work or approves publication.
 
 **富素材精切** is the user's name for a Codex-directed recut. When the user
-names it, refers to the 七个抖音 example, or picks an ordinary Web clip ID for
+names it, refers to the 七个抖音 example, or picks an ordinary Web clip or 待核对 candidate ID for
 Codex to re-edit, read [富素材精切](references/rich-asset-editing.md) first.
 The local `clips:style --mode 富素材精切 --id` helper only gathers evidence.
 Continue with the scene design, missing assets, edit, listening and preview
