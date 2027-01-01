@@ -35,6 +35,9 @@ async function requestSelectionText(prompt, requestOptions, config, rootConfig, 
 }
 
 async function requestSelectionTextInPhase(prompt, requestOptions, config, rootConfig, info, phase, diagnostics, validate) {
+    if (phase.startsWith('topic_preflight_')) {
+        prompt = require('./preflightPacking.ts').packPreflightPrompt(prompt);
+    }
     const key = requestOptions.structuredOutputKey || (phase.startsWith('actor-review-') ? 'reviews' : phase.startsWith('dialogue-evidence-') ? 'windows'
         : phase === 'global-rank' ? 'decisions' : 'clips');
     requestOptions = { ...requestOptions, structuredOutputKey: key, requestPhase: phase,

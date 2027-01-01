@@ -876,6 +876,12 @@ per group. `strategy: "staged"` is an explicit alternative, not an automatic ret
 Read model, reasoning effort, evidence limits and timeouts from the current
 configuration instead of copying the settings of an old experiment.
 
+After context selection, topic preflight packs long subtitle and ASR inputs
+into tables before computing the request cache key. The prompt explains shared
+columns, identical ASR text and references to inline audience messages. The
+original evidence objects remain authoritative for validation, repair and
+sidecars. Short inputs and packets that do not shrink keep their original form.
+
 Single-pass planning can start the next non-overlapping keyword group while
 the first is waiting for the provider. `clipTopics.review.concurrency` accepts
 1 or 2 and controls preflight independently of publication. Production uses 2
