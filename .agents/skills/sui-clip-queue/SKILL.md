@@ -18,6 +18,10 @@ Use this skill for the whole path from a selected timestamp to a reviewable, upl
 
 ## Workflow
 
+### 岁己的三百六十五里路
+
+剪游戏长途跑图、跑尸系列时，先看[三百六十五里路剪辑指南](references/long-game-runs.md)。先找到成功抵达的画面，再向前核对每一趟完整路线。
+
 ### Complete song cuts and synchronous viewing
 
 For complete per-stream 歌切 or 同步视听, read `docs/stream-activity-clips.md` and
