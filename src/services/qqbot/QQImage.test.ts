@@ -468,3 +468,59 @@ test.each([
     .rejects.toMatchObject({ diagnostic: { stage: 'image_http', code: expected, httpStatus: 400 } });
   expect(transport).toHaveBeenCalledTimes(1);
 });
+
+const standing = { name: '岁己SUI', aliases: ['岁己', '小岁'], description: '白衬衫、灰色菱格针织背心、粉色书包和黑色乐福鞋',
+  referenceImage: 'public/reference_images/sui_jk_official_standing.png' };
+test.each([
+  ['变岁己', true], ['变小岁,保持原图风格和服饰', true],
+  ['把这张图变成绝区零风格的岁己,衣服袜子鞋子不变', true],
+  ['参考这张图变成绝区零风格的岁己,保持参考图衣服袖子袜子鞋子', true],
+  ['变岁己，按角色服装', false], ['变岁己，服装用岁己的衣服', false],
+  ['变岁己，按参考图服装', true], ['变岁己，不要用角色服装', true], ['变岁己，换上红色礼服', true], ['变岁己，换上默认服装', false], ['加入一个岁己', false]
+] as const)('uploads the full illustration and selects outfit details for: %s', async (text, keep) => {
+  const source = await sharp({ create: { width: 32, height: 64, channels: 3, background: 'blue' } }).png().toBuffer();
+  const full = await sharp({ create: { width: 96, height: 256, channels: 3, background: 'red' } }).png().toBuffer();
+  const file = path.join(root, standing.referenceImage);
+  fs.writeFileSync(file, full);
+  const transport = jest.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: source.toString('base64') }] })));
+  const original = { ...request(text), mediaIntent: 'image_edit' as const, imageInput: { urls: [], reply: 'source' } };
+  const render = createQQImageGenerator(root, '900000001', { ...options, characters: [standing] },
+    { url: 'http://127.0.0.1:8080/v1/chat/completions', apiKey: 'fake' }, transport as any);
+  const result = await render(original, new AbortController().signal, { mode: 'edit', instruction: text, characters: ['岁己'] }, [source]);
+  const body = (transport.mock.calls[0] as unknown as [string, any])[1].body.getBuffer();
+  expect(body.includes(source)).toBe(true);
+  expect(body.includes(full)).toBe(true);
+  expect(result.prompt.includes('灰色菱格针织背心')).toBe(!keep);
+  expect(result.prompt).toContain('要求穿角色服装时，服装以对应的完整角色立绘为准');
+  expect(fs.readFileSync(file)).toEqual(full);
+});
+
+test('recoloring preserves original cuts and explicit skins respect clothing overrides', () => {
+  const skin = { ...standing, name: '岁己·小红帽', aliases: ['小红帽'], skin: '小红帽', baseCharacter: standing.name,
+    referenceImage: 'public/reference_images/岁己小红帽立绘.png' };
+  const shiori = { ...options.characters![1], referenceImage: 'public/reference_images/栞栞制服加獭獭栞.png' };
+  const config = { ...options, characters: [standing, shiori, skin] };
+  const plan = (text: string, mode: 'edit' | 'create' = 'edit') => qqImageCommandPlan({
+    ...request(text), mediaIntent: mode === 'edit' ? 'image_edit' : 'image_create', imageInput: { urls: [], reply: 'source' }
+  }, { mode, instruction: text, characters: [] }, config, 1);
+  const duo = plan('变岁己和栞栞,保持参考图服装,服装可以变岁己和栞栞的合适的配色');
+  expect(duo.references).toEqual([standing.referenceImage, shiori.referenceImage]);
+  expect(duo.prompt).toContain('只改配色时保留原衣款式');
+  expect(duo.prompt).not.toContain('粉色书包');
+  expect(plan('变小红帽').prompt).toContain('粉色书包');
+  expect(plan('变小红帽，服装不变').prompt).not.toContain('粉色书包');
+  expect(plan('变小红帽，服装不变').references).toEqual([skin.referenceImage]);
+  expect(plan('参考这张图重新画一张岁己', 'create').prompt).toContain('粉色书包');
+});
+
+test.each([
+  ['岁己穿角色服装，栞栞保留原图服装', true],
+  ['岁己按参考图服装，栞栞用角色服装', false]
+] as const)('separates outfit instructions for each named person: %s', (text, useSuiOutfit) => {
+  const shiori = { ...options.characters![1], description: '棕色水手服' };
+  const plan = qqImageCommandPlan({ ...request(text), mediaIntent: 'image_edit', imageInput: { urls: [], reply: 'source' } },
+    { mode: 'edit', instruction: text, characters: [] }, { ...options, characters: [standing, shiori] }, 1);
+  expect(plan.references).toEqual([standing.referenceImage, shiori.referenceImage]);
+  expect(plan.prompt.includes('粉色书包')).toBe(useSuiOutfit);
+  expect(plan.prompt.includes('棕色水手服')).toBe(!useSuiOutfit);
+});

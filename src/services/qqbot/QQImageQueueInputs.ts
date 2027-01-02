@@ -19,7 +19,7 @@ export function validQQImageQueuedInput(input: QQImageQueuedInput, key: string, 
   const r = input?.request, c = input?.command;
   return !!r && r.key === key && r.user === user && r.scope === 'group' && r.targetId === '' && r.msgId === '' &&
     typeof r.text === 'string' && r.text.length <= 24000 && Number.isSafeInteger(r.createdAt) &&
-    !!c && ['create', 'edit'].includes(c.mode) && (r.mediaIntent === undefined || qqImageIntentMode(r.mediaIntent) === c.mode) &&
+    !!c && (c.directed === undefined || c.directed === true) && ['create', 'edit'].includes(c.mode) && (r.mediaIntent === undefined || qqImageIntentMode(r.mediaIntent) === c.mode) &&
     typeof c.instruction === 'string' && c.instruction.length <= 1500 &&
     Array.isArray(c.characters) && c.characters.every(name => typeof name === 'string' && name.length <= 80) &&
     Array.isArray(input.sources) && input.sources.every(hash => typeof hash === 'string' && HASH.test(hash)) &&

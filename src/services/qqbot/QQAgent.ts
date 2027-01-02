@@ -1,3 +1,4 @@
+import { tryDirectQQImage, type QQDirectorInputs } from './QQImageDirector';
 import type { QueryProgress } from '../live-vote/questions/QueryTiming';
 import fetch from 'node-fetch';
 import { Agent, Runner, tool } from '@openai/agents-core';
@@ -64,7 +65,7 @@ export function createQQAnswerer(settings: ReturnType<typeof questionProviderSet
   recordTrace?: (request: QQRequest, trace: QQAgentTrace) => Promise<void>,
   media?: QQImageToolSession | (() => QQImageToolSession | string | undefined | Promise<QQImageToolSession | string | undefined>),
   chat?: QQChatReader, knowledgeBase?: QQKnowledgeBase, mediaCharacters: readonly QQImageCharacter[] = [], stockMemory?: QQStockMemory,
-  quotaTool?: QQReadTool) {
+  quotaTool?: QQReadTool, director?: QQDirectorInputs) {
   return async (request: QQRequest, signal: AbortSignal, progress?: QueryProgress): Promise<string> => {
     signal.throwIfAborted();
     if (request.scope !== 'group') throw new Error('QQ model only accepts group mentions');
@@ -94,9 +95,15 @@ export function createQQAnswerer(settings: ReturnType<typeof questionProviderSet
         if (!trace.calls!.includes(call)) trace.calls!.push(call);
         await persistTrace();
       };
+      const directed = director && typeof media === 'function' ? await tryDirectQQImage(request, mediaCharacters, director,
+        previews => createQQAgentModel(settings, signal, transport, observeUsage, recordModelCall, undefined, () => previews, budget),
+        signal) : undefined;
+      if (directed?.answer) return directed.answer;
+      const planned = directed?.command;
       const replacement = typeof media === 'function' ? qqExplicitCharacterReplacement(request, mediaCharacters) : undefined;
       if (typeof media === 'function') {
-        const intent = replacement || (request.imageInput && qqPositionedPair(request.text, mediaCharacters)) ? 'image_edit' :
+        const intent = directed ? (planned ? (planned.mode === 'edit' ? 'image_edit' : 'image_create') : 'none') :
+          replacement || (request.imageInput && qqPositionedPair(request.text, mediaCharacters)) ? 'image_edit' :
           await classifyQQMediaIntent({ currentText: request.text, hasImage: !!request.imageInput,
           hasVideo: !!request.videoInput || !!request.bilibiliInput, hasTextQuote: !!request.quoteText, hasFrame: !!request.videoFrame },
         createQQAgentModel(settings, signal, transport, observeUsage, recordModelCall, undefined, undefined, budget), signal);
@@ -109,7 +116,7 @@ export function createQQAnswerer(settings: ReturnType<typeof questionProviderSet
           qqLearningRequested(request)) {
         await images?.prepare?.();
       }
-      if (imageRequest && request.chatContext?.length) {
+      if (!planned && imageRequest && request.chatContext?.length) {
         await images?.prepare?.();
         imageIntent = await organizeQQImageIntent(request, request.chatContext, settings, signal, transport,
           observeUsage, recordModelCall, budget, images?.previews, replacement?.name);
@@ -183,6 +190,8 @@ export function createQQAnswerer(settings: ReturnType<typeof questionProviderSet
           if (definition.name === 'get_stock_quotes' && args && typeof args === 'object' && Array.isArray((args as any).symbols)) {
             for (const symbol of (args as any).symbols) if (typeof symbol === 'string') resolvedStockSymbols.add(symbol);
           }
+          if (definition === imageTool && args !== planned && (args as { directed?: unknown })?.directed !== undefined)
+            throw qqFailure('tool', 'invalid_tool');
           const raw = await definition.execute(args);
           if (definition.name === 'forecast_stock') stockForecastRaw = raw;
           if (raw && typeof raw === 'object') {
@@ -222,6 +231,12 @@ export function createQQAnswerer(settings: ReturnType<typeof questionProviderSet
           if (step.status === 'ok' && receipt !== undefined) terminalReceipt = receipt;
         }
       };
+      if (planned) {
+        if (!imageTool) throw qqFailure('tool', 'invalid_tool');
+        await executeTool(imageTool, planned);
+        if (terminalReceipt === undefined) throw qqFailure('tool', 'tool_failed');
+        return terminalReceipt;
+      }
       const agent = new Agent({ name: '鹿饼问答', instructions: system, outputType,
         toolUseBehavior: () => terminalReceipt === undefined ? { isFinalOutput: false, isInterrupted: undefined } : {
           isFinalOutput: true, isInterrupted: undefined,

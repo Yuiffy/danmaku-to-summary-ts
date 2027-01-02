@@ -222,7 +222,8 @@ export async function runQQBot(args: string[]): Promise<void> {
           state.paused = true;
           try { report({ event: 'qq_state_failure', failure: qqDiagnostic(error, 'state', 'state_failed') }); await store.save(state); }
           finally { stop(); }
-        }, duplicate: async (request, input) => findQQImageDuplicates(root, appId, input.sources, input.prompt || input.command.instruction, Date.now()) }, config);
+        }, duplicate: async (request, input) => findQQImageDuplicates(root, appId, input.sources,
+          input.command.directed ? input.request.text : input.prompt || input.command.instruction, Date.now()) }, config);
       await imageJobs.open();
     }
     const workerConfig = config.images?.enabled ? { ...config, images: { ...config.images, characters } } : config;
@@ -239,7 +240,7 @@ export async function runQQBot(args: string[]): Promise<void> {
         if (!sources.length) return;
         const options = { ...config.images, characters };
         const plan = qqImageCommandPlan(request, command, options, sources.length);
-        const duplicates = await findQQImageDuplicates(root, appId, sources.map(qqDigest), plan.prompt, request.createdAt);
+        const duplicates = await findQQImageDuplicates(root, appId, sources.map(qqDigest), command.directed ? request.text : plan.prompt, request.createdAt);
         const sameConversation = duplicates.some(item => item.conversation === qqDigest(JSON.stringify([request.scope, request.targetId])) &&
           request.createdAt - item.createdAt < 2 * 3600000);
         if (!duplicates.length || sameConversation) return;
@@ -310,7 +311,9 @@ export async function runQQBot(args: string[]): Promise<void> {
           report({ event: 'qq_agent_trace', requestId: question.key, scope: question.scope, agent });
           if (state.receipts[question.key]?.status === 'generating') await records.write(question, { status: 'generating', agent });
         }, mediaReady || request.videoFrame ? routeMedia : buildMediaTools(), chatArchive, localKnowledge, characters, stockMemory,
-        qqQuotaTool(query => qqMediaQuota(request, workerConfig, state, videoQueue, Date.now(), signal, query)));
+        qqQuotaTool(query => qqMediaQuota(request, workerConfig, state, videoQueue, Date.now(), signal, query)),
+        config.images?.enabled && executeImage && mediaReady ? { load: () => imageInputs.load(request, signal),
+          recent: recentImages.forRequest(request, signal) } : undefined);
         let generatedAnswer: string;
         try { generatedAnswer = await answer(request, signal, queryProgress); }
         catch (error) {

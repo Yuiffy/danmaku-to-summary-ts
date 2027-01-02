@@ -49,7 +49,8 @@ export async function findQQImageDuplicates(root: string, appId: string, sources
       if (!image || !Array.isArray(image.sourceHashes) || image.sourceHashes.length !== sources.length ||
           !image.sourceHashes.every((hash: unknown) => typeof hash === 'string' && HASH.test(hash)) ||
           !image.sourceHashes.every((hash: string) => sourceSet.has(hash)) || typeof image.prompt !== 'string' ||
-          qqImagePromptSimilarity(prompt, image.prompt) < 0.72 || !Number.isSafeInteger(record.requestedAt) ||
+          qqImagePromptSimilarity(prompt, !image.prompt.includes('<用户创作要求>') && typeof record.question === 'string'
+            ? record.question : image.prompt) < 0.72 || !Number.isSafeInteger(record.requestedAt) ||
           now - record.requestedAt > lookbackMs || record.requestedAt > now || typeof record.conversation !== 'string') continue;
       const key = typeof record.id === 'string' && HASH.test(record.id) ? record.id : '';
       const format = image.format === 'gif' ? 'gif' : 'png';

@@ -72,7 +72,7 @@ export function createQQAgentModel(settings: ReturnType<typeof questionProviderS
             parameters: definition.parameters, strict: true } };
         });
         const outputName = request.outputType === 'text' ? undefined : request.outputType.name;
-        const maxTokens = outputName === 'qq_answer' ? QQ_LIMITS.answerTokens : outputName === 'qq_image_intent' ? 3072 : 768;
+        const maxTokens = outputName === 'qq_answer' ? QQ_LIMITS.answerTokens : outputName === 'qq_image_intent' || outputName === 'qq_image_director' ? 3072 : 768;
         let body = { model: answerModel, messages, max_tokens: maxTokens,
           ...(tools.length ? { tools, tool_choice: budget.turns >= QQ_LIMITS.agentTurns - 1 ? 'none' : 'auto', parallel_tool_calls: false } : {}),
           ...(request.outputType !== 'text' ? { response_format: { type: 'json_schema', json_schema: {
