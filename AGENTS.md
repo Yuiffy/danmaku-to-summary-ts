@@ -41,8 +41,10 @@
 - Large video/audio working files are the exception: create a managed workspace
   under the configured recording root's `_workspaces/<task>/`, never project
   `temp/` or `tmp/`. Put only disposable media in `scratch/`; keep unique sources,
-  subtitles, plans and final outputs outside it. Close completed workspaces to
-  start the minimum seven-day retention period. Follow `docs/clip-media-retention.md`.
+  subtitles, plans and final outputs outside it. After verifying each export and
+  again after confirmed publication, remove this task's unused, reproducible
+  large intermediates using the checks in `docs/clip-media-retention.md`.
+  Close completed workspaces to start the seven-day minimum for remaining caches.
 - Put one-off scripts tied to fixed recordings, dates, BV IDs, batches, or machine
   paths in `local-scripts/one-off-scripts/<date-or-task>/` or the task's `temp/`
   directory. Do not create them at repository root or in `src/`, `scripts/`, or `tools/`.

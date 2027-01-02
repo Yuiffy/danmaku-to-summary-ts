@@ -5,6 +5,51 @@ const message = (uid: string, text: string, sentAt = now) => ({ uid, text, sentA
 
 describe('live vote', () => {
   it.each([
+    ['#投票300 1红 2蓝 3花 4猫 5地雷 6小粉', '序号', '1.红 2.蓝 3.花 4.猫 5.地雷 6.小粉', '6', '小粉'],
+    ['#投票300 A红 B蓝 C花 D猫 E地 F粉', '字母', 'A.红 B.蓝 C.花 D.猫 E.地 F.粉', 'F', '粉']
+  ])('runs a six-option vote for the full five minutes: %s', (command, kind, options, key, label) => {
+    const notices: string[] = [];
+    const session = new VoteSession({ authorizedUids: ['42'] }, text => notices.push(text));
+    session.ingest(message('42', command), now);
+    expect(notices).toEqual([`投票300秒，发${kind}：${options}`]);
+    session.tick(now + 123000);
+    session.ingest(message('10', key, now + 299999), now + 299999);
+    session.ingest(message('11', key, now + 300001), now + 300001);
+    session.tick(now + 302999);
+    expect(notices.some(text => text.startsWith('结束：'))).toBe(false);
+    session.tick(now + 303000);
+    const result = notices.filter(text => text.startsWith('结束：')).join(' ');
+    expect(result).toContain(`${key}.${label}:1票`);
+    expect(result).toContain(`【${label}】胜~`);
+    expect(notices.every(text => Array.from(text).length <= 40)).toBe(true);
+  });
+
+  it.each([[120, 10], [121, 30], [300, 30], [301, 60], [900, 60]])(
+    'updates a %i second vote every %i seconds and skips missed updates', (duration, interval) => {
+      const notices: string[] = [];
+      const session = new VoteSession({ authorizedUids: ['42'] }, text => notices.push(text));
+      session.ingest(message('42', `#投票${duration} 1甲 2乙`), now);
+      session.tick(now + interval * 1000 - 1);
+      expect(notices).toHaveLength(1);
+      session.tick(now + interval * 1000);
+      session.tick(now + interval * 3000 + 1000);
+      session.tick(now + interval * 4000 - 1);
+      session.tick(now + interval * 4000);
+      const elapsed = [interval, 3 * interval + 1, 4 * interval];
+      expect(notices.slice(1)).toEqual(elapsed.map(seconds => `剩余${duration - seconds}秒~1.甲:0票 2.乙:0票`));
+    });
+
+  it.each([29, 901, 999, 1200])('explains the duration limit for %i seconds without opening a vote', duration => {
+    const notices: string[] = [];
+    const session = new VoteSession({ authorizedUids: ['42'], maxMessageChars: 20 }, text => notices.push(text));
+    const command = `#投票${duration} 1甲 2乙`;
+    expect(parseVoteCommand(command)).toBeNull();
+    session.ingest(message('42', command), now);
+    session.ingest(message('42', '#投票 300 1甲 2乙'), now);
+    expect(notices).toEqual(['投票时长须为30-900秒', '投票300秒，发序号：1.甲 2.乙']);
+  });
+
+  it.each([
     ['#投票 A复联2 B法环 C美队3 D第三集', 30, ['A', 'B', 'C', 'D'], ['复联2', '法环', '美队3', '第三集']],
     ['#投票 Awhite B影之刃零', 30, ['A', 'B'], ['white', '影之刃零']],
     ['#投票60 b.法环 c.美队3', 60, ['B', 'C'], ['法环', '美队3']],

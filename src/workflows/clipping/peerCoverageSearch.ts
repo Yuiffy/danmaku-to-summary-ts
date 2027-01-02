@@ -22,6 +22,21 @@ export function coverageHostQuery(candidate: Pick<SearchCandidate, 'roomId' | 'h
     return query === '小岁' ? '岁己' : query;
 }
 
+/** Only an explicit single camera angle identifies another source. Guest names are not enough. */
+export function otherPerspective(roomId: string, video: { title: string; description: string },
+    registry?: CoverageStreamerRegistry): string | undefined {
+    const label = video.title.includes('视角') ? video.title : video.description.split(/\r?\n/u, 1)[0];
+    if (!registry || label.split('视角').length !== 2 || label.includes('合屏')) return;
+    const tag = label.split(/[\s【】（）()[\]「」]+/u).find(part => part.endsWith('视角'));
+    if (!tag) return;
+    const hosts = Object.values(registry).filter(row => row?.roomIds?.length);
+    const source = hosts.find(row => row.roomIds?.map(String).includes(roomId));
+    if (!source) return;
+    const angles = hosts.filter(row => [row.displayName, row.aiClipName, ...(row.searchTags || [])]
+        .some(name => name && tag === name + '视角'));
+    return angles.length === 1 && angles[0] !== source ? angles[0].displayName : undefined;
+}
+
 /** Preserve compatibility for callers using only the targeted keyword queries. */
 export function buildCoverageQueries(candidate: SearchCandidate, modelQueries: unknown, limit = 4): string[] {
     const values: string[] = [];

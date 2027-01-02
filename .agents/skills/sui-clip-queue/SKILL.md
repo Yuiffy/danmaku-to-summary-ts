@@ -11,6 +11,7 @@ Use this skill for the whole path from a selected timestamp to a reviewable, upl
 
 - Work in `D:\workspace\myrepo\danmaku-to-summary-ts`.
 - Keep queue state in the ignored `data/runtime/manual_clip_queue.json`.
+- Check disk space before rendering. After each verified export, archive the deliverables and clean up unused large intermediates **before close**, following the checks in `docs/clip-media-retention.md`. Recheck on confirmed publication. Report space reclaimed and any large leftovers. Apply this per clip even in batches.
 - Keep scripts and small research evidence in ignored project task directories. Put large temporary media in the recording root's `_workspaces/<task>/scratch/`, created by `python src/scripts/media_workspace_retention.py new --name <task>`; never in repository `temp/` or `tmp/`. Archive final outputs and editorial evidence first, then run `close --name <task>` to start the minimum seven-day cache retention period. Existing production recording-local temp paths remain compatible. See `docs/clip-media-retention.md`.
 - Keep final manual clips beside the recording in `manual_requested_clips` unless the user explicitly gives another output directory.
 - Read `docs/old-sui-clip-search-playbook.md`, `docs/manual-clip-queue.md`, and `docs/post-stream-residual-audit.md` when the task involves old recordings or automatic selection.

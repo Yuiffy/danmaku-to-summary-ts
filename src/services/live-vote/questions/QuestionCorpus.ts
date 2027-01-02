@@ -4,6 +4,7 @@ import { parseStats } from './RecordingStats';
 import { dayMs, localDate, readMedia } from './RecordingMedia';
 import { loadMediaIndex } from './RecordingMediaIndex';
 import { readCounts } from './RecordingMetricIndex';
+import { debutQuestion, readDebutEvidence } from './DebutAudience';
 import { Embedder } from './EmbeddingClient';
 import { readGiftCatalog } from './GiftCatalog';
 import { LiveQuestionConfig, QuestionClue, QuestionRequest } from './QuestionPolicy';
@@ -27,6 +28,7 @@ interface Origin { corpus: RoomCorpus; localId: string; gift?: EvidenceSearchHit
 /** One bounded question, sequential room searches, cached query embeddings, room-qualified evidence IDs. */
 export class QuestionCorpus implements QuestionEvidence {
   readonly scopeDescription: string;
+  readonly debut?: QuestionEvidence['debut'];
   readonly rooms: QuestionRoom[];
   readonly coverage = new Map<string, { indexedFiles: number; indexComplete: boolean; catalogStatus: 'disabled' | 'ready' | 'unavailable'; lexicalStatus: 'disabled' | 'ready' | 'partial' }>();
   embeddingStatus: 'disabled' | 'ready' | 'unavailable';
@@ -46,6 +48,18 @@ export class QuestionCorpus implements QuestionEvidence {
     progress?: QueryProgress) {
     this.withProgress = recordingProgress(signal, progress);
     this.rooms = questionScope(config, request.roomId, request.question, maxRooms);
+    const askedAt = request.askedAt ?? Date.now();
+    const debut = debutQuestion(request.question, askedAt);
+    if (debut && this.rooms.length === 1 && this.rooms[0].roomId === request.roomId) {
+      this.debut = { date: debut.date, read: async () => {
+        const proof = await this.withProgress('弹幕统计', undefined, () =>
+          readDebutEvidence(config, request.roomId, askedAt, debut, (roomId, roots, input) =>
+            new RecordingEvidence(roots, signal, { roomId, botUid }).scanAudience(input), signal), [debut.date, debut.date]);
+        this.overviewClues.set(proof.evidenceId, { kind: 'recording-metrics', roomId: request.roomId,
+          roomName: this.rooms[0].name, date: proof.date, time: '', excerpt: proof.excerpt });
+        return proof;
+      } };
+    }
     this.scopeDescription = `本次查询资料范围：${JSON.stringify(this.rooms.map(({ roomId, name }) => ({ roomId, name })))}。回答与引用必须分清来源。`
       + streamerKnowledge(this.rooms.map(room => room.roomId), request.question);
     this.embeddingStatus = config.semantic?.enabled ? 'unavailable' : 'disabled';

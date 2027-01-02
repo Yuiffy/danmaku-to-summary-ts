@@ -4,13 +4,16 @@ import { parseStats, recordingStats } from './RecordingStats';
 import { groupReactions, isSpeechReaction, nearbySpeech, ReactionSummary, ReactionWindow } from './SpeechReactions';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { setImmediate as yieldTurn } from 'timers/promises';
 import { QuestionAnswer, QuestionClue, QuestionSource } from './QuestionPolicy';
 import { expandGiftTerms } from './QuestionScope';
 import { asksHabit, evidenceScorer, speechTerms } from './EvidenceRanking';
 import { SemanticSearch } from './SubtitleIndex';
 import { parseSubtitle, readSubtitle, recordingByteLimit, recordingFolderDate, recordingSessionKey } from './SubtitleCorpus';
 import { activeRecording, recentMinutes, sampleRecent } from './RecentRecording';
-import { DanmakuAttribution, hasDanmakuText, parseDanmaku } from './DanmakuEvidence';
+import { DanmakuAttribution, danmakuCues, hasDanmakuText, parseDanmaku } from './DanmakuEvidence';
+import { localDate, mediaStart } from './RecordingMedia';
+import type { AudienceRead, DebutEvidence } from './DebutAudience';
 import { FtsMatch, FtsSearch } from './RecordingFtsIndex';
 import { BrowseResult, BrowseSource, OpeningResult, RecordingBrowser, RecordingCollection } from './RecordingBrowser';
 import { curatedSources, parseHighlight } from './CuratedRecordingSources';
@@ -30,6 +33,7 @@ export interface EvidenceSearchHit extends EvidenceHit {
 export interface StoredEvidence { hit: EvidenceHit; context: EvidenceSearchHit['context'] }
 export interface QuestionEvidence {
   scopeDescription?: string;
+  debut?: { date: string; read(): Promise<DebutEvidence> };
   overview?(args: unknown): Promise<unknown>;
   search(args: unknown): Promise<{ hits: EvidenceSearchHit[]; limited: boolean }>;
   recent?(args: unknown): Promise<{ hits: EvidenceSearchHit[]; limited: boolean; [key: string]: unknown }>;
@@ -131,6 +135,48 @@ export class RecordingEvidence {
 
   list(args: unknown): Promise<BrowseResult> { return this.browser.list(args); }
   openings(args: unknown): Promise<OpeningResult> { return this.browser.openings(args); }
+  /** Full XML pass for a single configured room. No search sampling, cache of sender lists or model-provided paths. */
+  async scanAudience({ from, until, budget, visit }: AudienceRead) {
+    const roomId = this.options.roomId;
+    if (!roomId) throw new Error('Missing audience room ID');
+    const files = await this.files(localDate(from), 'danmaku', true);
+    const hashes = new Set<string>();
+    let scanned = 0, skipped = 0, identified = 0;
+    const coverage = () => ({ scanned, identified, skipped,
+      limited: this.enumerationLimited || this.directoryEntries >= MAX_DIRECTORY_ENTRIES || skipped > 0 });
+    for (const file of files) {
+      this.checkAbort();
+      const name = path.basename(file.file);
+      const room = /^(?:录制|record)-(\d+)-/u.exec(name)?.[1];
+      const start = mediaStart(name, roomId);
+      if (room && room !== roomId || start !== undefined && start >= until) continue;
+      if (++budget.files > MAX_FILES || Date.now() >= budget.deadline) return { ...coverage(), limited: true };
+      try {
+        const size = (await fs.lstat(file.file)).size;
+        if (size > recordingByteLimit(file.file) || budget.bytes + size > MAX_SCAN_BYTES) { skipped++; continue; }
+        budget.bytes += size;
+        const { content, hash } = await readSubtitle(file, this.signal);
+        if (hashes.has(hash)) continue;
+        hashes.add(hash);
+        let count = 0;
+        for (const cue of danmakuCues(content, this.options.botUid, roomId)) {
+          if (++count % 1024 === 0) {
+            await yieldTurn();
+            this.checkAbort();
+            if (Date.now() >= budget.deadline) return { ...coverage(), limited: true };
+          }
+          if (!cue.senderUid) continue;
+          const at = cue.sentAt ? Date.parse(cue.sentAt) : (start ?? NaN) + Math.round(cue.seconds * 1000);
+          if (!Number.isFinite(at)) { skipped++; continue; }
+          if (at < from || at >= until) continue;
+          identified++;
+          visit(cue.senderUid, at, cue, scanned);
+        }
+        scanned++;
+      } catch { this.checkAbort(); skipped++; }
+    }
+    return coverage();
+  }
   private async mediaSeconds(file: RecordingFile): Promise<number | undefined> {
     if (!/\.srt$/iu.test(file.file)) return undefined;
     const metadata = file.file.replace(/(?:\.speaker)?\.srt$/iu, '.asr_meta.json');
@@ -308,7 +354,7 @@ export class RecordingEvidence {
     return results;
   }
 
-  private async files(date: string | null, kind: string): Promise<RecordingFile[]> {
+  private async files(date: string | null, kind: string, includeCompactDates = false): Promise<RecordingFile[]> {
     const files: RecordingFile[] = [];
     for (const configuredRoot of this.roots) {
       this.checkAbort();
@@ -334,7 +380,9 @@ export class RecordingEvidence {
           if (!['.srt', '.xml'].includes(extension)) continue;
           if (/\.live\.srt$/iu.test(entry.name) && names.has(entry.name.toLowerCase().replace(/\.live\.srt$/u, '.srt'))) continue;
           if (/\.speaker\.srt$/iu.test(entry.name) && names.has(entry.name.toLowerCase().replace(/\.speaker\.srt$/u, '.srt'))) continue;
-          const fileDate = folder.date || /\d{4}[-_]\d{2}[-_]\d{2}/u.exec(entry.name)?.[0].replace(/_/gu, '-') || null;
+          const start = includeCompactDates && !folder.date && this.options.roomId ? mediaStart(entry.name, this.options.roomId) : undefined;
+          const fileDate = folder.date || (start !== undefined ? localDate(start) :
+            /\d{4}[-_]\d{2}[-_]\d{2}/u.exec(entry.name)?.[0].replace(/_/gu, '-') || null);
           const fileKind: EvidenceKind = extension === '.srt' ? 'subtitle' : 'danmaku';
           if (date && !fileDate?.startsWith(date) || kind !== 'all' && kind !== fileKind) continue;
           files.push({ file: path.join(folder.folder, entry.name), root, date: fileDate, kind: fileKind });

@@ -12,27 +12,36 @@ export interface VoteConfig {
 }
 
 type VoteNumbering = 'number' | 'letter';
+type VoteCommand = { duration: number; labels: string[]; keys: string[]; numbering: VoteNumbering };
 
 interface ActiveVote {
   labels: string[];
   keys: string[];
   startedAt: number;
   deadline: number;
+  updateIntervalMs: number;
   nextUpdate: number;
   votes: Map<string, number>;
 }
 
 const DEFAULT_DURATION = 30;
+const MIN_DURATION = 30;
+const MAX_DURATION = 900;
 const SETTLE_MS = 3000;
 const MAX_COMMAND_LAG_MS = 10000;
 
-export function parseVoteCommand(text: string): { duration: number; labels: string[]; keys: string[]; numbering: VoteNumbering } | null {
+export function parseVoteCommand(text: string): VoteCommand | null {
+  const command = readVoteCommand(text);
+  return command === 'invalid-duration' ? null : command;
+}
+
+function readVoteCommand(text: string): VoteCommand | 'invalid-duration' | null {
   const normalized = text.normalize('NFKC').trim();
   if (/[\r\n]/u.test(normalized)) return null;
-  const prefix = /^#投票\s*(?:(\d{2,3})\s+)?/u.exec(normalized);
+  const prefix = /^#投票\s*(?:(\d{2,})\s+)?/u.exec(normalized);
   if (!prefix) return null;
   const duration = prefix[1] ? Number(prefix[1]) : DEFAULT_DURATION;
-  if (duration < 30 || duration > 120) return null;
+  if (duration < MIN_DURATION || duration > MAX_DURATION || (prefix[1]?.length ?? 0) > 3) return 'invalid-duration';
   const rest = normalized.slice(prefix[0].length);
   // Uppercase letters are valid option markers even when they touch an English label,
   // such as `Awhite`. Lowercase markers still need a separator or a non-letter label
@@ -99,17 +108,19 @@ export class VoteSession {
     }
     if (this.authorized.has(message.uid) && text.startsWith('#投票')) {
       if (this.active || Math.abs(now - message.sentAt) > MAX_COMMAND_LAG_MS) return;
-      const command = parseVoteCommand(text);
-      if (!command) {
-        this.emit('格式有误，用1-9或A-I，勿重复');
+      const command = readVoteCommand(text);
+      if (!command || command === 'invalid-duration') {
+        this.emit(command === 'invalid-duration' ? `投票时长须为${MIN_DURATION}-${MAX_DURATION}秒` : '格式有误，用1-9或A-I，勿重复');
         return;
       }
+      const updateIntervalMs = command.duration <= 120 ? 10000 : command.duration <= 300 ? 30000 : 60000;
       this.active = {
         labels: command.labels,
         keys: command.keys,
         startedAt: now,
         deadline: now + command.duration * 1000,
-        nextUpdate: now + 10000,
+        updateIntervalMs,
+        nextUpdate: now + updateIntervalMs,
         votes: new Map()
       };
       this.emitPacked(`投票${command.duration}秒，发${command.numbering === 'letter' ? '字母' : '序号'}：`,
@@ -129,7 +140,7 @@ export class VoteSession {
       this.active = null;
       this.emitCounts(vote, true);
     } else if (now >= vote.nextUpdate && now < vote.deadline) {
-      vote.nextUpdate += (Math.floor((now - vote.nextUpdate) / 10000) + 1) * 10000;
+      vote.nextUpdate += (Math.floor((now - vote.nextUpdate) / vote.updateIntervalMs) + 1) * vote.updateIntervalMs;
       this.emitCounts(vote, false, Math.ceil((vote.deadline - now) / 1000));
     }
   }

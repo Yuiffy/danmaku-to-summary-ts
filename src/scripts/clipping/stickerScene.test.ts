@@ -75,6 +75,13 @@ test('quote bubble enters with one audible drop, respecting a silent profile, a 
     expect(() => assertRenderPlan(plan, 10, settings, assets)).toThrow(/matching entrance/);
 });
 
+test('breaks a long question between phrases without losing the original space', () => {
+    const text = '一般远航的船上会养一只小绵羊 小岁知道是干嘛用的吗';
+    const card = bubbleGeometry({ text, side: 'center', y: .06, size: .94 }, 1920, 1080);
+    expect(card.lines.join('')).toBe(text);
+    expect(card.lines[0]).toBe(text.split(' ')[0]);
+});
+
 test.each([['直播间就18个人？', '18'], ['chrome是市占率最高', 'chrome'], ['现在是9:9平局', '9:9']])(
     'quote keeps a short number or word together in %s', (text, token) => {
         for (const width of [1280, 1920]) {

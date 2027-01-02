@@ -116,9 +116,9 @@ class BackupRetentionTests(unittest.TestCase):
         os.utime(self.source, (self.now - 8 * 86400,) * 2)
         self.assertEqual(self.sweep()['plannedBytes'], 0)
 
-    def test_default_requires_three_full_days_for_both_files(self):
+    def test_default_requires_one_full_day_for_both_files(self):
         for file in (self.source, self.merged):
-            for seconds, eligible in ((3 * 86400 - 1, False), (3 * 86400, True)):
+            for seconds, eligible in ((86400 - 1, False), (86400, True)):
                 os.utime(file, (self.now - seconds,) * 2)
                 self.receipt['outputIdentity'] = retention.recording_identity(self.merged)
                 self.receipt['spans'][0]['identity'] = retention.recording_identity(self.source)
@@ -126,8 +126,8 @@ class BackupRetentionTests(unittest.TestCase):
                 self.assertEqual(bool(self.sweep()['plannedBytes']), eligible)
                 self.assertFalse(self.sweep(keep_days=7)['plannedBytes'])
 
-    def test_less_than_three_days_or_nan_is_rejected(self):
-        for days in (0, 2.99, float('nan')):
+    def test_less_than_one_day_or_nan_is_rejected(self):
+        for days in (0, 0.99, float('nan')):
             with self.assertRaises(ValueError):
                 self.sweep(keep_days=days)
 

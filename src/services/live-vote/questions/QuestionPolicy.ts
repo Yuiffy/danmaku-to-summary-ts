@@ -11,6 +11,8 @@ export interface LiveQuestionConfig {
   providerConfigPath: string;
   /** Explicit room-specific directories, never paths supplied by chat or the model. */
   recordingRoots: Record<string, string[]>;
+  /** Beijing date -> dedicated event archives. These rooms do not gain general question access. */
+  debutEvents?: Record<string, { start: string; end: string; recordingRoots: Record<string, string[]> }>;
   roomAliases?: Record<string, string[]>;
   /** Read-only curated gift archives, keyed by their owner room. */
   giftCatalogs?: Record<string, string>;
@@ -48,6 +50,13 @@ export interface QuestionClue extends QuestionSource {
   excerpt: string;
 }
 
+export interface AudienceRanking {
+  people: number;
+  messages: number;
+  top: Array<{ name: string; count: number }>;
+  tied: boolean;
+}
+
 export interface QuestionAnswer {
   basis?: 'general' | 'public';
   answer: string;
@@ -56,6 +65,8 @@ export interface QuestionAnswer {
   clues?: QuestionClue[];
   /** Structured public quotes let the danmaku channel retain concrete values. */
   publicQuotes?: StockQuote[];
+  /** Only the application can attach a verified ranking. Never populated from model JSON. */
+  debutRanking?: AudienceRanking;
 }
 
 export type QuestionAnswerer = (request: QuestionRequest, signal: AbortSignal, progress?: QueryProgress) => Promise<QuestionAnswer>;
@@ -74,6 +85,18 @@ export const QUESTION_LIMITS = {
 
 export const NO_EVIDENCE = '没在录像字幕和弹幕中找到可靠依据。';
 export const NO_PUBLIC_EVIDENCE = '本次公开资料查询未找到足够依据，可换个关键词或补充具体对象。';
+
+function validateRecordingRoots(rooms: Record<string, string[]>, limit: number): void {
+  if (!rooms || typeof rooms !== 'object' || Array.isArray(rooms) || !Object.keys(rooms).length || Object.keys(rooms).length > limit) {
+    throw new Error('Questions require room-specific recordingRoots');
+  }
+  for (const [roomId, roots] of Object.entries(rooms)) {
+    if (!/^[1-9]\d*$/u.test(roomId) || !Array.isArray(roots) || !roots.length || roots.length > 4 ||
+        roots.some(root => typeof root !== 'string' || !path.isAbsolute(root) || path.parse(root).root === path.resolve(root))) {
+      throw new Error('Question recordingRoots must contain numeric room IDs and absolute recording directories');
+    }
+  }
+}
 
 export function validateQuestionConfig(config: LiveQuestionConfig): void {
   if (!config || typeof config.enabled !== 'boolean') throw new Error('questions.enabled must be boolean');
@@ -97,15 +120,18 @@ export function validateQuestionConfig(config: LiveQuestionConfig): void {
     semantic.backend === 'local' && (semantic.dimensions !== 512 || !path.isAbsolute(semantic.modelDirectory || '')))) {
     throw new Error('Invalid questions.semantic configuration');
   }
-  if (typeof config.providerConfigPath !== 'string' || !path.isAbsolute(config.providerConfigPath) ||
-      !config.recordingRoots || typeof config.recordingRoots !== 'object' || Array.isArray(config.recordingRoots) ||
-      !Object.keys(config.recordingRoots).length || Object.keys(config.recordingRoots).length > 1000) {
+  if (typeof config.providerConfigPath !== 'string' || !path.isAbsolute(config.providerConfigPath)) {
     throw new Error('Questions require an absolute providerConfigPath and room-specific recordingRoots');
   }
-  for (const [roomId, roots] of Object.entries(config.recordingRoots)) {
-    if (!/^[1-9]\d*$/u.test(roomId) || !Array.isArray(roots) || !roots.length || roots.length > 4 ||
-        roots.some(root => typeof root !== 'string' || !path.isAbsolute(root) || path.parse(root).root === path.resolve(root))) {
-      throw new Error('Question recordingRoots must contain numeric room IDs and absolute recording directories');
+  validateRecordingRoots(config.recordingRoots, 1000);
+  if (config.debutEvents !== undefined) {
+    const events = config.debutEvents;
+    const clock = (value: unknown) => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(value);
+    if (!events || typeof events !== 'object' || Array.isArray(events)) throw new Error('Invalid questions.debutEvents');
+    for (const [day, event] of Object.entries(events)) {
+      if (!/^20\d\d-\d\d-\d\d$/u.test(day) || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day ||
+          !event || !clock(event.start) || !clock(event.end) || event.start >= event.end) throw new Error('Invalid debut event date or time');
+      validateRecordingRoots(event.recordingRoots, 8);
     }
   }
   for (const key of ['roomAliases', 'giftCatalogs'] as const) {
@@ -171,9 +197,32 @@ export function publicQuestionText(text: string, maxChars: number): string {
 
 /** Only a bounded, plain-text answer leaves the agent; no tool or API errors are public. */
 export function formatQuestionAnswer(result: QuestionAnswer, maxChars: number): string {
+  if (result?.debutRanking) return formatDebutRanking(result.debutRanking, maxChars);
   const answer = publicQuestionText(result?.shortAnswer || result?.answer, 300) || NO_EVIDENCE;
   const chars = Array.from('鹿饼答：' + answer);
   return chars.length > maxChars ? chars.slice(0, maxChars - 1).join('') + '…' : chars.join('');
+}
+
+function formatDebutRanking({ people, top }: AudienceRanking, maxChars: number): string {
+  const prefix = '鹿饼答：两边发言' + people + '人';
+  if (!top.length) return prefix;
+  const rows = top.map(({ name, count }) => ({ chars: Array.from(publicQuestionText(name, 24) || '匿名'), count }));
+  for (let n = top.length; n > 0; n--) {
+    for (let width = 24; width >= 2; width--) {
+      const entries = rows.slice(0, n).map(({ chars, count }) => {
+        const short = chars.length > width ? chars.slice(0, width - 1).join('') + '…' : chars.join('');
+        return short + (/\d$/u.test(short) ? '·' : '') + count;
+      });
+      const withUnits = entries.map(entry => entry + '条').join(' ');
+      const compact = entries.join(' ');
+      for (const row of ['首播弹幕榜 ' + withUnits, '首播榜 ' + withUnits,
+        '首播弹幕榜 ' + compact, '弹幕榜 ' + compact, '榜 ' + compact]) {
+        const message = prefix + '，' + row;
+        if (Array.from(message).length <= maxChars) return message;
+      }
+    }
+  }
+  return prefix;
 }
 
 function quoteTicker(quote: StockQuote): string {

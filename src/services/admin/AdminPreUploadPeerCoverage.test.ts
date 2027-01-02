@@ -130,6 +130,20 @@ it('records the blocked precision checkpoint even if no login was available for 
   expect(api.search).not.toHaveBeenCalled();
 });
 
+it('excludes another explicit perspective even when the description lists the source room', async () => {
+  const peer = { bvid: 'BV1mD2YzgEbe', aid: '123', ownerId: '88', title: '【米汀/萤火虫】互动舞台现场（米汀视角）',
+    description: '米汀 https://live.bilibili.com/31368705\n栞栞 https://live.bilibili.com/26966466',
+    publishedAt: 1_800_000_000, duration: 2937, complete: false, cues: [] };
+  const api = apiWithSearch([peer]);
+  const f = fixture(api, undefined, { roomId: '26966466', streamerName: '小栞', registry: {
+    shiori: { roomIds: ['26966466'], displayName: '栞栞' }, miting: { roomIds: ['31368705'], displayName: '米汀' }
+  } });
+  const result = await f.gate.check('3354', f.detail, jest.fn(), jest.fn());
+  expect(result.status).toBe('original');
+  expect(result.decision?.matches).toMatchObject([{ status: 'irrelevant', reason: expect.stringContaining('米汀视角') }]);
+  expect(api.read).not.toHaveBeenCalled();
+});
+
 it('queries the current room host and retains a same-day eight-hour-old hit', async () => {
   const now = 1_800_000_000_000;
   const peer = { bvid: 'BV1abcdefgh1', aid: '123', ownerId: '88', title: '念了一堆人都没我，也没岁己', description: '',

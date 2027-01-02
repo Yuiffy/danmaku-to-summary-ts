@@ -60,7 +60,7 @@ python src/scripts/clip_media_retention.py restore --id 2018 --output-dir tmp/re
 媒体工作区定时任务不会清理录播 `bak`。视频保留房间的近期备份因此可能持续堆积。
 
 独立任务 `Danmaku-Recording-Backup-Retention` 每小时及登录时检查录播根目录下的
-房间/日期/`bak`。只删除至少 72 小时未修改的备份视频，要求对应合并视频也满 72 小时，
+房间/日期/`bak`。只删除至少 24 小时未修改的备份视频，要求对应合并视频也至少 24 小时未修改，
 存在当前有效的 `*.sources.json`，合并文件身份、来源身份、来源时长、完整合并时长
 均匹配。身份算法与 `core/media/RecordingCoverage.ts` 的 v1 合同一致。没有清单、
 旧合并产物、损坏媒体、变化中的文件及不匹配项保留，并在报告中说明原因。
@@ -82,7 +82,7 @@ python -m unittest discover -b -s tests -p test_recording_backup_retention.py
 ```
 
 任务使用当前用户普通权限和 pythonw 静默运行，禁止重叠；未登录时待登录补跑。
-合并备份至少保留三天，可用 `--keep-days` 延长。最近报告包含计划/实际释放字节、逐文件来源、
+合并备份默认且最少保留 24 小时，可用 `--keep-days` 延长。最近报告包含计划/实际释放字节、逐文件来源、
 跳过原因和错误；需同时检查 Windows 任务退出码。
 
 ## 媒体制作工作目录
@@ -93,10 +93,17 @@ python -m unittest discover -b -s tests -p test_recording_backup_retention.py
 单源成片仍放对应录播的 `manual_requested_clips/`，
 多场系列按首场或已有投稿包目录归档，保留来源列表和下一集起点。
 
+### 每条成片验收和投稿后的清理
+
+1. 开工前检查录播盘余量和预计峰值。逐条收尾，避免整批任务同时保留中间文件。
+2. 确认成片可独立播放、音画正常，原始素材、字幕、时间轴、制作参数和交付版本已保存。关闭工作区前，逐项核对本任务生成的 `scratch/` 大文件，及时删除可从现有源文件和参数重建且已用完的转码副本、渲染分片、解码音频及失败试渲染。特别检查定时扫描未覆盖的 FLAC、NUT 等格式。
+3. 删除前确认实际路径位于本任务的物理 `scratch/` 内，无链接或目录联接，文件身份未变，且未被渲染、返修、其他任务、注册表或上传队列引用。只按已核实的具体文件清理。保留唯一素材、模型权重、共享资源和用途不明的文件。禁止按后缀批删或清空目录。
+4. 投稿确认成功后再检查一次新增的临时文件。入队或上传中仍要保护投稿依赖。已关闭并登记的缓存继续遵守保留期。记录清理量、磁盘余量和仍保留的大项及原因。
+
 ```powershell
 python src/scripts/media_workspace_retention.py new --name happy-sui-ep05
 # 使用返回的 scratch 路径存放可丢弃渲染分片、抽取音频、重封装缓存。
-# 任务结束、成片与字幕/时间轴已归档后关闭；从此刻起至少保留 7 x 24 小时。
+# 验收归档并清掉无用中间文件后关闭，剩余登记缓存至少保留 7 x 24 小时。
 python src/scripts/media_workspace_retention.py close --name happy-sui-ep05
 python src/scripts/media_workspace_retention.py sweep
 python src/scripts/media_workspace_retention.py sweep --apply --report data/runtime/media_workspace_retention_last_run.json

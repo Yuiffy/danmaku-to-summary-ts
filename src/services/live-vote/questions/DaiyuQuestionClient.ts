@@ -5,6 +5,7 @@ import fetch from 'node-fetch';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { ConfigObject, loadConfigLayers } from '../../../core/config/ConfigLayers';
 import { AgentComplete, AgentMessage, QUESTION_TOOLS, runQuestionAgent } from './QuestionAgent';
+import { debutStatsTool } from './QuestionTools';
 import { LiveQuestionConfig, NO_EVIDENCE, QuestionAnswerer, validateQuestionConfig } from './QuestionPolicy';
 import { QuestionCorpus } from './QuestionCorpus';
 import { createRemoteEmbedder } from './EmbeddingClient';
@@ -57,7 +58,7 @@ export function createDaiyuQuestionCompletion(settings: DaiyuSettings, transport
         headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: settings.model, messages: request.messages,
-          tools: QUESTION_TOOLS,
+          tools: request.debutDate ? [debutStatsTool(request.debutDate)] : QUESTION_TOOLS,
           ...(request.phase === 'review' ? { response_format: { type: 'json_object' } } : {}),
           tool_choice: request.toolChoice, parallel_tool_calls: false, max_tokens: 2048
         })

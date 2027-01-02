@@ -17,7 +17,7 @@ from clip_media_retention import atomic_json, file_identity, load_json, runtime_
 from media_workspace_retention import checked_child, referenced_workspace_paths
 
 DAY = 86400
-MIN_KEEP_DAYS = 3
+MIN_KEEP_DAYS = 1
 VIDEO = {'.flv', '.mp4', '.mkv', '.ts'}
 
 
@@ -103,7 +103,7 @@ def runtime_backup_protection(root, read=load_json, references=document_referenc
 def plan_day(day, protected, now, keep_days=MIN_KEEP_DAYS, probe=probe_duration, read=load_json,
              references=document_references):
     if not math.isfinite(keep_days) or keep_days < MIN_KEEP_DAYS:
-        raise ValueError('backup retention must be at least three days')
+        raise ValueError('backup retention must be at least one day')
     bak = checked_child(day, 'bak')
     if not bak.is_dir() or (day / '.keep').exists() or (bak / '.keep').exists():
         return [], []
@@ -180,7 +180,7 @@ def sweep(root, protected_provider, apply=False, now=None, keep_days=MIN_KEEP_DA
     now = time.time() if now is None else now
     root = Path(root).absolute()
     if not math.isfinite(keep_days) or keep_days < MIN_KEEP_DAYS:
-        raise ValueError('backup retention must be at least three days')
+        raise ValueError('backup retention must be at least one day')
     if root.resolve() != root or root.is_symlink():
         raise ValueError('recording root must be physical')
     remove = remove or (lambda file: file.unlink())

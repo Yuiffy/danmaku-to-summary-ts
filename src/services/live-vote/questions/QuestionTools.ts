@@ -95,6 +95,15 @@ export const RECORDING_QUESTION_TOOLS = [
 ];
 export const QUESTION_TOOLS = [...RECORDING_QUESTION_TOOLS, ...PUBLIC_SEARCH_TOOLS];
 
+/** Narrow the live planner to this measurement. No room IDs, paths or viewer filters are model inputs. */
+export function debutStatsTool(date: string) {
+  return { type: 'function', function: { name: 'recording_stats', strict: true,
+    description: '统计本房和指定晚新人首播发言观众交集及首播弹幕前三。无法确认潜水观看或先后顺序。',
+    parameters: { type: 'object', additionalProperties: false, properties: {
+      kind: { type: 'string', enum: ['debut_audience'] }, date: { type: 'string', enum: [date] }
+    }, required: ['kind', 'date'] } } };
+}
+
 /** Called only for a model-selected recording_stats operation. Room scope belongs to the corpus. */
 export async function readRecordingStats(evidence: Pick<QuestionEvidence, 'stats' | 'speechReactions'>,
   args: unknown, askedAt: number) {

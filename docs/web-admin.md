@@ -801,7 +801,7 @@ python -m pip install --no-deps --target "$HOME/.cache/danmaku-asr/qwen-asr-0.0.
 python -c "from modelscope import snapshot_download; print(snapshot_download('Qwen/Qwen3-ASR-0.6B'))"
 ```
 
-运行时离线取音，任务结束释放模型。检测到三角洲等游戏进程或生产 ASR 锁时会拒绝启动或中止校对。启动时 CUDA 不可用或空闲显存不足 5 GiB 也会跳过，需要空闲时手动重试。
+运行时离线取音，任务结束释放模型。Qwen 校对可与后台转写同时运行，生产 ASR 锁不会阻止启动或中止校对。检测到三角洲等游戏进程时仍会拒绝启动或中止校对。启动时 CUDA 不可用或空闲显存不足 5 GiB 也会跳过，需要空闲时手动重试。
 
 ## 字幕处理历史
 

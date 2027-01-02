@@ -61,7 +61,7 @@ export async function runPeerCuration(input: {
         },
         support: video => input.support ? supportPeer(video, input.settings, api, input.statePath)
             : Promise.resolve({ status: 'disabled', reason: '仅规划或只读核查，没有执行互动' })
-    }, { boundaryAssessment: input.boundaryAssessment, skipEditorialAssessment: input.skipEditorialAssessment, searchQueries: input.searchQueries, previousPeers: input.previousPeers,
+    }, { streamerRegistry: input.streamerRegistry, boundaryAssessment: input.boundaryAssessment, skipEditorialAssessment: input.skipEditorialAssessment, searchQueries: input.searchQueries, previousPeers: input.previousPeers,
         searchPlan: input.searchPlan || (input.searchQueries ? undefined : (candidate, modelQueries, limit) =>
             buildCoverageSearchPlan(candidate, modelQueries, limit, coverageSettings(input.settings).maxSearchResults, input.streamerRegistry)),
         rerankPeers: input.rerankPeers ? async (candidate: CoverageCandidate, peers: PeerVideo[]) => {

@@ -17,6 +17,9 @@ function wrap(text: string, capacity: number, allowSplit: boolean) {
         let n = 1;
         while (n < chars.length && units(chars.slice(0, n).join('')) < target
             && units(chars.slice(0, n + 1).join('')) <= capacity) n++;
+        // Prefer the nearby phrase boundary when one more character fits.
+        if (chars[n + 1] === ' ' && units(chars.slice(0, n + 1).join('')) <= capacity
+            && units(chars.slice(n + 1).join('')) <= capacity) n++;
         if (n < chars.length && /[，。？！、：,.?!]/u.test(chars[n])) {
             if (units(chars.slice(0, n + 1).join('')) <= capacity) n++;
             else if (n > 1) n--;

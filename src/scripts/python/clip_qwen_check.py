@@ -8,15 +8,12 @@ import sys
 import threading
 import time
 
-ROOT = Path(__file__).resolve().parents[3]
 CACHE = Path.home() / '.cache'
 GAMES = ('deltaforce', 'dfgame-win64', 'htgame', 'endfield')
 
 
-def busy():
+def game_running():
     import psutil
-    if (ROOT / 'src/scripts/.whisper_lock').exists():
-        return True
     for proc in psutil.process_iter(['name']):
         name = (proc.info['name'] or '').lower()
         if name.startswith(GAMES) or name.endswith(('-win64-shipping.exe', '-win64-shippingclient.exe')):
@@ -27,7 +24,7 @@ def busy():
 def watch():
     while True:
         time.sleep(1)
-        if busy():
+        if game_running():
             os._exit(75)
 
 
@@ -41,7 +38,7 @@ def check(request):
     import psutil
     if os.name == 'nt':
         psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
-    if busy():
+    if game_running():
         sys.exit(75)
     threading.Thread(target=watch, daemon=True).start()
     model = CACHE / 'modelscope/hub/models/Qwen/Qwen3-ASR-0___6B'

@@ -13,7 +13,7 @@ export function qwenRunner(root: string, ffmpeg: () => string) {
       { cwd: root, windowsHide: true, timeout: 360000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8' },
       (err, stdout) => {
         if (err) {
-          const message = err.code === 75 ? '游戏、转写正在运行或显存不足，请空闲时重试'
+          const message = err.code === 75 ? '检测到游戏、CUDA 不可用或空闲显存不足 5 GiB，请检查后重试'
             : err.code === 76 ? '本机未安装 Qwen3-ASR 0.6B 或独立依赖'
               : err.code === 77 ? '音频比字幕短，请检查时间范围' : 'Qwen 校对失败，请检查音频、CUDA 和本地模型';
           reject(new Error(message)); return;

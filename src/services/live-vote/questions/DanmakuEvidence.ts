@@ -35,12 +35,13 @@ export function hasDanmakuText(content: string, matches: (text: string) => numbe
   return false;
 }
 
-/** Literal d/SC records only; recorder markup and external entity declarations are never executed. */
-export function parseDanmaku(content: string, botUid?: string): DanmakuCue[] {
+/** A single pass lets large audience counts yield without retaining every message. */
+export function* danmakuCues(content: string, botUid?: string, expectedRoom?: string): Generator<DanmakuCue> {
   const info = /<BililiveRecorderRecordInfo\b([^<>]*)\/?\s*>/u.exec(content)?.[1];
+  const room = info && attribute(info, 'roomid');
+  if (expectedRoom && room && room !== expectedRoom) throw new Error('Unexpected recording room');
   const start = info && attribute(info, 'start_time');
   const startedAt = start && /(?:Z|[+-]\d{2}:\d{2})$/u.test(start) ? Date.parse(decode(start)) : NaN;
-  const result: DanmakuCue[] = [];
   for (const match of content.matchAll(/<(d|sc)\s+([^<>]*)>([^<]*)<\/\1>/gu)) {
     const fields = attribute(match[2], 'p')?.split(',');
     const offset = match[1] === 'sc' ? attribute(match[2], 'ts') : fields?.[0];
@@ -53,9 +54,13 @@ export function parseDanmaku(content: string, botUid?: string): DanmakuCue[] {
     const epoch = Number(fields?.[4]);
     const messageTime = match[1] === 'd' ? beijingTime(epoch >= 1e9 && epoch < 1e11 ? epoch * 1000 : epoch) : undefined;
     const sentAt = messageTime || beijingTime(startedAt + seconds * 1000);
-    result.push({ seconds, text, messageType: match[1] === 'sc' ? 'superchat' : 'danmaku',
+    yield { seconds, text, messageType: match[1] === 'sc' ? 'superchat' : 'danmaku',
       ...(senderName ? { senderName } : {}), ...(uid && /^[1-9]\d*$/u.test(uid) ? { senderUid: uid } : {}),
-      ...(sentAt ? { sentAt, sentAtBasis: messageTime ? 'message' : 'recording_start' } : {}) });
+      ...(sentAt ? { sentAt, sentAtBasis: messageTime ? 'message' : 'recording_start' } : {}) };
   }
-  return result;
+}
+
+/** Literal d/SC records only; recorder markup and external entity declarations are never executed. */
+export function parseDanmaku(content: string, botUid?: string): DanmakuCue[] {
+  return [...danmakuCues(content, botUid)];
 }

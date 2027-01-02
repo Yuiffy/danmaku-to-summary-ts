@@ -237,7 +237,7 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
       title: String(detail.title || record.title || ''), cues };
     const sourceSrtSha256 = createHash('sha256').update(bytes).digest('hex');
     const previous = previousLeads(candidate, sourceSrtSha256, [metadata.curation, this.clips.preUploadPeerCoverage(id)]);
-    const policyVersion = 'pre-upload-peer-v4';
+    const policyVersion = 'pre-upload-peer-v5';
     const key = digest(JSON.stringify({ policyVersion, id, source, sourceSrtSha256,
       sourceWindow: window, roomId: candidate.roomId, host: candidate.host,
       title: candidate.title, description: String(detail.description || '').slice(0, 1000),
@@ -348,7 +348,7 @@ export class AdminPreUploadPeerCoverage implements PreUploadPeerCoverageGate {
       return clone(refreshed.searchIndex.results) as any;
     } };
     const decisions = await runPeerCuration({ candidates: [candidate], checkpoint, settings: { ...policy, maxSearchQueries: Math.min(policy.maxSearchQueries, MAX_SEARCHES_PER_CHECK) },
-      previousPeers: () => previous,
+      streamerRegistry: config?.ai?.streamerRegistry, previousPeers: () => previous,
       cookie, evidencePath, statePath: this.supportPath, support: true, skipEditorialAssessment: true,
       searchQueries: () => [query], searchPlan: () => [{ query, limit: 20, order: 'pubdate', page: 1 }], rerankPeers: true },
       async (phase, prompt) => { update({ phase: `${label}同题核查 · ${phase}` }); return this.request(prompt); }, limitedApi);

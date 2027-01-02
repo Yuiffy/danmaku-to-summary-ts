@@ -10,6 +10,8 @@ export interface AgentMessage {
 export interface AgentCompletionRequest {
   messages: AgentMessage[];
   toolChoice: 'required' | 'auto' | 'none';
+  /** The live-only audience tool is bound to one question and one Beijing date. */
+  debutDate?: string;
   phase?: 'plan' | 'review';
 }
 export type AgentComplete = (request: AgentCompletionRequest, signal: AbortSignal) => Promise<Omit<AgentMessage, 'role'>>;

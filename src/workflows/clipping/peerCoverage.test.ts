@@ -1,4 +1,4 @@
-import { confirmedCoverage, CoverageCandidate, CoverageIO, curateCandidates, PeerVideo } from './peerCoverage';
+import { confirmedCoverage, CoverageCandidate, CoverageIO, curateCandidates, PeerVideo, relevanceRerankPrompt } from './peerCoverage';
 
 const candidate: CoverageCandidate = { id: '1', roomId: '25788785', host: '岁己', source: 'source.mp4', start: 10, end: 50,
     title: '晕车的故事', cues: [
@@ -205,4 +205,11 @@ test('a failed evidence write stops support, even after a confirmed comparison',
     io.save.mockRejectedValue(new Error('disk unavailable'));
     await expect(curateCandidates([candidate], {}, io)).rejects.toThrow(/disk unavailable/);
     expect(io.support).not.toHaveBeenCalled();
+});
+
+test('reranking retains event text without profile and room directories, including truncated search links', () => {
+    const description = '小推车上认出了cos\n【栞栞的空间】https://space.bilibi\n米汀 https://live.bilibili.com/31368705';
+    const prompt = relevanceRerankPrompt(candidate, [{ ...peer, description }]);
+    expect(prompt).toContain('"description":"小推车上认出了cos"');
+    expect(prompt).not.toContain('米汀');
 });

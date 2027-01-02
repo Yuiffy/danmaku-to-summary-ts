@@ -4,6 +4,7 @@ import { getLogger } from '../../../../core/logging/LogManager';
 import { IDelayedReplyService } from '../../../bilibili/interfaces/IDelayedReplyService';
 import { LiveContentSummaryDeliveryMode } from '../../../bilibili/interfaces/types';
 import { LiveSessionManager } from '../../LiveSessionManager';
+import { BilibiliConfigHelper } from '../../../bilibili/BilibiliConfigHelper';
 
 const DELAYED_REPLY_READY_SENTINEL = '[[DELAYED_REPLY_READY]]';
 
@@ -61,6 +62,12 @@ export class MikufansDelayedReplyCoordinator {
     }
 
     try {
+      // 只对启用了延迟回复（或命中已批准的录制事件）的房间做文件等待/触发，
+      // 未开启配置的房间不生成文件也不告警（谁开着谁管着）。
+      if (!BilibiliConfigHelper.getDelayedReplySettings(roomId)) {
+        this.logger.info(`ℹ️  房间 ${roomId} 未启用延迟回复，跳过晚安文件等待与告警`);
+        return;
+      }
       const dir = path.dirname(videoPath);
       const baseName = path.basename(videoPath, path.extname(videoPath));
       const goodnightTextPath = path.join(dir, `${baseName}_晚安回复.md`);
@@ -255,6 +262,10 @@ export class MikufansDelayedReplyCoordinator {
 
   private scheduleFileRetry(params: DelayedReplyTriggerParams): void {
     if (!this.delayedReplyService) {
+      return;
+    }
+    if (!BilibiliConfigHelper.getDelayedReplySettings(params.roomId)) {
+      this.logger.info(`ℹ️  房间 ${params.roomId} 未启用延迟回复，不调度晚安文件等待`);
       return;
     }
     const key = `${params.roomId}:${path.normalize(params.goodnightTextPath)}`;
