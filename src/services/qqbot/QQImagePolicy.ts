@@ -22,18 +22,38 @@ export interface QQImageCharacter {
   baseCharacter?: string; skin?: string;
 }
 
+class UnknownImageCharacter extends Error {}
+
 /** Exact catalogue names take precedence over registered aliases; never guess partial or ambiguous names. */
 export function qqResolveImageCharacter(name: string, characters: readonly QQImageCharacter[]): QQImageCharacter {
   const normalize = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase();
   const key = typeof name === 'string' ? normalize(name) : '';
   const canonical = characters.filter(item => normalize(item.name) === key);
   const candidates = canonical.length ? canonical : characters.filter(item => item.aliases.some(alias => normalize(alias) === key));
-  if (!key || !candidates.length) throw new Error('角色素材未知，请先查询素材。');
+  if (!key || !candidates.length) throw new UnknownImageCharacter('角色素材未知，请先查询素材。');
   if (candidates.length !== 1) throw new Error('角色素材名称有歧义，请查询后选择完整素材名。');
   return candidates[0];
 }
 export interface QQImageResult { file: string; model: string; sha256: string; prompt: string; sourceHashes?: string[]; format?: QQImageFormat; collageNotice?: string; reference?: true; clipAsset?: { buffer: Buffer; sound: boolean } }
 export interface QQImageCommand { mode: 'create' | 'edit'; instruction: string; characters: string[] }
+// Only resolved names may become file references. The original user text remains in the render prompt.
+export function qqImageToolCharacters(text: string, command: QQImageCommand, catalogue: readonly QQImageCharacter[]): QQImageCommand {
+  const positions = command.mode === 'edit' && /^左中右(?:分别)?(?:变成?|换成)\s*([\p{L}\p{N}·]{1,80})[\s、,，]+([\p{L}\p{N}·]{1,80})[\s、,，]+([\p{L}\p{N}·]{1,80})[。！!]?$/u.exec(text.trim());
+  const names = positions ? positions.slice(1) : command.characters;
+  const references = new Set<string>(), unknown = new Set<string>();
+  for (const name of names) {
+    try { references.add(qqResolveImageCharacter(name, catalogue).name); }
+    catch (error) {
+      if (!(error instanceof UnknownImageCharacter) || !/^[\p{L}\p{N}·]{2,80}$/u.test(name) || !text.includes(name)) throw error;
+      unknown.add(name);
+    }
+  }
+  const mapping = positions ? `左边换成${names[0]}，中间换成${names[1]}，右边换成${names[2]}。保留原图构图和人物位置。` : command.instruction;
+  const note = unknown.size ? `${[...unknown].join('、')}没有已核实的角色参考，按用户原文尽力绘制，不套用其他角色的参考图。` : '';
+  const instruction = mapping.length + note.length <= 1500 ? mapping + note : mapping;
+  return { ...command, characters: [...references], instruction };
+}
+
 export interface QQImageToolResult { status: 'generated' | 'pending' | 'blocked' | 'failed'; message: string; queued?: boolean; background?: boolean; collageNotice?: string; duplicate?: QQImageResult }
 export interface QQImageDelivery { text: string; image?: QQImageResult }
 export type QQExecuteImage = (command: QQImageCommand) => Promise<QQImageToolResult>;

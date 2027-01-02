@@ -462,3 +462,37 @@ test('the agent can generate the reported new drawing without a confirmation rou
   expect(instructions).toContain('无需固定确认口令或重复确认');
   expect(instructions).not.toContain('新图需用户正文以');
 });
+
+test.each(['雨纪', '雨纪AmeKi', ''])('explicit left, middle and right survive an unavailable catalogue reference (%s)', async unknown => {
+  const characters = [{ name: '四时小路Komichi', aliases: ['四时小路'] }, { name: '花礼Harei', aliases: ['花礼'] }]
+    .map(item => ({ ...item, description: item.name, referenceImage: 'public/reference_images/' + item.name + '.png' }));
+  const options = { ...config, characters };
+  const request = qqRequest({ ...inbound, content: '左中右变 花礼 雨纪 四时小路' }, at)!;
+  request.mediaIntent = 'image_edit';
+  const render = jest.fn(async (selected) => {
+    const queued = qqImageQueuedInput(request, selected, ['a'.repeat(64)]);
+    expect(validQQImageQueuedInput(queued, request.key, request.user)).toBe(true);
+    const plan = qqImageCommandPlan(queued.request, queued.command, options, 1);
+    expect(plan.references).toEqual(characters.map(item => item.referenceImage));
+    expect(plan.prompt).toContain('左边换成花礼，中间换成雨纪，右边换成四时小路');
+    expect(plan.prompt).toContain('雨纪没有已核实的角色参考');
+    return { status: 'pending' as const, message: '已提交。' };
+  });
+  const generate = createQQImageTools(request, options, async () => [png], render).tools.find(item => item.name === 'generate_image')!;
+  await expect(generate.execute({ mode: 'edit', instruction: request.text, characters: ['花礼', ...(unknown ? [unknown] : []), '四时小路'] }))
+    .resolves.toMatchObject({ status: 'pending' });
+  expect(render).toHaveBeenCalledTimes(1);
+});
+
+test('a user-named unknown remains text only while a shared alias still blocks admission', async () => {
+  const characters = ['甲', '乙'].map(name => ({ name, aliases: ['共同别名'], description: name, referenceImage: 'public/reference_images/' + name + '.png' }));
+  const render = jest.fn(async () => ({ status: 'pending' as const, message: '已提交。' }));
+  for (const name of ['共同别名', '雨纪']) {
+    const request = qqRequest({ ...inbound, content: '变' + name }, at)!;
+    const generate = createQQImageTools(request, { ...config, characters }, async () => [png], render).tools.find(item => item.name === 'generate_image')!;
+    expect(await generate.execute({ mode: 'edit', instruction: request.text, characters: [name] }))
+      .toMatchObject({ status: name === '雨纪' ? 'pending' : 'blocked' });
+  }
+  expect(render).toHaveBeenCalledTimes(1);
+  expect(render).toHaveBeenCalledWith(expect.objectContaining({ characters: [], instruction: expect.stringContaining('雨纪没有已核实') }));
+});
