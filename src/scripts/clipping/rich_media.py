@@ -107,6 +107,18 @@ def audio_spans(file, spans):
             yield data
 
 
+def lossless_video(out, fps, codecs, width=1920, height=1080):
+    """Lossless YUV staging only. The delivery encoder is chosen separately."""
+    codec = 'libx264' if 'libx264' in codecs else 'ffv1'
+    video = out.add_stream(codec, rate=fps)
+    video.width, video.height, video.pix_fmt = width, height, 'yuv420p'
+    video.thread_count = 2
+    if codec == 'libx264':
+        # QP 0 is lossless in x264. Avoid B-frame delay in the interleaved PCM plate.
+        video.options = {'qp': '0', 'preset': 'ultrafast', 'tune': 'zerolatency'}
+    return video
+
+
 def conform(job):
     """A short lossless staging stream. Round cumulative frames, never each cut independently."""
     import av
@@ -135,9 +147,7 @@ def conform(job):
         sv = src.streams.video[0]
         origin = start_seconds(src)
         sv.thread_count = 2
-        video = out.add_stream('ffv1', rate=fps)
-        video.width, video.height, video.pix_fmt = 1920, 1080, 'yuv420p'
-        video.thread_count = 2
+        video = lossless_video(out, fps, av.codecs_available)
         voice = out.add_stream('pcm_f32le', rate=RATE)
         voice.layout = 'stereo'
         audio_cursor = 0

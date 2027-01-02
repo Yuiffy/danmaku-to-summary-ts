@@ -1,3 +1,4 @@
+import { publishDelivery } from './AdminPrecisionPublish';
 import { AdminJob } from '../../core/admin/contracts';
 import { AdminClipStore } from './AdminClipStore';
 import { AdminJobs, CommandRunner } from './AdminJobs';
@@ -13,6 +14,10 @@ export class AdminFeedback {
   constructor(private readonly clips: AdminClipStore, private readonly jobs: AdminJobs,
     private readonly run: CommandRunner, private readonly plan: FeedbackPlanner, private readonly agent?: FeedbackAgentRunner,
     private readonly directFeedback = true, private readonly peerCoverageGate?: PreUploadPeerCoverageGate) {}
+
+  publishPrecision(id: string, body: unknown): AdminJob {
+    return publishDelivery(this.clips, this.jobs, this.run, this.peerCoverageGate, id, body);
+  }
 
   submitPrecision(id: string, body: any): AdminJob {
     const command = clipCommand(id, body);

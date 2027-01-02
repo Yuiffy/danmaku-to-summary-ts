@@ -71,6 +71,23 @@ export interface PrecisionState {
   sourceWindow?: { start: number; end: number };
   mark: { key: string; note: string; markedAt: string; stale: boolean } | null;
   preview?: { key: string; completedAt: string; available: boolean; stale: boolean };
+  delivery?: PrecisionDelivery;
+  deliveryIssue?: string;
+  publicationJob?: Pick<AdminJob, 'id' | 'status' | 'phase' | 'updatedAt'> & { failure?: string };
+}
+/** Paths never leave the operator service. The stamp binds the reviewed copy and files. */
+export interface PrecisionDelivery {
+  stamp: string;
+  title: string;
+  description: string;
+  coverText: string;
+  tags: string[];
+  duration: number;
+  subtitles: string;
+  registeredId?: number;
+  status?: string;
+  blocked?: string;
+  peerCoverage?: ClipDetail['evidence']['preUploadPeerCoverage'];
 }
 export interface PrecisionHandoff extends PrecisionState {
   id: number;

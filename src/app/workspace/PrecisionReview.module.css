@@ -1,0 +1,33 @@
+.meta, .switcher, .submit, .result {
+  display: flex;
+  gap: 8px 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.meta strong, .result a, .switcher a, .action a { color: var(--accent); }
+.switcher, .submit { justify-content: space-between; }
+.switcher { margin: 14px 0 9px; }
+.switcher button { transition: color .16s, background-color .16s; }
+.comparison { padding-block: 12px; font-size: 12px; color: var(--muted); }
+.copy {
+  display: grid;
+  grid-template-columns: minmax(120px, 37%) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  padding-block: 16px;
+}
+.copy img { height: auto; width: 100%; border-radius: 5px; }
+.copy p { white-space: pre-line; overflow-wrap: anywhere; font-size: 13px; line-height: 1.65; }
+.copy p + p { margin-top: 7px; font-size: 12px; }
+.result { margin-block: 10px; overflow-wrap: anywhere; }
+.action { border-block: 1px solid var(--line); padding-block: 12px; }
+.action label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.action input[type=checkbox] { width: auto; }
+.submit select { width: auto; min-width: 120px; }
+@media (max-width: 560px) {
+  .copy { grid-template-columns: 1fr; }
+  .copy img { max-width: 260px; }
+  .submit button { flex-grow: 1; }
+}

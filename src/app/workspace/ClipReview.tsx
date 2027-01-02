@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
+import { PrecisionReview } from './PrecisionReview';
 import { QwenCheck } from './QwenCheck';
 import { AdminJob, ClipDetail } from '../../core/admin/contracts';
 import { api, statusText, useResource } from './client';
@@ -65,11 +66,11 @@ export function ClipReview({ onJobs }: { onJobs: () => void }) {
           : currentFeedbackStatus === 'cancelled' ? '反馈已撤回' : currentFeedbackStatus === 'queued' ? '反馈排队中' : active ? '已提交反馈，正在处理' : currentFeedbackStatus === 'failed' ? '反馈处理失败' : currentFeedbackStatus === 'interrupted' ? '处理已中断'
           : statusText(clip.status);
         return <button key={clip.id} className={selected === clip.id ? 'selected' : ''} onClick={() => setSelected(clip.id)}>
-        <div className="clip-row-meta"><span className="mono">#{clip.id}</span><PrecisionBadge clip={clip} /><span className={`status status-${active ? 'queued' : currentFeedbackStatus === 'failed' || currentFeedbackStatus === 'interrupted' ? currentFeedbackStatus : clip.status}`}>{label}</span></div>
+        <div className="clip-row-meta"><span className="mono">#{clip.id}</span><PrecisionBadge clip={clip} /><span className={`status status-${active ? 'queued' : currentFeedbackStatus === 'failed' || currentFeedbackStatus === 'interrupted' ? currentFeedbackStatus : clip.status}`}>{clip.precisionPreview ? '原片 · ' : ''}{label}</span></div>
         <strong>{clip.reviewTitle || clip.title || '未命名视频'}</strong><small>{clip.streamerName || clip.roomId || '房间未标记'} <span>·</span> {clip.start && `源 ${clip.start} · `}{clip.duration || '时长待确认'}</small>
         {clip.subtitleExcerpt && <span className="subtitle-excerpt">字幕：{clip.subtitleExcerpt}</span>}
         {clip.keywordTriggerSummary && <span className="issue-preview keyword-summary">关键词触发 · {clip.keywordTriggerSummary}</span>}
-        {active ? <span className="issue-preview">{job?.phase || '等待后台处理，可以继续审核其他切片'}</span> : clip.issues.length > 0 && <span className="issue-preview">{clipIssuePreview(clip.issues)}</span>}
+        {active ? <span className="issue-preview">{job?.phase || '等待后台处理，可以继续审核其他切片'}</span> : !clip.precisionPreview && clip.issues.length > 0 && <span className="issue-preview">{clipIssuePreview(clip.issues)}</span>}
       </button>; })}</div>}
       <div className="pagination"><button disabled={page <= 1} onClick={() => setPage(value => value - 1)}>上一页</button><span>{page} / {Math.max(1, Math.ceil((list.data?.total || 0) / 40))}</span><button disabled={page * 40 >= (list.data?.total || 0)} onClick={() => setPage(value => value + 1)}>下一页</button></div>
     </section><section className="review-inspector">{selected ? <ClipInspector key={selected} id={selected} refreshList={refreshList} onJobs={onJobs} currentFeedback={feedbackJobs[selected]} onFeedback={updateFeedback} /> : <div className="review-empty"><span>▷</span><h2>选择一个视频开始审核</h2><p>预览画面、核对字幕与文案，再决定制作或投稿。</p></div>}</section></div>
@@ -242,6 +243,12 @@ function ClipInspector({ id, onJobs, currentFeedback, onFeedback, refreshList }:
     setCue(row.id);
     setFrom(row.text);
   };
+  if (detail?.precision?.preview) {
+    const state = detail.precision;
+    return <PrecisionReview key={[state.preview?.key, state.delivery?.stamp, detail.revision].join(':')}
+      detail={detail} edit={edit} processing={processing} onJobs={onJobs}
+      error={resource.error} refresh={resource.refresh} refreshList={refreshList} />;
+  }
   return <>
     <div className="inspector-heading"><span className="mono">#{id}</span><button onClick={resource.refresh} disabled={processing}>刷新审核内容</button></div>
     {resource.loading && !detail && <div className="empty">读取审核内容…</div>}

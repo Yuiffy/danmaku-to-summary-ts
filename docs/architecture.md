@@ -258,6 +258,10 @@ revisions, media roots, command authorization and startup/validation contracts.
 `AdminPrecisionLinks` projects those links and exact delivered media matches onto the original clip
 summary from the current registry snapshot. Only the edit's own upload receipt supplies its BV.
 The projection never changes the original review revision or writes to the publication registry.
+`AdminPrecisionDelivery` binds the selected local master to its source ID, export checksums and public copy.
+On explicit approval `AdminPrecisionPublish` runs one serialized admin job. It resolves or registers
+the separate master through `registerEdit`, then uses the regular review session and peer gate for that ID.
+Previewing an original or an edit has no publication effect.
 
 Viewing public aliases are pure policy in `workflows/clipping/watchPublicNames`;
 the presentation facade binds each alias to the evidenced internal identity and

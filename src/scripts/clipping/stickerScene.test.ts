@@ -75,6 +75,16 @@ test('quote bubble enters with one audible drop, respecting a silent profile, a 
     expect(() => assertRenderPlan(plan, 10, settings, assets)).toThrow(/matching entrance/);
 });
 
+test.each([['直播间就18个人？', '18'], ['chrome是市占率最高', 'chrome'], ['现在是9:9平局', '9:9']])(
+    'quote keeps a short number or word together in %s', (text, token) => {
+        for (const width of [1280, 1920]) {
+            const card = bubbleGeometry({ text, side: 'right', y: .18, size: 1.06 }, width, width * 9 / 16);
+            expect(card.lines.join('')).toBe(text);
+            expect(card.lines.some((line: string) => line.includes(token))).toBe(true);
+            expect(card.w).toBeLessThanOrEqual(width * .32);
+        }
+    });
+
 test('quote, dot and tail share a safe envelope and the quote cannot inject ASS', () => {
     const d = { text: '那你没有帮他删掉吗', style: 'bubble', y: .45, side: 'left' };
     const b = bubbleGeometry(d, 1920, 1080);

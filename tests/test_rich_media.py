@@ -1,4 +1,6 @@
 import importlib.util
+from fractions import Fraction
+from io import BytesIO
 import unittest
 from types import SimpleNamespace
 
@@ -18,6 +20,12 @@ class FakeReader:
 
 
 class ClockTests(unittest.TestCase):
+    def test_review_reuses_first_and_last_frames_and_both_sides_of_every_join(self):
+        cuts = rich_verify.review_cuts(3, [{'at': 0}, {'at': 1.333}, {'at': 2.125}])
+        self.assertEqual([label for label, _ in cuts], ['opening', 'out 1', 'in 2', 'out 2', 'in 3', 'tail'])
+        self.assertEqual([round(t, 3) for _, t in cuts], [.05, 1.283, 1.383, 2.075, 2.175, 2.95])
+        self.assertEqual(len(rich_verify.review_cuts(.7, [{'at': 0}])), 2)
+
     def test_packet_origin_and_nearest_frame(self):
         result = list(rich_media.video_frames(FakeReader(), [0, .015, .032, .034]))
         self.assertEqual([round(t, 3) for _, t in result], [0, .017, .033, .033])
@@ -25,6 +33,36 @@ class ClockTests(unittest.TestCase):
     def test_no_silent_cloning_across_source_gaps(self):
         with self.assertRaisesRegex(ValueError, '时间跳变'):
             list(rich_media.video_frames(FakeReader(), [.083]))
+
+
+@unittest.skipUnless(importlib.util.find_spec('av') and importlib.util.find_spec('numpy'),
+                     'rich-edit video extras not installed')
+class LosslessPlateTests(unittest.TestCase):
+    def test_intermediate_preserves_every_plane_and_frame_time(self):
+        import av
+        import numpy as np
+        rng = np.random.default_rng(5)
+        # Include repeated frames, fine detail and non-macroblock-aligned height.
+        images = [rng.integers(0, 256, size=(108, 128), dtype=np.uint8) for _ in range(7)]
+        images.insert(2, images[1])
+        for codecs in [set(), av.codecs_available]:
+            with self.subTest(x264='libx264' in codecs):
+                data = BytesIO()
+                with av.open(data, 'w', format='matroska') as out:
+                    track = rich_media.lossless_video(out, 60, codecs, 128, 72)
+                    self.assertEqual(track.codec_context.name, 'libx264' if 'libx264' in codecs else 'ffv1')
+                    for n, pixels in enumerate(images):
+                        v = av.VideoFrame.from_ndarray(pixels, format='yuv420p')
+                        v.time_base, v.pts = Fraction(1, 60), n
+                        out.mux(track.encode(v))
+                    out.mux(track.encode(None))
+                data.seek(0)
+                with av.open(data) as src:
+                    decoded = list(src.decode(video=0))
+                    self.assertEqual(len(decoded), len(images))
+                    for n, frame in enumerate(decoded):
+                        self.assertLessEqual(abs(frame.time-n/60), .00051)
+                        np.testing.assert_array_equal(frame.to_ndarray(format='yuv420p'), images[n])
 
 
 @unittest.skipUnless(importlib.util.find_spec('scipy') and importlib.util.find_spec('numpy'),

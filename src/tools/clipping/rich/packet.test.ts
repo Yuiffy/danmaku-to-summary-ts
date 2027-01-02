@@ -61,6 +61,37 @@ test('read-only CLI refuses implicit selection, duplicate arguments, publish fla
   );
 });
 
+test('expand one verified context without changing the original window, recheck on every open', async () => {
+  const { io, e } = inputs();
+  const padding = { before: 180, after: 90 };
+  for (const args of [
+    ['--snapshot', 'marks.json', '--before', '90'],
+    ['--id', '7', '--before', '29'],
+    ['--id', '7', '--after', '-5'],
+    ['--id', '7', '--after', '60.5']
+  ]) {
+    await expect(command(['prepare', ...args, '--out', file])).rejects.toThrow();
+  }
+  expect(fs.existsSync(file)).toBe(false);
+  const row = { id: 7, ready: true, key, padding };
+  expect(selectTickets({ items: [row], total: 1, uploadAuthorized: false })[0].padding).toBeUndefined();
+  await prepare([row], file, io);
+  const task = path.join(file, '7');
+  const reopened = await openTask(task, io);
+  expect(io.evidence).toHaveBeenLastCalledWith(7, padding);
+  expect(reopened.summary).toMatchObject({ window: e.sourceWindow, padding });
+  const cut = { clipId: 7, keep: [[1, 3], [41, 42], [130, 131]] as [number, number][] };
+  expect(() => timeline(e, cut)).toThrow('取证范围');
+  expect(timeline(reopened.e, cut).spans).toHaveLength(3);
+  expect(() => timeline(reopened.e, { clipId: 7, keep: [[1, 3]] })).toThrow('原题材');
+  expect(() => timeline(reopened.e, { clipId: 7, keep: [[41, 42], [140, 141]] })).toThrow('取证范围');
+  const packet = path.join(task, 'packet.json');
+  const edited = JSON.parse(fs.readFileSync(packet, 'utf8'));
+  edited.padding.before++;
+  fs.writeFileSync(packet, JSON.stringify(edited));
+  await expect(openTask(task, io)).rejects.toThrow('发生变化');
+});
+
 test('batch isolates unavailable clips, re-opens the original mark, and never overwrites a packet', async () => {
   const { io, mark, e } = inputs();
   const out = await prepare(

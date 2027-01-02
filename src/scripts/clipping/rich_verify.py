@@ -117,13 +117,21 @@ def decode(file, duration, times, phone=False):
         return summary, pictures, pcm, audio.rate
 
 
+def review_cuts(duration, spans):
+    """Opening, both sides of each join and tail, on the delivered clock."""
+    marks = [('opening', min(.05, duration/2))]
+    for n, span in enumerate(spans[1:], 1):
+        marks.extend([(f'out {n}', span['at']-.05), (f'in {n+1}', span['at']+.05)])
+    return marks + [('tail', duration-.05)]
+
+
 def audit(job):
     import numpy as np
     from scipy.signal import resample_poly
     from rich_media import audio_spans, sheet
     duration, spans = job['duration'], job['spans']
-    times = sorted(set([min(.05,duration/2),duration-.05]+[f['at'] for f in job['frames']]+
-                       [s['at']+x for s in spans[1:] for x in (-.05,.05)]))
+    cuts = review_cuts(duration, spans)
+    times = sorted({t for _, t in cuts} | {f['at'] for f in job['frames']})
     hi, frames, pcm, rate = decode(job['master'],duration,times)
     lo, phone, _, _ = decode(job['phone'],duration,times,True)
     if hi['audioSha256'] != lo['audioSha256']:
@@ -140,6 +148,9 @@ def audit(job):
     if job.get('sheet'):
         by_time = dict(zip(times,phone))
         sheet([(f"{f['id']}  {f['at']:.3f} s",by_time[f['at']]) for f in job['frames']], Path(job['sheet']))
+    if job.get('cutSheet'):
+        master_by_time = dict(zip(times, frames, strict=True))
+        sheet([(f'{label}  {t:.3f} s', master_by_time[t]) for label, t in cuts], Path(job['cutSheet']))
     return dict(duration=duration, fullDecode='passed', sourceWindows=windows, seams=seams,
                 seamsChecked=len(seams),seamsFlagged=sum(s['flagged'] for s in seams),issues=issues,
                 master=hi,phone=lo,visualSamples=len(times),maxPhoneMAE=max(errors),manualReview='pending')

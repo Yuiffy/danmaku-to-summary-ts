@@ -27,7 +27,7 @@ async function forwardAdmin(request: NextRequest): Promise<Response> {
   const qqChat = endpoint === '/qq-chat';
   const qqKnowledge = /^\/qq-knowledge(?:\/[a-z0-9][a-z0-9._-]{1,100})?$/u.test(endpoint);
   const precisionMark = /^\/clips\/[1-9]\d{0,8}\/precision-mark$/u.test(endpoint);
-  const precisionPreview = /^\/clips\/[1-9]\d{0,8}\/assets\/precision-preview$/u.test(endpoint);
+  const precisionPreview = /^\/clips\/[1-9]\d{0,8}\/assets\/precision-(?:preview|cover)$/u.test(endpoint);
   if (precisionPreview && !['GET', 'HEAD'].includes(request.method)) return NextResponse.json({ error: '精切样片仅可预览' }, { status: 405 });
   if (precisionMark && request.method !== 'PUT') return NextResponse.json({ error: '精切标记仅支持 PUT' }, { status: 405 });
   if (!allowed.test(endpoint) && endpoint !== '/queues/clips' && endpoint !== '/bilibili/login' && endpoint !== '/comment-replies' && endpoint !== '/comment-feedback' && endpoint !== '/qq-records' && !qqImage && !qqChat && !qqKnowledge && !campaignCandidate && !clipPreview && !aiVideo && !precisionMark && !precisionPreview) return NextResponse.json({ error: '管理接口不存在' }, { status: 404 });

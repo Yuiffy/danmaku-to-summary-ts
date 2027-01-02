@@ -6,8 +6,10 @@ export const sides = ['left', 'center', 'right'] as const;
 const round = Math.round;
 const units = (s: string) => Array.from(s).reduce((n, c) => n + (/[ !.,:;ijlIt1]/.test(c) ? .5 : /[a-z0-9]/.test(c) ? .74 : 1), 0);
 
-function wrap(text: string, capacity: number) {
-    const chars = Array.from(text);
+function wrap(text: string, capacity: number, allowSplit: boolean) {
+    // Keep counts and handles intact. Try smaller type before breaking an oversized word.
+    const chars = (text.match(/[A-Za-z0-9]+(?:[.:][A-Za-z0-9]+)*|[\s\S]/gu) || [])
+        .flatMap(word => allowSplit && units(word) > capacity ? Array.from(word) : [word]);
     const lines: string[] = [];
     while (chars.length) {
         const total = units(chars.join(''));
@@ -15,8 +17,9 @@ function wrap(text: string, capacity: number) {
         let n = 1;
         while (n < chars.length && units(chars.slice(0, n).join('')) < target
             && units(chars.slice(0, n + 1).join('')) <= capacity) n++;
-        if (n < chars.length && n > 1 && /[，。？！、：,.?!]/u.test(chars[n])) {
-            n += units(chars.slice(0, n + 1).join('')) <= capacity ? 1 : -1;
+        if (n < chars.length && /[，。？！、：,.?!]/u.test(chars[n])) {
+            if (units(chars.slice(0, n + 1).join('')) <= capacity) n++;
+            else if (n > 1) n--;
         }
         lines.push(chars.splice(0, n).join(''));
     }
@@ -33,7 +36,7 @@ export function bubbleGeometry(quote: Quote, width: number, height: number) {
     // Long quotes grow vertically. A narrow side slot is for short reactions.
     const minSize = Math.max(1, round(height * .065));
     for (; size >= minSize; size--) {
-        const lines = wrap(text, Math.max(1, Math.floor((maxWidth / size - 1.78) / .99)));
+        const lines = wrap(text, Math.max(1, Math.floor((maxWidth / size - 1.78) / .99)), size === minSize);
         const w = round(size * (Math.max(...lines.map(units)) * .99 + 1.78));
         const h = round(size * (1.48 + (lines.length - 1) * 1.08));
         const tail = round(size * .32);

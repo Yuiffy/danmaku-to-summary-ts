@@ -3,6 +3,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import request from 'supertest';
 import { createAdminServer } from './AdminServer';
+import { AdminFeedback } from './AdminFeedback';
+import type { OperatorCommand } from './AdminCommandPolicy';
+import { digest } from './AdminFiles';
 import { AdminJobs } from './AdminJobs';
 import { AdminClipStore } from './AdminClipStore';
 import { AdminConfigStore } from './AdminConfigStore';
@@ -308,4 +311,131 @@ test('invalid mark files cannot be silently reset by a subsequent save', async (
   atomicJson(f.marks, { version: 999, marks: {} });
   await f.set(1, { marked: true, key: null, revision }).expect(503);
   expect(readJson(f.marks).version).toBe(999);
+});
+
+async function deliveredFixture(hold = false) {
+  const f = candidateFixture();
+  const hashes: Record<string, string> = {};
+  const put = (name: string, content: string) => { hashes[name] = digest(content); return f.put(name, content); };
+  put('edit.json', JSON.stringify({ ordinaryId: 1 }));
+  const edlPath = put('cut.edl.json', JSON.stringify({ source: f.source.mediaPath }));
+  put('cut.verification.json', JSON.stringify({ fullDecode: 'passed', issues: [], duration: 1.5 }));
+  const mediaPath = put('edit.mp4', 'full movie'), coverPath = put('edit.jpg', 'cover');
+  const srtPath = put('edit.srt', '1\n00:00:00,000 --> 00:00:01,500\n精切字幕\n');
+  const metadataPath = f.put('upload.json', '');
+  const copy = { title: '【小岁】新版标题', description: '新版说明', coverText: '新封面', tags: ['直播切片'] };
+  const data = { mode: 'local_review', roomId: '8', edlPath, source: f.source, copy, upload: { prefix: '【小岁】', roomId: '8' },
+    window: { start: 10.25, end: 14.25 }, output: { mediaPath, metadataPath, coverPath, srtPath, burnedSubtitles: true } };
+  atomicJson(metadataPath, data);
+  f.put('SHA256SUMS.txt', Object.entries(hashes).map(([name, hash]) => hash + '  ' + name).join('\n'));
+  const { mark } = await f.save(1);
+  await f.complete(mark.key, mediaPath).expect(200);
+  const detail = await f.detail(1), { delivery, preview } = detail.precision;
+  const body = { revision: detail.revision, key: preview.key, stamp: delivery.stamp, reviewed: true,
+    sourceKind: 'live_speech', publishApproved: true, action: 'precision-publish' };
+  const store = new AdminClipStore(root, () => [path.dirname(mediaPath)]);
+  const commands: OperatorCommand[] = [], onReview = jest.fn();
+  const run = async (c: OperatorCommand) => {
+    commands.push(c);
+    if (c.action === 'register-edit') {
+      atomicJson(metadataPath, { ...data, manualRevisionSource: { version: 1, kind: 'verified_editorial',
+        video: hashes['edit.mp4'], subtitles: hashes['edit.srt'], cover: hashes['edit.jpg'] } });
+      atomicJson(f.registry, { clips: { ...store.records(), 101: { ...copy, id: 101, status: 'review', roomId: '8',
+        metadataPath, mediaPath, srtPath, coverPath } } });
+    } else if (c.action === 'approve-review') {
+      const title = c.args[c.args.indexOf('--title') + 1];
+      const current = store.records();
+      current[101].title = title;
+      atomicJson(f.registry, { clips: current });
+      atomicJson(metadataPath, { ...readJson(metadataPath), copy: { ...copy, title } });
+      onReview();
+    }
+    return 0;
+  };
+  const jobs = new AdminJobs(path.join(root, 'job-receipts'), run);
+  const check = jest.fn(async () => ({ status: hold ? 'covered' as const : 'original' as const, reason: '模拟核查', cached: false }));
+  const feedback = new AdminFeedback(store, jobs, run, async () => { throw Error('must not replan'); }, undefined, true, { check });
+  const app = createAdminServer({ configs: new AdminConfigStore(root), jobs, clips: store, feedback }, token);
+  const post = (overrides = {}) => request(app).post('/clips/1/actions').set(auth).send({ ...body, ...overrides });
+  return { ...f, post, detail, data, jobs, commands, check, store, stamp: delivery.stamp, coverPath,
+    richMetadata: metadataPath, original: f.clip, onReview };
+}
+
+test('source-window review displays the delivered copy and only queues its registered HD edit', async () => {
+  const f = await deliveredFixture();
+  expect(f.detail.precision.delivery).toMatchObject({ ...f.data.copy, duration: 1.5, subtitles: expect.stringContaining('精切字幕') });
+  expect(JSON.stringify(f.detail.precision)).not.toContain(root);
+  await f.get('/clips/1/assets/precision-cover?v=' + f.stamp).expect(200);
+  await f.get('/clips/1/assets/precision-cover?v=stale').expect(409);
+  await f.get('/clips/1/assets/precision-preview?v=' + f.detail.precision.preview.key).set('Range', 'bytes=0-3').expect(206);
+  expect(f.commands).toHaveLength(0);
+  await f.post().expect(202);
+  await f.jobs.flush();
+  expect(f.jobs.latest('precision-publish', '1')).toMatchObject({ status: 'succeeded', plan: { clipId: '101' } });
+  expect(f.commands.map(c => [c.action, c.target])).toEqual([['register-edit', '1'], ['approve-review', '101'], ['enqueue', '101']]);
+  expect(f.commands[0].args.slice(-3)).toEqual(['--input', f.richMetadata, '--apply']);
+  expect(f.commands[1].args).toContain('新版标题');
+  expect(f.check).toHaveBeenCalledWith('101', expect.anything(), expect.anything(), expect.anything(), 'upload');
+  expect(f.store.record('1')).toEqual(f.original);
+  const clips = f.store.records();
+  clips[101].status = 'uploaded';
+  clips[101].uploadState = { bvid: 'BV1234567890', mediaPath: clips[101].mediaPath };
+  atomicJson(f.registry, { clips });
+  await f.post().expect(409);
+  expect(f.commands).toHaveLength(3);
+});
+
+test('approval cannot substitute the original, stale preview, arbitrary file, changed copy or cover', async () => {
+  const f = await deliveredFixture();
+  await f.action(1, 'feedback-publish').expect(409);
+  await f.action(1, 'enqueue').expect(409);
+  for (const extra of [{ publishApproved: false }, { reviewed: false }, { sourceKind: 'unknown' }, { media: f.mediaPath }]) {
+    await f.post(extra).expect(400);
+  }
+  for (const extra of [{ key: 'old' }, { revision: 'old' }, { stamp: 'old' }]) await f.post(extra).expect(409);
+  atomicJson(f.richMetadata, { ...f.data, copy: { ...f.data.copy, title: '被替换' } });
+  await f.post().expect(409);
+  atomicJson(f.richMetadata, f.data);
+  fs.writeFileSync(f.coverPath, 'other');
+  await f.post().expect(409);
+  expect(f.commands).toEqual([]);
+});
+
+test('changed mark or master aborts an original-ID handoff even after confirming', async () => {
+  const f = await deliveredFixture();
+  f.onReview.mockImplementation(() => fs.appendFileSync(f.data.output.mediaPath, 'changed'));
+  const { mark } = await f.save(1);
+  await f.post().expect(409);
+  await f.set(1, { marked: false, key: mark.key }).expect(200);
+  await f.post().expect(202);
+  await f.jobs.flush();
+  expect(f.jobs.latest('precision-publish', '1')?.status).toBe('failed');
+  expect(f.commands.map(c => c.action)).toEqual(['register-edit', 'approve-review']);
+});
+
+test('a peer hold pauses submission, retry reuses registration without falling back', async () => {
+  const f = await deliveredFixture(true);
+  await f.post().expect(202);
+  await f.jobs.flush();
+  expect(f.jobs.latest('precision-publish', '1')?.status).toBe('failed');
+  await f.post().expect(202);
+  await f.jobs.flush();
+  expect(f.check).toHaveBeenCalledTimes(2);
+  expect(f.commands.map(c => c.action)).toEqual(['register-edit', 'approve-review', 'approve-review']);
+});
+
+test('while a different admin job holds the serial worker, a double click cannot create two approvals', async () => {
+  const f = await deliveredFixture();
+  let release!: (code: number) => void;
+  const busy = new Promise<number>(resolve => { release = resolve; });
+  f.jobs.submitOperation('review-test', '42', {}, async () => busy);
+  try {
+    await f.post().expect(202);
+    await f.post().expect(409);
+    expect(f.commands).toHaveLength(0);
+    atomicJson(f.richMetadata, { ...f.data, copy: { ...f.data.copy, title: '等待期间被替换' } });
+  } finally { release(0); }
+  await f.jobs.flush();
+  expect(f.jobs.latest('precision-publish', '1')?.status).toBe('failed');
+  expect(f.commands).toHaveLength(0);
 });

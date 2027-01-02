@@ -48,6 +48,7 @@ test('maps director choices to the real preflight, large caption, coordinated so
   expect(c.story.shots[0]).toMatchObject({ quote: '真的？', soundAt: 0.1, framing: 'fill' });
   expect(c.story.shots[1].soundAt).toBe(2.52);
   expect(c.graphics).toContain('真的？');
+  expect(c.wrappedQuotes).toEqual([]);
   expect(c.subtitles).toContain('&H006668F4');
   expect(c.srt).toContain('00:00:02,120');
   expect(c.plan.timeline.duration).toBe(5);
@@ -64,6 +65,21 @@ test('maps director choices to the real preflight, large caption, coordinated so
   expect(() => checkStory(e, c.story, [])).toThrow();
   expect(() => checkStory(e, c.story, [{ ...sounds[0], start: 0.2 }, sounds[1]])).toThrow('音效');
   expect(() => checkStory({ ...e, audience: [] }, c.story, sounds)).toThrow('XML');
+});
+
+test('shows actual line breaks before rendering so a long reaction can move above the subject', () => {
+  const text = '9.99999分，花洒还没给我修';
+  const source = { ...e, audience: [{ ...e.audience[0], text }] };
+  const s = script();
+  const side = compile(source, s, {}, {});
+  expect(side.wrappedQuotes).toHaveLength(1);
+  const [{ moment, lines }] = side.wrappedQuotes;
+  expect(moment).toBe('M1');
+  expect(lines.length).toBeGreaterThan(1);
+  expect(lines.join('')).toBe(text);
+  expect(side.graphics).toContain(lines.join('\\N'));
+  s.shots[0].quote = { id: 'D5', side: 'center', y: 0.06, size: 0.95 };
+  expect(compile(source, s, {}, {}).wrappedQuotes).toEqual([]);
 });
 
 test('SC outside the source window requires an explicit editorial link', () => {

@@ -224,6 +224,7 @@ export function compile(e: Evidence, script: Script, assets: Catalog, config: ob
   if (plan.audioAdjustments?.length || plan.effects.length !== script.shots.length) {
     throw Error('预检删减了镜头或声音，请主动调整时长或落点 ' + JSON.stringify(plan.audioAdjustments));
   }
+  const wrappedQuotes: { moment: string; lines: string[] }[] = [];
   for (const [i, shot] of script.shots.entries()) {
     const fx = plan.effects[i];
     if (
@@ -233,6 +234,10 @@ export function compile(e: Evidence, script: Script, assets: Catalog, config: ob
         fx.danmaku?.text !== raw.effects[i].danmaku?.text)
     ) {
       throw Error(fx.id + ' 气泡原文或入场嘟声丢失');
+    }
+    if (shot.quote) {
+      const { lines } = bubbleGeometry(fx.danmaku, resolution.width, resolution.height);
+      if (lines.length > 1) wrappedQuotes.push({ moment: 'M' + (i + 1), lines });
     }
     const camera = shot.camera ? script.cameras![shot.camera] : null;
     if (camera?.push !== undefined) {
@@ -270,6 +275,6 @@ export function compile(e: Evidence, script: Script, assets: Catalog, config: ob
         ]
       : []
   );
-  return { map, plan, frames, quotes, cues, srt, subtitles, graphics, inputs, story: richStoryboard(plan) };
+  return { map, plan, frames, quotes, wrappedQuotes, cues, srt, subtitles, graphics, inputs, story: richStoryboard(plan) };
 }
 export type Compiled = ReturnType<typeof compile>;

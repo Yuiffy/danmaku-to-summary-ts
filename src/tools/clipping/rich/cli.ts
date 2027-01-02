@@ -1,7 +1,7 @@
 /** Offline Codex workbench. No publication/queue entry point or model provider. */
 import { parseArgs } from 'node:util';
 import { read, newFolder, put } from './files';
-import { openTask, prepare, selectTickets } from './packet';
+import { contextPadding, openTask, prepare, selectTickets } from './packet';
 import { project, timeline } from './timeline';
 import { inspectFrames } from './board';
 import { search } from './assets';
@@ -10,7 +10,7 @@ import { audit } from './audit';
 
 const usage = [
   'npm run --silent clips:rich -- <command> [options]',
-  'prepare (--id N [--key KEY] | --snapshot marks.json [--only N,N]) --out temp/<批次>',
+  'prepare (--id N [--key KEY] [--before 秒] [--after 秒] | --snapshot marks.json [--only N,N]) --out temp/<批次>',
   'open --task <任务目录>                                  复核当前标记和原片版本',
   'assets --query 关键词 --out temp/<新目录> [--manifest 文件]   仅本地，按关键词取前 20 项',
   'project --task 目录 --script 导演稿.json --out temp/<新目录>   将原片留段投到成片时轴',
@@ -23,7 +23,7 @@ const usage = [
 const common = ['task', 'script'],
   plan = [...common, 'frames', 'seen', 'manifest'];
 const fields: Record<string, string[]> = {
-  prepare: ['id', 'key', 'snapshot', 'only', 'out'],
+  prepare: ['id', 'key', 'snapshot', 'only', 'before', 'after', 'out'],
   open: ['task'],
   assets: ['query', 'out', 'manifest'],
   project: [...common, 'out'],
@@ -47,7 +47,8 @@ export function options(args: string[]) {
   if (name === 'prepare') {
     if (
       !!v.id === !!v.snapshot ||
-      (v.snapshot && v.key) ||
+      (v.snapshot && (v.key || v.before || v.after)) ||
+      [v.before, v.after].some(n => n && !/^[1-9]\d*$/u.test(n)) ||
       (v.id && v.only) ||
       (v.id && !/^[1-9]\d{0,8}$/u.test(v.id)) ||
       (v.key && !/^[a-f0-9-]{36}$/u.test(v.key)) ||
@@ -56,7 +57,7 @@ export function options(args: string[]) {
       throw Error(usage);
   }
   for (const key of fields[name]) {
-    if (!v[key] && !['id', 'key', 'snapshot', 'only', 'fps', 'manifest'].includes(key)) throw Error('缺少 --' + key);
+    if (!v[key] && !['id', 'key', 'snapshot', 'only', 'before', 'after', 'fps', 'manifest'].includes(key)) throw Error('缺少 --' + key);
   }
   return { name, v };
 }
@@ -68,7 +69,10 @@ export async function command(args: string[]) {
     return prepare(
       v.snapshot
         ? selectTickets(read(v.snapshot), v.only?.split(',').map(Number))
-        : [{ id: Number(v.id), key: v.key }],
+        : [{
+            id: Number(v.id), key: v.key,
+            padding: v.before || v.after ? contextPadding(Number(v.before ?? 30), Number(v.after ?? 60)) : undefined
+          }],
       v.out
     );
   if (name === 'assets') return search(v.query, v.out, v.manifest);

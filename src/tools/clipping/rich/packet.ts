@@ -5,15 +5,16 @@ import { markedCommand } from '../marked';
 import { digest, hash, newFolder, put, read, round } from './files';
 
 type Chat = { id: string; time: number; text: string };
-export type Evidence = Awaited<ReturnType<typeof prepareRichAssets>> & { nearby?: Chat[] };
-type Ticket = { id: number; key?: string; ready?: boolean; reason?: string };
+type Padding = { before: number; after: number };
+export type Evidence = Awaited<ReturnType<typeof prepareRichAssets>> & { nearby?: Chat[]; padding?: Padding };
+type Ticket = { id: number; key?: string; ready?: boolean; reason?: string; padding?: Padding };
 type Mark = { id: number; key: string; ready: boolean; note?: string; sourceWindow?: { start: number; end: number } };
 export type PacketIO = {
-  evidence(id: number): Promise<Evidence>;
+  evidence(id: number, padding?: Padding): Promise<Evidence>;
   mark(id: number, key: string): Promise<Mark>;
 };
 export const live: PacketIO = {
-  async evidence(id) {
+  async evidence(id, padding = { before: 30, after: 60 }) {
     const io = localFiles();
     let all: Chat[] = [];
     const e = await prepareRichAssets(id, {
@@ -23,13 +24,13 @@ export const live: PacketIO = {
         all = lines.map(({ time, text }, i) => ({ id: 'D' + (i + 1), time, text }));
         return lines;
       }
-    });
+    }, padding);
     const sc = await require('../../../scripts/asr/subtitle_proofreading').readSuperChats(e.source.xmlPath);
     if (sc.status === 'invalid' || (e.source.xmlPath && sc.sha256 !== e.source.xmlSha256))
       throw Error('醒目留言文件变化或格式异常');
     const w = e.sourceWindow;
     const nearby = [...all.filter((d) => d.time < w.start || d.time >= w.end), ...(sc.messages as Chat[])]
-      .filter((d) => d.time >= w.start - 30 && d.time < w.end + 60)
+      .filter((d) => d.time >= w.start - padding.before && d.time < w.end + padding.after)
       .sort((a, b) => a.time - b.time);
     return { ...e, nearby };
   },
@@ -54,14 +55,23 @@ export function selectTickets(
   ) {
     throw Error('需要 clips:marked 的完整 JSON 快照');
   }
-  return only ? rows.filter((t) => only.includes(t.id)) : rows;
+  // List snapshots can select marked IDs, never extend their evidence boundaries.
+  return (only ? rows.filter((t) => only.includes(t.id)) : rows).map(({ padding, ...row }) => row);
+}
+
+export function contextPadding(before: number, after: number): Padding {
+  if (!Number.isSafeInteger(before) || before < 30 || !Number.isSafeInteger(after) || after < 60) {
+    throw Error('扩展上下文请给整数秒，前至少 30 秒，后至少 60 秒');
+  }
+  return { before, after };
 }
 
 async function current(t: Ticket, io: PacketIO) {
   if (!valid(t.id) || t.ready === false) throw Error(t.reason || '条目未就绪');
   const mark = t.key === undefined ? undefined : await io.mark(t.id, t.key);
   if (t.key !== undefined && (!mark?.ready || mark.key !== t.key || mark.id !== t.id)) throw Error('标记已变化');
-  const e = await io.evidence(t.id);
+  const padding = t.padding === undefined ? undefined : contextPadding(t.padding?.before, t.padding?.after);
+  const e = await io.evidence(t.id, padding);
   if (
     e.clipId !== t.id ||
     e.uploadAuthorized !== false ||
@@ -72,7 +82,7 @@ async function current(t: Ticket, io: PacketIO) {
   ) {
     throw Error('标记与原始取证窗口不匹配');
   }
-  return { evidence: e, note: mark?.note ?? '' };
+  return { evidence: padding ? { ...e, padding } : e, note: mark?.note ?? '' };
 }
 
 const field = (s: string) => JSON.stringify(s);
@@ -130,7 +140,7 @@ export async function prepare(tickets: Ticket[], output: string, io: PacketIO = 
       put(task, 'speech.tsv', text.speech);
       put(task, 'chat.tsv', text.audience);
       const files = Object.fromEntries(names.map((n) => [n, digest(path.join(task, n))]));
-      put(task, 'packet.json', { version: 2, id: t.id, key: t.key, note, files, uploadAuthorized: false });
+      put(task, 'packet.json', { version: 2, id: t.id, key: t.key, padding: e.padding, note, files, uploadAuthorized: false });
       items.push({
         id: t.id,
         ready: true,
@@ -177,6 +187,7 @@ export async function openTask(task: string, io: PacketIO = live) {
       note,
       kind: e.baseline.kind,
       window: e.sourceWindow,
+      ...(e.padding && { padding: e.padding }),
       source: e.source.mediaPath,
       baseline: e.baseline.mediaPath,
       existingBvid: e.existingBvid,

@@ -113,6 +113,8 @@ export class AdminPrecisionMarks {
   }
 
   assertAllowed(id: string, body: { action: string; enqueue?: boolean }): void {
+    if ((['feedback-publish', 'enqueue'].includes(body.action) || body.action === 'correct' && body.enqueue === true)
+      && validId(id) && this.read().previews?.[id]) throw new AdminError('此编号已有精切，请刷新核对精切稿，原片仅供对照', 409);
     if ((['feedback-publish', 'enqueue', 'precision', 'exclude'].includes(body.action)
       || body.action === 'correct' && body.enqueue === true) && validId(id) && this.read().marks[id]) {
       throw new AdminError('此片已标记精切，请先取消标记再操作普通版', 409);

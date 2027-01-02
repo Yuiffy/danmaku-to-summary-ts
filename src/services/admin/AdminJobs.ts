@@ -70,7 +70,7 @@ export class AdminJobs {
   }
   hasActiveClipJob(id: string): boolean {
     return [...this.jobs.values()].some(job => (job.status === 'running' || job.status === 'queued')
-      && (job.target === id || job.action === 'campaign-feedback-publish' && String(job.plan?.clipId) === id));
+      && (job.target === id || ['campaign-feedback-publish', 'precision-publish'].includes(job.action) && String(job.plan?.clipId) === id));
   }
   titleDecisions(): Pick<AdminJob, 'id' | 'status' | 'titleChoice'>[] {
     return [...this.jobs.values()].filter(job => job.titleChoice)

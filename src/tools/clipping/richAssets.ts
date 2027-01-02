@@ -23,7 +23,7 @@ export function localFiles(): Adapters {
         chat: file => topic.parseDanmakuXml(file) };
 }
 
-export async function prepareRichAssets(id: number, io: Adapters) {
+export async function prepareRichAssets(id: number, io: Adapters, padding = { before: 30, after: 60 }) {
     if (!Number.isSafeInteger(id) || id < 1) throw new Error('需要一个 Web 列表切片 ID');
     const row = io.record(id);
     if (!row?.metadataPath) throw new Error('该 Web ID 没有可读取的切片记录');
@@ -64,7 +64,7 @@ export async function prepareRichAssets(id: number, io: Adapters) {
     }
     const speech = io.captions(baseline.srtPath).map(({ start, end, text, speaker }, i) => ({ id: 'S' + (i + 1), start, end, text, speaker }));
     const context = io.captions(source.srtPath).flatMap(({ start, end, text, speaker }, i) =>
-        end > window.start - 30 && start < window.end + 60 ? [{ id: 'R' + (i + 1), start, end, text, speaker }] : []);
+        end > window.start - padding.before && start < window.end + padding.after ? [{ id: 'R' + (i + 1), start, end, text, speaker }] : []);
     if (candidate) assertCandidateProjection(window, speech, context);
     if (speech.some(cue => cue.start < 0 || cue.end <= cue.start || cue.end > window.end - window.start + .25)) {
         throw new Error('普通版字幕时间与原录播窗口不符，请核对版本和时间轴');
@@ -80,7 +80,7 @@ export async function prepareRichAssets(id: number, io: Adapters) {
     }
     return { ...handoff, metadataPath: row.metadataPath, digests: { metadata: digest, video, subtitles },
         source, clocks: { speech: candidate ? '候选窗口内秒，原录播秒 = baseline.mediaStart + 片内秒' : '普通版片内秒',
-            sourceWindow: '原录播秒', context: '原录播秒，含前 30 秒和后 60 秒',
+            sourceWindow: '原录播秒', context: `原录播秒，含前 ${padding.before} 秒和后 ${padding.after} 秒`,
             audience: '原录播秒，限窗口内真实弹幕' },
         speech, context, audience, editorialBrief };
 }

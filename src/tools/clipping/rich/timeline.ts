@@ -26,8 +26,8 @@ export function timeline(e: Evidence, cut: Cut) {
       !Array.isArray(s) ||
       s.length !== 2 ||
       !s.every(ms) ||
-      s[0] < w.start - 30 - 0.001 ||
-      s[1] > w.end + 60 + 0.001 ||
+      s[0] < w.start - (e.padding?.before ?? 30) - 0.001 ||
+      s[1] > w.end + (e.padding?.after ?? 60) + 0.001 ||
       (i && s[0] < cut.keep[i - 1][1]) ||
       round(s[1] - s[0]) < 0.35
     )

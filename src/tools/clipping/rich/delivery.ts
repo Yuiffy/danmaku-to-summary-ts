@@ -29,6 +29,7 @@ export function checkPlan({ compiled: c, task }: Prepared) {
     cues: c.cues.length,
     shots: c.story.shots.length,
     bubbles: c.story.bubbles,
+    wrappedQuotes: c.wrappedQuotes,
     pops: c.story.bubblePops,
     layers: c.story.shots.reduce((n, s) => n + s.layers.length, 0),
     sounds: c.story.sounds,
@@ -201,6 +202,7 @@ async function deliver(
   copy(files.phone, phone);
   copy(opts.cover, cover);
   copy(sheet, path.join(dest, '分镜预览.jpg'));
+  copy(path.join(stage, 'master-cuts.jpg'), path.join(project, '高清剪口.jpg'));
   if (digest(cover) !== coverHash || digest(main) !== digest(files.master) || digest(phone) !== digest(files.phone))
     throw Error('导出副本与质检版本不一致');
   put(dest, stem + '.srt', c.srt);

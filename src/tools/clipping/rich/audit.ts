@@ -97,6 +97,7 @@ export function measure(
     master,
     phone,
     effects,
+    cutSheet: sheet && path.join(path.dirname(sheet), 'master-cuts.jpg'),
     sheet
   });
   return {

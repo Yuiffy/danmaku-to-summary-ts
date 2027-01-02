@@ -2,6 +2,7 @@ import express, { ErrorRequestHandler, Express } from 'express';
 import * as fs from 'fs';
 import { timingSafeEqual } from 'crypto';
 import { AdminConfigStore } from './AdminConfigStore';
+import { describeDelivery, readDelivery } from './AdminPrecisionDelivery';
 import { AdminClipStore, AssetKind } from './AdminClipStore';
 import { linkPrecisionEdit } from './AdminPrecisionLinks';
 import type { PrecisionHandoff } from '../../core/admin/contracts';
@@ -197,7 +198,7 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
     id => adapters.jobs.feedbackStatus(id)));
   });
   const review = (id: string, part = 1) => adapters.clips.detail(id, part, { busy: adapters.jobs.hasActiveClipJob(id) });
-  app.get('/clips/:id', (req, res) => res.json(review(req.params.id, Number(req.query.part || 1))));
+  app.get('/clips/:id', (req, res) => res.json(describeDelivery(adapters.clips, adapters.jobs, review(req.params.id, Number(req.query.part || 1)))));
   app.put('/clips/:id/precision-mark', (req, res) => {
     const { id } = req.params;
     res.json(adapters.clips.precision.save(id, req.body, () => review(id)));
@@ -302,6 +303,10 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
       adapters.clips.record(id);
       res.status(202).json(adapters.jobs.submit(clipCommand(id, req.body))); return;
     }
+    if (req.body.action === 'precision-publish') {
+      if (!adapters.feedback) throw new AdminError('精切投稿流程未配置', 503);
+      res.status(202).json(adapters.feedback.publishPrecision(id, req.body)); return;
+    }
     adapters.clips.precision.assertAllowed(id, req.body);
     const prepared = adapters.titles?.prepare(id, req.body);
     req.body = prepared?.body || { ...req.body, titleChoice: undefined };
@@ -343,6 +348,11 @@ export function createAdminServer(adapters: AdminAdapters, token: string): Expre
   });
   app.get('/clips/:id/assets/:kind', async (req, res) => {
     const kind = req.params.kind as AssetKind;
+    if (req.params.kind === 'precision-cover') {
+      const { delivery, cover } = readDelivery(adapters.clips, review(req.params.id));
+      if (req.query.v !== delivery.stamp) throw new AdminError('精切封面已变化，请刷新', 409);
+      res.sendFile(cover); return;
+    }
     if (req.params.kind === 'precision-preview') {
       adapters.clips.record(req.params.id);
       res.sendFile(adapters.clips.precision.previewFile(req.params.id, req.query.v, adapters.clips.checkedInput.bind(adapters.clips)));

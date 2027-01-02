@@ -35,7 +35,7 @@ export function PrecisionResults({ detail, onPreview }: { detail: ClipDetail; on
     {preview && <div className={styles.preview}>
       {preview.href ? <a target="_blank" rel="noopener noreferrer" onClick={onPreview}
         href={preview.href}>预览精切样片 ↗</a> : <span>精切样片已变更或不可用</span>}
-      <span>{preview.stale ? '样片对应旧审核版本' : '样片单独保存'} · {detail.precision?.sourceWindow ? '原候选仍待核对' : '本页投稿使用原版'}</span>
+      <span>{preview.stale ? '样片对应旧审核版本' : '精切单独保存'} · 原片仅供对照</span>
     </div>}
   </section>;
 }
@@ -116,6 +116,7 @@ export function PrecisionPanel({ edit, disabled }: Controls) {
     <div className={styles.heading}>
       <PrecisionToggle edit={edit} disabled={disabled} />
       <span role="status">{!state?.eligible ? state?.reason : mark?.stale ? '素材或审核内容有变化，请看过新版后重新确认'
+        : state.preview ? mark ? '等待新版精切，当前精切可供对照' : '需要重剪时可重新标记'
         : state.sourceWindow ? mark ? '已标记，按原片时间段精切。投稿前仍需核对' : '可直接从原片精切，无需先制作普通版'
         : !mark ? '加入待精切清单，稍后交给 Codex'
         : edit.uploaded ? '已加入待精切清单，保留已投稿原版' : '已加入待精切清单，普通版暂不投稿'}</span>
