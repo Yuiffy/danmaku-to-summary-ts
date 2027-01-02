@@ -9,7 +9,7 @@ import { createQQImageTools } from './QQImageTools';
 import { createQQImageGenerator } from './QQImage';
 import { createQQAnswerer } from './QQAgent';
 import { QQInbound, QQRequest, QQ_PRIVATE_REPLY, qqDigest, qqRequest } from './QQPolicy';
-import { QQImageConfig, QQ_IMAGE_QUOTE_MISSING_REPLY, qqImageCommandReply, qqMissingImageQuoteReply } from './QQImagePolicy';
+import { QQImageCommand, qqImageCommandForRequest, qqImageCommandPlan, QQImageConfig, QQ_IMAGE_QUOTE_MISSING_REPLY, qqImageCommandReply, qqMissingImageQuoteReply } from './QQImagePolicy';
 import { QQWorker } from './QQWorker';
 import { QQImageJobs } from './QQImageJobs';
 import { QQImageQueueInputs } from './QQImageQueueInputs';
@@ -281,5 +281,114 @@ test.each(['edit', 'queued', 'view', 'ambiguous'] as const)('unquoted %s runs th
     const [endpoint, init] = paid.mock.calls[0] as unknown as [string, any];
     expect(endpoint).toContain('/images/edits');
     expect(init.body.getBuffer().includes(png)).toBe(true); expect(init.body.getBuffer().includes(other)).toBe(false);
+  }
+});
+
+const pairCharacters = ['栞栞', '岁己SUI', '弥月'].map(name => ({
+  name, aliases: [name === '岁己SUI' ? '岁己' : name], description: name, referenceImage: 'public/reference_images/' + name + '.png'
+}));
+const mapping = '左换岁己右换栞栞呀';
+function pendingPair(now = () => at) {
+  const recent = new QQRecentImages(root, appId, new QQImageInputs(root, appId), now);
+  const first = question('变岁己栞栞', { attachments: message('older').attachments });
+  first.mediaIntent = 'image_edit';
+  recent.rememberClarification(first, '要把左边换成岁己、右边换成栞栞吗？', 'ask', pairCharacters);
+  return { recent, first };
+}
+
+test('a clarification resumes the original edit once and renders even if the planner only replies in prose', async () => {
+  const { recent, first } = pendingPair();
+  const reply = question(mapping, { msgType: 103, msgElements: [{ msg_idx: 'ask' }] });
+  await recent.resolveQuote(reply, pairCharacters);
+  expect(reply.imageInput?.urls[0]).toContain('older');
+  expect(reply.imageInput).toEqual(first.imageInput);
+  expect(reply.missingImageQuote).toBeUndefined();
+  const model = jest.fn().mockResolvedValueOnce(final('好的。'));
+  const render = jest.fn(async () => ({ status: 'pending' as const, message: '已提交。' }));
+  await createQQAnswerer(settings, undefined, model as any, undefined,
+    () => createQQImageTools(reply, { ...config, characters: pairCharacters }, async () => [png], render),
+    undefined, undefined, pairCharacters)(reply, signal());
+  expect(render).toHaveBeenCalledWith(expect.objectContaining({ mode: 'edit', instruction: mapping }));
+  const again = question(mapping);
+  await recent.resolveQuote(again, pairCharacters);
+  expect(again.imageInput).toBeUndefined();
+});
+
+test('only the same user, group and requested pair can resume an unquoted clarification', async () => {
+  const { recent } = pendingPair();
+  for (const request of [question(mapping, { senderId: 'another' }), question(mapping, { groupOpenid: 'elsewhere' }),
+    question('不要' + mapping), question(mapping + '？'), question('左换弥月右换栞栞'),
+    question(mapping, { msgType: 103, msgElements: [{ msg_idx: 'unrelated' }] })]) {
+    await recent.resolveQuote(request, pairCharacters);
+    expect(request.imageInput).toBeUndefined();
+  }
+  const reply = question(mapping);
+  await recent.resolveQuote(reply, pairCharacters);
+  expect(reply.imageInput?.urls[0]).toContain('older');
+});
+
+test('a new attachment supersedes a pending clarification', async () => {
+  const { recent } = pendingPair();
+  const reply = question(mapping, { attachments: message('newer').attachments });
+  await recent.resolveQuote(reply, pairCharacters);
+  expect(reply.imageInput?.urls[0]).toContain('newer');
+  const later = question(mapping);
+  await recent.resolveQuote(later, pairCharacters);
+  expect(later.imageInput).toBeUndefined();
+});
+
+test('the source expires five minutes after a clarification', async () => {
+  let now = at;
+  const { recent } = pendingPair(() => now);
+  now += 300001;
+  const reply = question(mapping);
+  await recent.resolveQuote(reply, pairCharacters);
+  expect(reply.imageInput).toBeUndefined();
+});
+
+test('a two-name edit retains both references and defaults to the user order when the planner returns prose', async () => {
+  const request = question('变岁己栞栞', { attachments: message('older').attachments });
+  request.chatContext = [{ version: 1, id: 'context', appId, conversation: 'c'.repeat(64), user: 'other',
+    text: '变弥月', createdAt: at - 1000 }];
+  const model = jest.fn()
+    .mockResolvedValueOnce(response({ content: JSON.stringify({ intent: 'image_edit', evidence: request.text }) }))
+    .mockResolvedValueOnce(response({ content: JSON.stringify({ relatedMessageIds: [], relatedContext: [],
+      subject: '两人', requestedChanges: [mapping], preserve: [], excludedOtherSpeakerRequirements: ['变弥月'],
+      needsClarification: false, clarifiedInstruction: mapping }) }))
+    .mockResolvedValueOnce(final('需要确认左右吗？'));
+  const options = { ...config, characters: pairCharacters };
+  const render = jest.fn(async (_command: QQImageCommand) => ({ status: 'pending' as const, message: '已提交。' }));
+  await createQQAnswerer(settings, undefined, model as any, undefined,
+    () => createQQImageTools(request, options, async () => [png], render),
+    undefined, undefined, pairCharacters)(request, signal());
+  for (const index of [1, 2]) expect(JSON.parse(model.mock.calls[index][1].body).messages[0].content).toContain('左换岁己、右换栞栞');
+  expect(render).toHaveBeenCalledTimes(1);
+  const plan = qqImageCommandPlan(request, render.mock.calls[0][0], options, 1);
+  expect(plan.prompt).toContain('按用户正文中的名字顺序从左到右');
+  expect(plan.references.sort()).toEqual(pairCharacters.slice(0, 2).map(item => item.referenceImage).sort());
+});
+
+test.each([
+  ['变岁己和栞栞,保持参考图服装,服装可以变岁己和栞栞的合适的配色', 'edit'],
+  ['参考这张图重新画一张岁己和栞栞', 'create'],
+  ['重画一张全新的插画', 'create']
+] as const)('late source selection keeps a stable mode for %s', async (text, mode) => {
+  const { inputs, recent } = fixture();
+  await recent.capture(message('older'));
+  for (const proposed of ['edit', 'create'] as const) {
+    const request = question(text);
+    request.mediaIntent = 'image_create';
+    const render = jest.fn(async (_command: QQImageCommand) => ({ status: 'pending' as const, message: '已提交。' }));
+    const session = createQQImageTools(request, config, () => inputs.load(request, signal()), render,
+      undefined, undefined, recent.forRequest(request, signal()));
+    const tool = (name: string) => session.tools.find(item => item.name === name)!;
+    await tool('read_recent_images').execute({});
+    await tool('select_recent_image').execute({ id: 'recent_1' });
+    expect(await tool('generate_image').execute({ mode: proposed, instruction: text, characters: [] })).toMatchObject({ status: 'pending' });
+    const command = render.mock.calls[0][0];
+    expect(command.mode).toBe(mode);
+    expect(qqImageCommandForRequest(request, command)).toEqual(command);
+    expect(qqImageCommandReply(request, command, config)).toBeUndefined();
+    expect(qqImageCommandPlan(request, command, config, 1).prompt).toContain(text);
   }
 });

@@ -2,6 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { QQInbound, QQRequest, qqDigest } from './QQPolicy';
 import { QQImageInput, qqImageInput, qqImageReferenceId } from './QQImageInputPolicy';
+import { qqMatchedImageCharacters, qqPositionedPair, type QQImageCharacter } from './QQImagePolicy';
 import { QQImageInputs } from './QQImageInputs';
 import { shanghaiDay } from '../bilibili/comment-replies/CommentPolicy';
 import { qqImagePreviews } from './QQImageVision';
@@ -66,7 +67,43 @@ export class QQRecentImages {
       speaker: 'bot', text: text.slice(0, 500), input: { urls: [], reply: reference } });
   }
 
-  async resolveQuote(request: QQRequest): Promise<void> {
+  private readonly pending = new Map<string, {
+    at: number; input: QQImageInput; names: string[]; reply: string; answer: string;
+  }>();
+
+  rememberClarification(request: QQRequest, answer: string, reply: string, characters: QQImageCharacter[]): void {
+    if (request.scope !== 'group' || !request.imageInput) return;
+    const key = this.referenceKey(request.targetId, request.user);
+    this.pending.delete(key);
+    if (request.mediaIntent !== 'image_edit' || request.imageInput.invalid || request.imageInput.videoFrames ||
+        !/[？?]/u.test(answer) || !/换|替换|变成/u.test(answer)) return;
+    const names = qqMatchedImageCharacters(request, { characters }).map(item => item.name);
+    if (names.length !== 2) return;
+    if (this.pending.size >= 128) this.pending.delete(this.pending.keys().next().value!);
+    this.pending.set(key, { at: this.now(), input: request.imageInput, names, reply, answer });
+  }
+
+  async resolveQuote(request: QQRequest, characters: QQImageCharacter[] = []): Promise<void> {
+    const quoted = request.imageInput?.reply;
+    await this.resolveOriginal(request);
+    if (request.scope !== 'group' || request.videoInput || request.bilibiliInput || request.videoFrame) return;
+    const key = this.referenceKey(request.targetId, request.user);
+    const pending = this.pending.get(key);
+    if (!pending) return;
+    if (request.imageInput || this.now() - pending.at > 5 * 60000) {
+      this.pending.delete(key);
+      return;
+    }
+    if (request.createdAt + 1000 < pending.at || (quoted && quoted !== pending.reply &&
+        request.quoteText?.normalize('NFKC') !== pending.answer.normalize('NFKC'))) return;
+    const pair = qqPositionedPair(request.text, characters);
+    if (!pair || !pair.every(item => pending.names.includes(item.name))) return;
+    this.pending.delete(key);
+    request.imageInput = pending.input;
+    delete request.missingImageQuote;
+  }
+
+  private async resolveOriginal(request: QQRequest): Promise<void> {
     const reference = await this.inputs.resolveQuote(request);
     if (!reference) return;
     const key = this.referenceKey(request.targetId, reference);

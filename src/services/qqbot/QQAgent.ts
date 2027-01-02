@@ -12,7 +12,7 @@ import { QQAgentTrace } from '../../core/admin/qqRecords';
 import { QQDiagnosticError, qqDiagnostic, qqFailure } from './QQDiagnostics';
 import { QQImageToolSession } from './QQImageTools';
 import { classifyQQMediaIntent } from './QQMediaIntent';
-import { qqExplicitCharacterReplacement, type QQImageCharacter } from './QQImagePolicy';
+import { qqExplicitCharacterReplacement, qqPositionedPair, type QQImageCharacter } from './QQImagePolicy';
 import { organizeQQImageIntent } from './QQImageIntent';
 import { QQModelBudget } from './QQAgentModel';
 import { explicitStockReferences } from '../live-vote/questions/StockSearch';
@@ -96,7 +96,7 @@ export function createQQAnswerer(settings: ReturnType<typeof questionProviderSet
       };
       const replacement = typeof media === 'function' ? qqExplicitCharacterReplacement(request, mediaCharacters) : undefined;
       if (typeof media === 'function') {
-        const intent = replacement ? 'image_edit' :
+        const intent = replacement || (request.imageInput && qqPositionedPair(request.text, mediaCharacters)) ? 'image_edit' :
           await classifyQQMediaIntent({ currentText: request.text, hasImage: !!request.imageInput,
           hasVideo: !!request.videoInput || !!request.bilibiliInput, hasTextQuote: !!request.quoteText, hasFrame: !!request.videoFrame },
         createQQAgentModel(settings, signal, transport, observeUsage, recordModelCall, undefined, undefined, budget), signal);

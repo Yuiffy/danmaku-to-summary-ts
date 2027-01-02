@@ -245,7 +245,7 @@ export async function runQQBot(args: string[]): Promise<void> {
         if (!duplicates.length || sameConversation) return;
         return { image: duplicates[0].image, message: qqImageDuplicateMessage(duplicates) };
       },
-      resolveImageQuote: request => recentImages.resolveQuote(request),
+      resolveImageQuote: request => recentImages.resolveQuote(request, characters),
       semanticMediaRouting: !!(config.images?.enabled || videoConfig?.enabled),
       acknowledge: (request, text, signal) => sendQQProgress(request, text, state, { ...replyIO,
         stopping: () => stopping || !!signal?.aborted,
@@ -342,6 +342,7 @@ export async function runQQBot(args: string[]): Promise<void> {
           if (!await waitQQReplySlot(request, state, replyIO)) throw new Error('QQ partial reply window expired');
         });
         if (!result?.id) throw new Error('QQ send receipt missing');
+        if (!image && !video) recentImages.rememberClarification(request, answer, result.id, characters);
         if (!image?.reference) await imageJobs?.delivered(request);
         if (video) await videoQueue?.delivered(request, video, new AbortController().signal);
         if (image && !image.clipAsset) {

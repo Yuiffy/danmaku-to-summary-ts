@@ -113,6 +113,18 @@ export function qqImageQuota(now: number, config: ImageBudget,
 }
 type ImageRequest = { text: string; imageInput?: QQImageInput; mediaIntent?: QQMediaIntent; missingImageQuote?: true; quoteText?: string };
 
+export const QQ_PAIR_EDIT_RULE = '原图有两个不同的主要人物且用户依次给出两个替换角色时，默认从左到右一一替换。例如“变岁己栞栞”即左换岁己、右换栞栞，无需追问或标记为待澄清。用户明确指定位置时优先按指定位置。';
+
+/** Only an affirmative, complete mapping of two known characters can resume an edit. */
+export function qqPositionedPair(text: string, characters: readonly QQImageCharacter[]): QQImageCharacter[] | undefined {
+  const match = /^左(?:边|侧)?(?:换|变)成?\s*(.+?)[，,、\s]*右(?:边|侧)?(?:换|变)成?\s*(.+?)(?:呀|啊|吧|啦)?[！!。]?$/u.exec(text.trim());
+  if (!match) return;
+  try {
+    const pair = match.slice(1).map(name => qqResolveImageCharacter(name, characters));
+    return pair[0] !== pair[1] ? pair : undefined;
+  } catch { return undefined; }
+}
+
 /** A bound image, exact catalogue name and optional preservation instruction are explicit. */
 export function qqExplicitCharacterReplacement(request: ImageRequest, characters: readonly QQImageCharacter[]): QQImageCharacter | undefined {
   if (!qqHasImageSource(request.imageInput)) return;
@@ -316,7 +328,7 @@ export function qqImagePlan(request: ImageRequest, config: QQImageConfig, source
     ...(qqImageOutputFormat(request.text) === 'gif' ? ['生成真正的多帧 GIF 动图，动作连续自然，保留角色身份和画风；不要用静态插画或分格图代替动画。原图为动图时，参考图中的 FRAME 编号和时间顺序理解动作节奏与循环方式，仅按用户要求修改。'] : []),
     editing ? `请按用户要求编辑给定原图。${packing.packed ? `素材中编号为SOURCE的${sourceCount}张图片` : `前${sourceCount}张参考图`}是本次要修改的原图；保留未要求改变的角色身份、画风、场景和细节，只调整用户要求的部分。` : sourceCount ? `请以${packing.packed ? `素材中编号为SOURCE的${sourceCount}张图片` : `前${sourceCount}张附图`}作为构图、画风和氛围参考，重新创作一张完整插画；不要把附图当成要原样修改的原图，也不要复制附图中未被用户要求加入的人物、文字或界面。` : '请按用户要求创作一张完整插画。',
     ...(qqImageLongComicRequested(request.text) ? [`本次输出一张竖版长图漫画。${sourceCount > 1 ? `前${sourceCount}张原图按输入顺序从上到下安排分格，逐张保留原有剧情、对白和动作，不遗漏、不调换或合并成单一场景。` : ''}同一角色跨格保持一致，严格按用户指定的原角色、发色、位置或图片序号对应目标角色；补充角色参考图不属于漫画分格。`] : []),
-    ...(editing ? ['用户说“变XX”“变成XX”“换成XX”时，表示把原图中的角色替换为XX形象；例如“变岁己”就是把图中角色换成岁己，不是询问词义，也不是让岁己变成别的样子。按用户指明的角色或位置替换；未指明且只有一个主要角色时替换该角色，同一角色的多格或特写形象保持一致。多人且无法确定替换对象时先澄清，不擅自替换全部人物。',
+    ...(editing ? ['用户说“变XX”“变成XX”“换成XX”时，表示把原图中的角色替换为XX形象；例如“变岁己”就是把图中角色换成岁己，不是询问词义，也不是让岁己变成别的样子。按用户指明的角色或位置替换；未指明且只有一个主要角色时替换该角色，同一角色的多格或特写形象保持一致。多人且无法确定替换对象时先澄清，不擅自替换全部人物。原图有两个不同的主要人物且用户给出两个替换角色时，未指定位置则按用户正文中的名字顺序从左到右一一替换。',
       '用户明确要求加入或新增的人物、物件必须加入并自然融入原图，同时保留原图已有内容；不要因为新增对象没有参考图而拒绝加入。',
       '保留原图中全部人物的性别、年龄感、脸型、发色、瞳色、服装和数量，包括棺内等非主要动作人物；用户明确要求替换的角色按目标角色身份特征改变，其余人物保持原样。',
       '默认保留原图的画风、线条、上色方式、黑白或彩色表现、构图、镜头、姿势、表情、服装、背景、文字和分格，仅改变指定角色的身份特征。用户另有风格、构图、服装、动作等要求时，以用户明确要求为准。'] : []),
@@ -354,7 +366,7 @@ export function qqImageCommandReply(request: ImageRequest, command: QQImageComma
   // Both modes must load and upload that source; mode is never permission to discard it.
   if (!request.imageInput && qqImageExplicitReferenceRequested(request.text)) return QQ_IMAGE_SOURCE_REPLY;
   if (request.mediaIntent !== undefined) {
-    if (qqImageIntentMode(request.mediaIntent) !== command.mode) return '请按用户本次要求选择图片创作方式。';
+    if (qqImageIntentMode(request.mediaIntent) !== command.mode) return '这次没能确认生图方式，任务未提交。';
   } else {
     if (command.mode === 'create' && !request.imageInput && !qqImageCreationConfirmed(request.text)) return qqImageConfirmationReply({ text: request.text }, config);
     if (!qqImageActionRequested(request.text)) return '请说明要画什么，或想对原图做哪些修改。';
@@ -367,10 +379,17 @@ function qqHasImageSource(input?: QQImageInput): boolean {
   return !!input && (!!input.reply || !input.invalid && (!!input.urls.length || !!input.videoFrames));
 }
 
-/** Server-owned correction for a clear source edit that the agent mislabeled as a new image. */
+// Reconcile a new source with an already authorized image request before validation and queueing.
+export function qqBindReplacementIntent(request: ImageRequest): void {
+  if (request.mediaIntent === 'image_create' && qqHasImageSource(request.imageInput) && !request.imageInput?.videoFrames &&
+      /^(?:(?:请|麻烦|帮我|给我|再|能不能|可以)\s*)*(?:变|换成|替换)/u.test(request.text.trim()) &&
+      qqImageEditRequested(request.text) && !qqImageCreationConfirmed(request.text)) request.mediaIntent = 'image_edit';
+}
+
+/** Worker, tool and renderer all normalize the same command. Never flip a resolved mode on a second pass. */
 export function qqImageCommandForRequest(request: ImageRequest, command: QQImageCommand): QQImageCommand {
   const mode = qqImageIntentMode(request.mediaIntent);
-  if (mode && command && ['create', 'edit'].includes(command.mode) && command.mode !== mode) return { ...command, mode };
+  if (mode) return command && ['create', 'edit'].includes(command.mode) && command.mode !== mode ? { ...command, mode } : command;
   if (command?.mode !== 'create' || !request.imageInput || qqImageReferenceCreationRequested(request.text) || !qqImageEditRequested(request.text)) return command;
   return { ...command, mode: 'edit' };
 }
